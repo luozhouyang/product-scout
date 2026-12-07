@@ -77,7 +77,40 @@ export {
   type AgentRuntimeOptions,
   type PlanExecutorPort,
 } from './runtime.ts';
+export {
+  BUILTIN_SKILLS,
+  DEFAULT_KNOWN_TOOLS,
+  parseSkill,
+  SkillLoader,
+  type ParseSkillOptions,
+  type Skill,
+  type SkillLoaderOptions,
+} from './skills/loader.ts';
+export { CORE_SKILL_NAMES, PLATFORM_SKILL_NAMES, SkillRegistry } from './skills/registry.ts';
+export {
+  safeValidateAgentOutput,
+  validateAgentOutput,
+  type AgentOutputIssue,
+  type SafeAgentOutputResult,
+  type ValidateAgentOutputOptions,
+} from './safety/output-validator.ts';
 export { createToolApprovalPolicy, type ToolPolicyEntry } from './safety/tool-approval.ts';
+export {
+  assertToolAllowed,
+  HIGH_RISK_TOOLS,
+  isHighRiskTool,
+  ToolPolicy,
+  type ConfirmationSource,
+  type ToolCallOrigin,
+  type ToolPolicyContext,
+  type ToolPolicyOptions,
+} from './safety/tool-policy.ts';
+export {
+  UNTRUSTED_CONTENT_LIMITS,
+  wrapUntrustedContent,
+  type UntrustedContentKind,
+  type WrapUntrustedContentOptions,
+} from './safety/untrusted-content.ts';
 export {
   cancellationError,
   createAbortScope,
