@@ -28,6 +28,9 @@ export function createAgentTools(provider: ToolProvider): ToolSet {
             toolCallId,
             ...(abortSignal === undefined ? {} : { signal: abortSignal }),
             timeoutMs: definition?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
+            // The model drives calls, so there is no plan step id here. `stepId`
+            // keeps its historic name/type for the port contract but now carries
+            // the tool name that made the call.
             stepId: name,
           }),
       }),

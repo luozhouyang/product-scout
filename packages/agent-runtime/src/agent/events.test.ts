@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { mapStreamToAgentEvents } from './events.ts';
+import { mapStreamToAgentEvents, type MapStreamOptions } from './events.ts';
 
-async function collect(stream: AsyncIterable<unknown>) {
+async function collect(stream: AsyncIterable<unknown>, options: Partial<MapStreamOptions> = {}) {
   const events = [];
   for await (const event of mapStreamToAgentEvents(stream as never, {
     sessionId: 's1',
     messageId: 'm1',
+    ...options,
   })) {
     events.push(event);
   }
@@ -138,5 +139,58 @@ describe('mapStreamToAgentEvents', () => {
     expect(events.map((event) => event.type)).toEqual(['tool.result', 'tool.result', 'completed']);
     expect(events[0]).toMatchObject({ output: { n: 1 } });
     expect(events[1]).toMatchObject({ output: { n: 3 } });
+  });
+
+  it('fails when a stop condition ends the run before the final tool was called', async () => {
+    async function* stepCapped() {
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'search', input: { q: 'x' } };
+      yield { type: 'finish', stoppedBy: 'stop-condition' };
+    }
+
+    const events = await collect(stepCapped(), { finalTool: 'generate_research_report' });
+
+    expect(events.map((event) => event.type)).toEqual(['tool.called', 'failed']);
+    expect(events[1]).toMatchObject({
+      error: 'run stopped before the final report (step or token budget exhausted)',
+    });
+  });
+
+  it('completes when a stop condition is met by the final tool call', async () => {
+    async function* finalReport() {
+      yield {
+        type: 'tool-call',
+        toolCallId: 'c1',
+        toolName: 'generate_research_report',
+        input: {},
+      };
+      yield { type: 'finish', stoppedBy: 'stop-condition' };
+    }
+
+    const events = await collect(finalReport(), { finalTool: 'generate_research_report' });
+
+    expect(events.map((event) => event.type)).toEqual(['tool.called', 'completed']);
+  });
+
+  it('completes on a natural model stop even when the final tool was not called', async () => {
+    async function* naturalStop() {
+      yield { type: 'text-delta', id: 't1', text: 'answer' };
+      yield { type: 'finish', stoppedBy: 'model' };
+    }
+
+    const events = await collect(naturalStop(), { finalTool: 'generate_research_report' });
+
+    expect(events.map((event) => event.type)).toEqual(['message.delta', 'completed']);
+  });
+
+  it('lets a tool failure win over a stop condition without the final tool', async () => {
+    async function* toolFailure() {
+      yield { type: 'tool-error', toolCallId: 'c1', toolName: 'search', error: 'nope' };
+      yield { type: 'finish', stoppedBy: 'stop-condition' };
+    }
+
+    const events = await collect(toolFailure(), { finalTool: 'generate_research_report' });
+
+    expect(events.map((event) => event.type)).toEqual(['tool.result', 'failed']);
+    expect(events[1]).toMatchObject({ error: 'nope' });
   });
 });

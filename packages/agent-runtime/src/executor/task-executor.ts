@@ -12,7 +12,7 @@
  */
 
 import type { AgentEvent, AgentPlan } from '@product-intelligence/contracts';
-import { isAppError, nowIso } from '@product-intelligence/shared';
+import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
 import type { LanguageModel } from 'ai';
 import type { z } from 'zod';
 
@@ -173,24 +173,19 @@ export class AgentExecutor {
       return;
     }
 
-    // `maxToolCalls` is a per-run safety cap on tool executions. The AI SDK
-    // loop is bounded by steps, so the cap is applied as an additional step
-    // limit (each step runs at most one round of tool calls, concurrency 1)
-    // instead of being dropped when both budgets are configured.
+    // `maxToolCalls` is a hard per-run budget on tool executions, counted as
+    // calls are made (not approximated through the step limit): one AI SDK step
+    // may emit several tool calls. `maxSteps` stays an independent loop bound.
     const stepLimit = effectiveStepLimit(requestedStepLimit);
     const maxToolCalls = sanitizeNonNegative(options.maxToolCalls);
-    const agentStepLimit =
-      maxToolCalls === undefined
-        ? stepLimit
-        : Math.max(1, Math.min(stepLimit, Math.trunc(maxToolCalls)));
 
-    let result;
+    let result: Awaited<ReturnType<ReturnType<typeof createResearchAgent>['stream']>>;
     try {
       const agent = createResearchAgent({
         model: this.model,
-        tools: createAgentTools(withSession(tools, sessionId)),
+        tools: createAgentTools(withSession(tools, sessionId, maxToolCalls)),
         instructions: this.systemPrompt,
-        maxSteps: agentStepLimit,
+        maxSteps: stepLimit,
         ...(tokenBudget === undefined ? {} : { maxTokens: tokenBudget }),
       });
       result = await agent.stream({
@@ -198,6 +193,11 @@ export class AgentExecutor {
         ...(signal === undefined ? {} : { abortSignal: signal }),
       });
     } catch (error) {
+      // An abort during setup is a cancellation, not a failed run.
+      if (isAborted(signal)) {
+        yield { type: 'cancelled', sessionId };
+        return;
+      }
       yield { type: 'failed', sessionId, error: describeError(error) };
       return;
     }
@@ -205,21 +205,37 @@ export class AgentExecutor {
     yield* mapStreamToAgentEvents(result.fullStream, {
       sessionId,
       messageId: this.generateId(),
+      finalTool: FINAL_TOOL,
     });
   }
 }
 
-function withSession(provider: ToolProvider, sessionId: string): ToolProvider {
+function withSession(
+  provider: ToolProvider,
+  sessionId: string,
+  maxToolCalls: number | undefined,
+): ToolProvider {
+  let toolCalls = 0;
   return {
     ...(provider.names === undefined ? {} : { names: provider.names }),
     ...(provider.definitions === undefined ? {} : { definitions: provider.definitions }),
     // The AI SDK adapter has no session context, so the executor re-attaches the
-    // run's session id to every tool call before it reaches the port.
-    call: (tool, input, context) =>
-      provider.call(tool, input, {
+    // run's session id to every tool call before it reaches the port. The same
+    // wrapper is the one place that sees every call, so the tool-call budget is
+    // enforced here; throwing surfaces as a `tool-error` part to the mapper.
+    call: (tool, input, context) => {
+      toolCalls += 1;
+      if (maxToolCalls !== undefined && toolCalls > maxToolCalls) {
+        throw new AppError('AGENT_ERROR', `tool call budget of ${maxToolCalls} exhausted`, {
+          retryable: false,
+          context: { tool, maxToolCalls },
+        });
+      }
+      return provider.call(tool, input, {
         ...(context ?? { stepId: tool, timeoutMs: DEFAULT_TOOL_TIMEOUT_MS }),
         sessionId,
-      }),
+      });
+    },
   };
 }
 

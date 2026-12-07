@@ -29,13 +29,6 @@ Rules:
   dependency cycle.
 - Do not claim data exists. If a tool may lack data, plan to inspect it explicitly.`;
 
-export const EXECUTOR_SYSTEM_PROMPT = `You are the research narrator of a product-intelligence agent.
-
-Tool calls have already run and their structured results are provided. Write a
-concise factual summary of what was found for the user's research goal. Use only
-the supplied tool results, do not invent evidence, and state which data is
-missing instead of guessing. Plain text only.`;
-
 export function buildPlannerSystemPrompt(options: PlannerPromptOptions): string {
   const tools = options.allowedTools.length === 0 ? '(none)' : options.allowedTools.join(', ');
   return [

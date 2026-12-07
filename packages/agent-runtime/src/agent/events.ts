@@ -3,7 +3,15 @@ import type { AgentEvent } from '@product-intelligence/contracts';
 export interface MapStreamOptions {
   sessionId: string;
   messageId: string;
+  /**
+   * Tool whose call ends the run successfully. When set, a `stop-condition`
+   * finish that did not call this tool means a step/token budget stopped the
+   * run before the final report, which is a failure rather than a success.
+   */
+  finalTool?: string;
 }
+
+const BUDGET_STOP_MESSAGE = 'run stopped before the final report (step or token budget exhausted)';
 
 function errorText(value: unknown, fallback: string): string {
   if (value === undefined || value === null) return fallback;
@@ -17,8 +25,10 @@ function errorText(value: unknown, fallback: string): string {
  *
  * Exactly one terminal event is emitted: `completed` when the stream finishes
  * cleanly, `cancelled` when the run is aborted, `failed` when the model stream
- * errors or any tool call errors. A stream that ends without a `finish` part is
- * treated as a failure (a silent success would be persisted as a completed run).
+ * errors, any tool call errors, or a stop condition (step/token budget) ends
+ * the run before the configured final tool was called. A stream that ends
+ * without a `finish` part is treated as a failure (a silent success would be
+ * persisted as a completed run).
  */
 export async function* mapStreamToAgentEvents(
   stream: AsyncIterable<unknown>,
@@ -26,6 +36,7 @@ export async function* mapStreamToAgentEvents(
 ): AsyncGenerator<AgentEvent> {
   let terminal = false;
   let failure: string | undefined;
+  let finalToolCalled = false;
   const preliminaryResults = new Set<string>();
 
   try {
@@ -41,6 +52,9 @@ export async function* mapStreamToAgentEvents(
           };
           break;
         case 'tool-call':
+          if (part.toolName === options.finalTool) {
+            finalToolCalled = true;
+          }
           yield {
             type: 'tool.called',
             sessionId: options.sessionId,
@@ -90,10 +104,18 @@ export async function* mapStreamToAgentEvents(
         case 'finish':
           if (!terminal) {
             terminal = true;
-            if (failure === undefined) {
-              yield { type: 'completed', sessionId: options.sessionId };
-            } else {
+            if (failure !== undefined) {
               yield { type: 'failed', sessionId: options.sessionId, error: failure };
+            } else if (
+              part.stoppedBy === 'stop-condition' &&
+              options.finalTool !== undefined &&
+              !finalToolCalled
+            ) {
+              // A step cap or token budget is a stop condition too, so the
+              // run only succeeds on that path when the final tool ran.
+              yield { type: 'failed', sessionId: options.sessionId, error: BUDGET_STOP_MESSAGE };
+            } else {
+              yield { type: 'completed', sessionId: options.sessionId };
             }
           }
           break;

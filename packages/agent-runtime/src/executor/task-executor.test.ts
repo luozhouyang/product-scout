@@ -3,6 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { FINAL_TOOL } from '../agent/stop-conditions.ts';
 import {
   DEFAULT_TOOL_TIMEOUT_MS,
   AgentExecutor,
@@ -229,7 +230,8 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
 
   it('passes the budget left after planning tokens to the agent loop', async () => {
     // 7 tokens per step, effective budget 100 - 86 = 14, so the loop stops
-    // after the second step instead of running all ten allowed steps.
+    // after the second step instead of running all ten allowed steps. The stop
+    // happens before the final report, so it must fail rather than complete.
     const model = scriptedModel([
       toolCallStep('search_marketplace_products', 'c1', '{"query":"a"}'),
       toolCallStep('search_marketplace_products', 'c2', '{"query":"b"}'),
@@ -241,21 +243,92 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
     );
 
     expect(model.doStreamCalls).toHaveLength(2);
-    expect(events.at(-1)?.type).toBe('completed');
+    expect(events.at(-1)?.type).toBe('failed');
+    expect(events.some((event) => event.type === 'completed')).toBe(false);
+    const failure = events.at(-1);
+    expect(failure?.type === 'failed' ? failure.error : '').toContain(
+      'stopped before the final report',
+    );
   });
 
-  it('caps the tool loop with maxToolCalls when the caller sets one', async () => {
+  it('fails when the step cap stops the run before the final report', async () => {
     const model = scriptedModel([
       toolCallStep('search_marketplace_products', 'c1', '{"query":"a"}'),
     ]);
-    const executor = new AgentExecutor({ model, maxSteps: 10 });
+    const executor = new AgentExecutor({ model, maxSteps: 1 });
+
+    const events = await collect(executor.run(plan, searchTools(), { sessionId: 'session-1' }));
+
+    expect(events.at(-1)?.type).toBe('failed');
+    expect(events.some((event) => event.type === 'completed')).toBe(false);
+    const failure = events.at(-1);
+    expect(failure?.type === 'failed' ? failure.error : '').toContain(
+      'stopped before the final report',
+    );
+  });
+
+  it('completes when the model calls the final report tool', async () => {
+    const model = scriptedModel([toolCallStep(FINAL_TOOL, 'r1', '{"summary":"done"}')]);
+    const executor = new AgentExecutor({ model, maxSteps: 4 });
+    const tools: ToolProvider = {
+      names: ['search_marketplace_products', FINAL_TOOL],
+      definitions: new Map([
+        ...searchDefinitions(),
+        [
+          FINAL_TOOL,
+          {
+            name: FINAL_TOOL,
+            description: 'report',
+            inputSchema: z.object({ summary: z.string() }),
+          },
+        ],
+      ]),
+      call: async () => ({ ok: true }),
+    };
+
+    const events = await collect(executor.run(plan, tools, { sessionId: 'session-1' }));
+
+    expect(events.at(-1)?.type).toBe('completed');
+    expect(events.filter((event) => event.type === 'completed')).toHaveLength(1);
+  });
+
+  it('enforces maxToolCalls as a per-call budget', async () => {
+    // One model step emits two tool calls; only the first may run.
+    const model = scriptedModel([
+      [
+        { type: 'stream-start', warnings: [] },
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'search_marketplace_products',
+          input: '{"query":"a"}',
+        },
+        {
+          type: 'tool-call',
+          toolCallId: 'c2',
+          toolName: 'search_marketplace_products',
+          input: '{"query":"b"}',
+        },
+        finish('tool-calls'),
+      ],
+    ]);
+    const call = vi.fn(async () => ({ items: [] }));
+    const executor = new AgentExecutor({ model, maxSteps: 1 });
 
     const events = await collect(
-      executor.run(plan, searchTools(), { sessionId: 'session-1', maxToolCalls: 1 }),
+      executor.run(plan, searchTools({ call }), {
+        sessionId: 'session-1',
+        maxToolCalls: 1,
+      }),
     );
 
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(events.at(-1)?.type).toBe('completed');
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(events.at(-1)?.type).toBe('failed');
+    expect(events.some((event) => event.type === 'completed')).toBe(false);
+    const failure = events.at(-1);
+    expect(failure?.type === 'failed' ? failure.error : '').toContain(
+      'tool call budget of 1 exhausted',
+    );
   });
 
   it('fails the run when the model stream errors', async () => {
