@@ -1,8 +1,20 @@
+import {
+  OpportunityScoreSchema,
+  type OpportunityScore as ContractOpportunityScore,
+} from '@product-intelligence/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { handleMissingDimensions } from './missing-data.ts';
 import { OPPORTUNITY_DIMENSIONS, OPPORTUNITY_WEIGHTS } from './model.ts';
 import { scoreOpportunity } from './scoring.ts';
+
+const ALL_DIMENSIONS = {
+  demand: 80,
+  growth: 60,
+  competition: 70,
+  profitability: 90,
+  entryFeasibility: 50,
+};
 
 describe('OPPORTUNITY_WEIGHTS', () => {
   it('uses the §12.1 weights and sums to 1', () => {
@@ -25,13 +37,7 @@ describe('scoreOpportunity', () => {
   it('computes weighted score when all dimensions exist', () => {
     const score = scoreOpportunity({
       opportunityId: 'opp-1',
-      dimensions: {
-        demand: 80,
-        growth: 60,
-        competition: 70,
-        profitability: 90,
-        entryFeasibility: 50,
-      },
+      dimensions: ALL_DIMENSIONS,
       evidenceConfidence: 0.9,
       evidenceIds: ['e1'],
     });
@@ -129,13 +135,7 @@ describe('scoreOpportunity', () => {
   it('flags low confidence only below 0.5', () => {
     const base = {
       opportunityId: 'opp-6',
-      dimensions: {
-        demand: 70,
-        growth: 70,
-        competition: 70,
-        profitability: 70,
-        entryFeasibility: 70,
-      },
+      dimensions: ALL_DIMENSIONS,
       evidenceIds: ['e1'],
     };
 
@@ -153,7 +153,7 @@ describe('scoreOpportunity', () => {
     expect(score.status).toBe('insufficient_data');
   });
 
-  it('clamps dimension scores to 0..100 and never emits NaN', () => {
+  it('treats out-of-range and non-finite dimensions as missing, never clamped', () => {
     const score = scoreOpportunity({
       opportunityId: 'opp-8',
       dimensions: {
@@ -166,22 +166,43 @@ describe('scoreOpportunity', () => {
       evidenceConfidence: 2,
       evidenceIds: ['e1'],
     });
-    expect(score.dimensions).toEqual({ demand: 100, growth: 0, entryFeasibility: 55 });
-    expect(score.missingData).toEqual(['competition', 'profitability']);
-    expect(score.coverage).toBeCloseTo(0.55, 6);
+    expect(score.dimensions).toEqual({ entryFeasibility: 55 });
+    expect(score.missingData).toEqual(['demand', 'growth', 'competition', 'profitability']);
+    expect(score.coverage).toBeCloseTo(0.15, 6);
     expect(score.evidenceConfidence).toBe(1);
-    expect(Number.isFinite(score.totalScore ?? Number.NaN)).toBe(true);
-    expect(score.totalScore).toBeCloseTo((100 * 0.25 + 0 * 0.15 + 55 * 0.15) / 0.55, 6);
+    expect(score.totalScore).toBe(55);
+    expect(score.status).toBe('insufficient_data');
+  });
+
+  it('keeps measured 0 and 100 as real scores', () => {
+    const zero = scoreOpportunity({
+      opportunityId: 'opp-zero',
+      dimensions: { demand: 0, growth: 0, competition: 0, profitability: 0, entryFeasibility: 0 },
+      evidenceConfidence: 0.9,
+      evidenceIds: ['e1'],
+    });
+    expect(zero.totalScore).toBe(0);
+    expect(zero.status).toBe('scored');
+
+    const perfect = scoreOpportunity({
+      opportunityId: 'opp-100',
+      dimensions: {
+        demand: 100,
+        growth: 100,
+        competition: 100,
+        profitability: 100,
+        entryFeasibility: 100,
+      },
+      evidenceConfidence: 1,
+      evidenceIds: ['e1'],
+    });
+    expect(perfect.totalScore).toBe(100);
+    expect(perfect.totalScore).toBeGreaterThanOrEqual(0);
+    expect(perfect.totalScore).toBeLessThanOrEqual(100);
   });
 
   it('clamps a negative or non-finite evidence confidence to 0', () => {
-    const dimensions = {
-      demand: 50,
-      growth: 50,
-      competition: 50,
-      profitability: 50,
-      entryFeasibility: 50,
-    };
+    const dimensions = ALL_DIMENSIONS;
     expect(
       scoreOpportunity({
         opportunityId: 'opp-9',
@@ -199,23 +220,143 @@ describe('scoreOpportunity', () => {
       }).evidenceConfidence,
     ).toBe(0);
   });
+
+  it('rejects an empty or whitespace-only opportunity id', () => {
+    expect(() =>
+      scoreOpportunity({
+        opportunityId: '',
+        dimensions: ALL_DIMENSIONS,
+        evidenceConfidence: 0.9,
+        evidenceIds: ['e1'],
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      scoreOpportunity({
+        opportunityId: '   ',
+        dimensions: ALL_DIMENSIONS,
+        evidenceConfidence: 0.9,
+        evidenceIds: ['e1'],
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it('trims a valid opportunity id', () => {
+    const score = scoreOpportunity({
+      opportunityId: '  opp-trimmed  ',
+      dimensions: ALL_DIMENSIONS,
+      evidenceConfidence: 0.9,
+      evidenceIds: ['e1'],
+    });
+    expect(score.opportunityId).toBe('opp-trimmed');
+  });
+
+  it('treats a supplied dimension without any evidence as missing (coverage drops)', () => {
+    const score = scoreOpportunity({
+      opportunityId: 'opp-evidence-free',
+      dimensions: ALL_DIMENSIONS,
+      evidenceConfidence: 0.9,
+      evidenceIds: [],
+    });
+    expect(score.status).toBe('insufficient_data');
+    expect(score.totalScore).toBeUndefined();
+    expect(score.coverage).toBe(0);
+    expect(score.dimensions).toEqual({});
+    expect(score.missingData).toEqual([...OPPORTUNITY_DIMENSIONS]);
+  });
+
+  it('ignores blank evidence ids when deciding whether a dimension is measured', () => {
+    const score = scoreOpportunity({
+      opportunityId: 'opp-blank-evidence',
+      dimensions: { demand: 90 },
+      evidenceConfidence: 0.9,
+      evidenceIds: ['', '   '],
+    });
+    expect(score.missingData).toEqual([...OPPORTUNITY_DIMENSIONS]);
+    expect(score.totalScore).toBeUndefined();
+  });
+
+  it('accepts per-dimension evidence without score-level evidence', () => {
+    const score = scoreOpportunity({
+      opportunityId: 'opp-dimension-evidence',
+      dimensions: { demand: 90, growth: 40, competition: 60 },
+      evidenceConfidence: 0.8,
+      dimensionEvidence: {
+        demand: ['e1'],
+        growth: ['e2'],
+        competition: ['e3'],
+      },
+    });
+    expect(score.status).toBe('scored');
+    expect(score.totalScore).toBeCloseTo(
+      (90 * 0.25 + 40 * 0.15 + 60 * 0.2) / (0.25 + 0.15 + 0.2),
+      6,
+    );
+    expect(score.coverage).toBeCloseTo(0.6, 6);
+    expect(score.missingData).toEqual(['profitability', 'entryFeasibility']);
+  });
+
+  it('lets an explicit empty per-dimension evidence list override score-level evidence', () => {
+    const score = scoreOpportunity({
+      opportunityId: 'opp-override',
+      dimensions: ALL_DIMENSIONS,
+      evidenceConfidence: 0.9,
+      evidenceIds: ['e1'],
+      dimensionEvidence: { growth: [] },
+    });
+    expect(score.missingData).toEqual(['growth']);
+    expect(score.coverage).toBeCloseTo(0.85, 6);
+    expect(score.status).toBe('scored');
+  });
+
+  it('produces output accepted by the shared contract, including partial and empty scores', () => {
+    const partial = scoreOpportunity({
+      opportunityId: 'opp-contract',
+      dimensions: { demand: 90, competition: 70 },
+      evidenceConfidence: 0.4,
+      evidenceIds: ['e1'],
+    });
+    const typed: ContractOpportunityScore = partial;
+    expect(typed.totalScore).toBeCloseTo((90 * 0.25 + 70 * 0.2) / 0.45, 6);
+    expect(OpportunityScoreSchema.safeParse(partial).success).toBe(true);
+
+    const empty = scoreOpportunity({
+      opportunityId: 'opp-contract-empty',
+      dimensions: {},
+      evidenceConfidence: 0,
+      evidenceIds: [],
+    });
+    expect(OpportunityScoreSchema.safeParse(empty).success).toBe(true);
+  });
 });
 
 describe('handleMissingDimensions', () => {
   it('reports available and missing dimensions with weight coverage', () => {
-    const result = handleMissingDimensions({
-      demand: 90,
-      growth: undefined,
-      competition: 70,
-      profitability: 80,
-      entryFeasibility: undefined,
-    });
+    const result = handleMissingDimensions(
+      {
+        demand: 90,
+        growth: undefined,
+        competition: 70,
+        profitability: 80,
+        entryFeasibility: undefined,
+      },
+      { evidenceIds: ['e1'] },
+    );
     expect(result.availableDimensions).toEqual(['demand', 'competition', 'profitability']);
     expect(result.missingDimensions).toEqual(['growth', 'entryFeasibility']);
+    expect(result.unevidencedDimensions).toEqual([]);
     expect(result.availableWeight).toBeCloseTo(0.7, 6);
     expect(result.totalWeight).toBeCloseTo(1, 10);
     expect(result.coverage).toBeCloseTo(0.7, 6);
     expect(result.totalScore).toBeCloseTo((90 * 0.25 + 70 * 0.2 + 80 * 0.25) / 0.7, 6);
+  });
+
+  it('reports unevidenced dimensions and excludes them from coverage', () => {
+    const result = handleMissingDimensions({ demand: 90, growth: 40 }, { evidenceIds: [] });
+    expect(result.availableDimensions).toEqual([]);
+    expect(result.missingDimensions).toEqual([...OPPORTUNITY_DIMENSIONS]);
+    expect(result.unevidencedDimensions).toEqual(['demand', 'growth']);
+    expect(result.totalScore).toBeUndefined();
   });
 
   it('returns no score when no dimensions are available', () => {

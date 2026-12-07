@@ -121,6 +121,53 @@ describe('contracts', () => {
     ).toThrow();
   });
 
+  it('accepts a partial opportunity score with missing dimensions', () => {
+    const score = OpportunityScoreSchema.parse({
+      opportunityId: 'opportunity-2',
+      totalScore: 82.5,
+      dimensions: { demand: 90, competition: 70 },
+      evidenceConfidence: 0.4,
+      missingData: ['growth', 'profitability', 'entryFeasibility'],
+      scoreVersion: 'opportunity-v1',
+      coverage: 0.65,
+      status: 'low_confidence',
+    });
+
+    expect(score.totalScore).toBe(82.5);
+    expect(score.dimensions).toEqual({ demand: 90, competition: 70 });
+    expect(score.coverage).toBe(0.65);
+  });
+
+  it('accepts an all-missing opportunity score without a total', () => {
+    const score = OpportunityScoreSchema.parse({
+      opportunityId: 'opportunity-3',
+      dimensions: {},
+      evidenceConfidence: 0,
+      missingData: ['demand', 'growth', 'competition', 'profitability', 'entryFeasibility'],
+      scoreVersion: 'opportunity-v1',
+      coverage: 0,
+      status: 'insufficient_data',
+    });
+
+    expect(score.totalScore).toBeUndefined();
+    expect(score.dimensions).toEqual({});
+  });
+
+  it('rejects an out-of-range measured dimension in a partial score', () => {
+    expect(() =>
+      OpportunityScoreSchema.parse({
+        opportunityId: 'opportunity-4',
+        totalScore: 90,
+        dimensions: { demand: 150 },
+        evidenceConfidence: 0.8,
+        missingData: [],
+        scoreVersion: 'opportunity-v1',
+        coverage: 0.25,
+        status: 'insufficient_data',
+      }),
+    ).toThrow();
+  });
+
   it('validates a §11.2 customer segment and requires evidence', () => {
     const segment = CustomerSegmentSchema.parse({
       id: 'customer-segment-1',

@@ -1,3 +1,11 @@
+import type {
+  OpportunityDimension,
+  OpportunityScore as ContractOpportunityScore,
+  OpportunityScoreStatus,
+} from '@product-intelligence/contracts';
+
+export type { OpportunityDimension, OpportunityScoreStatus };
+
 /**
  * Opportunity scoring model (architecture §12).
  *
@@ -8,7 +16,8 @@
  * weak evidence is never presented as a certainty.
  *
  * Missing data is represented as an absent property, never as `0` (pessimistic)
- * or `100` (optimistic). See `missing-data.ts` for the renormalization rule.
+ * or `100` (optimistic). A dimension also counts as missing when no evidence
+ * supports it. See `missing-data.ts` for the renormalization rule.
  */
 
 /** Dimension order is also the order used in `missingData` and coverage math. */
@@ -18,9 +27,7 @@ export const OPPORTUNITY_DIMENSIONS = [
   'competition',
   'profitability',
   'entryFeasibility',
-] as const;
-
-export type OpportunityDimension = (typeof OPPORTUNITY_DIMENSIONS)[number];
+] as const satisfies readonly OpportunityDimension[];
 
 /** §12.1 weights: 25 / 15 / 20 / 25 / 15 (sum 1). */
 export const OPPORTUNITY_WEIGHTS = {
@@ -39,49 +46,49 @@ export const MIN_SCORABLE_COVERAGE = 0.6;
 /** Below this evidence confidence the score is only indicative. */
 export const MIN_CONFIDENT_EVIDENCE = 0.5;
 
-export interface OpportunityDimensionScores {
-  demand?: number | undefined;
-  growth?: number | undefined;
-  competition?: number | undefined;
-  profitability?: number | undefined;
-  entryFeasibility?: number | undefined;
-}
+/** Decimal places used when values leave the engine (floating-point noise only). */
+export const OUTPUT_PRECISION = 10;
+
+/** Dimension values accepted by the engine, partial by design. */
+export type OpportunityDimensionScores = ContractOpportunityScore['dimensions'];
+
+/**
+ * The shared contract type. The engine never redeclares the domain shape, so
+ * its partial output can validate directly against `OpportunityScoreSchema`.
+ */
+export type OpportunityScore = ContractOpportunityScore;
 
 export interface OpportunityScoreInput {
+  /** Trimmed before use; an empty identifier is rejected. */
   opportunityId: string;
   /** Dimensions in the 0–100 range. Omit a dimension when it is unknown. */
   dimensions: OpportunityDimensionScores;
   /** Evidence credibility in the 0–1 range; separated from the score itself. */
   evidenceConfidence: number;
-  /** Evidence backing the supplied dimensions. Informational: scoring never invents evidence. */
+  /**
+   * Score-level evidence shared by every supplied dimension. A dimension is
+   * only measured when this list or `dimensionEvidence[dimension]` is non-empty.
+   */
   evidenceIds?: readonly string[] | undefined;
-}
-
-export type OpportunityScoreStatus = 'scored' | 'low_confidence' | 'insufficient_data';
-
-export interface OpportunityScore {
-  opportunityId: string;
-  /** Absent only when no dimension is available; never imputed. */
-  totalScore?: number | undefined;
-  /** Only the dimensions that were actually available and valid. */
-  dimensions: OpportunityDimensionScores;
-  evidenceConfidence: number;
-  /** Available weight divided by total weight (0–1). */
-  coverage: number;
-  missingData: OpportunityDimension[];
-  status: OpportunityScoreStatus;
-  scoreVersion: string;
+  /**
+   * Per-dimension evidence. Takes precedence over `evidenceIds`; an explicit
+   * empty list marks that dimension as unsupported even if score-level evidence
+   * exists.
+   */
+  dimensionEvidence?: Partial<Record<OpportunityDimension, readonly string[]>> | undefined;
 }
 
 /**
- * Clamps a finite dimension score to 0–100. Non-finite input is treated as
- * missing (`undefined`) rather than being coerced to a number.
+ * Accepts a dimension value only when it is a finite number inside 0–100.
+ * Out-of-range and non-finite values are treated as missing, not clamped:
+ * clamping a sentinel such as `-1` into a measured `0` would recreate the
+ * "missing as zero" hazard. Collectors must normalize values before scoring.
  */
-export function clampScore(value: number): number | undefined {
-  if (!Number.isFinite(value)) {
+export function normalizeScore(value: number): number | undefined {
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
     return undefined;
   }
-  return Math.min(100, Math.max(0, value));
+  return value;
 }
 
 /** Clamps a credibility value to 0–1; non-finite input falls back to 0. */

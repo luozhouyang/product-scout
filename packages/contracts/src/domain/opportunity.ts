@@ -37,8 +37,10 @@ export type OpportunityScoreStatus = z.infer<typeof OpportunityScoreStatusSchema
 
 export const OpportunityScoreSchema = z.object({
   opportunityId: IdSchema,
-  totalScore: ScoreSchema,
-  dimensions: OpportunityDimensionsSchema,
+  /** Absent when no dimension could be scored; never imputed as 0. */
+  totalScore: ScoreSchema.optional(),
+  /** Partial by design: only measured, evidence-backed dimensions are present. */
+  dimensions: OpportunityDimensionsSchema.partial(),
   evidenceConfidence: ConfidenceSchema,
   missingData: z.array(z.string()),
   scoreVersion: z.string().min(1),
