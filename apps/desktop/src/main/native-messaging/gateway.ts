@@ -1,0 +1,325 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+
+import {
+  CollectResultPayloadSchema,
+  CollectionEventSchema,
+  type CollectAction,
+  type CollectPlatform,
+  type CollectTaskPayload,
+  type CollectionEvent,
+  type MessageEnvelope,
+} from '@product-intelligence/contracts';
+import { AppError } from '@product-intelligence/shared';
+
+export const DEFAULT_TASK_ACCEPT_TIMEOUT_MS = 10_000;
+
+export interface CollectTaskRequest {
+  taskId?: string;
+  platform: CollectPlatform;
+  action: CollectAction;
+  query?: string;
+  url: string;
+  maxItems?: number;
+  checkpoint?: string;
+}
+
+export interface CollectResult {
+  taskId: string;
+  platform: string;
+  pageUrl: string;
+  records: unknown[];
+  extractedAt: string;
+  warnings: string[];
+  chunkCount: number;
+}
+
+export interface ExtensionGatewayOptions {
+  /** Writes an envelope to the connected native host (usually server.send). */
+  send: (envelope: MessageEnvelope) => void;
+  acceptTimeoutMs?: number;
+  createId?: () => string;
+  now?: () => Date;
+}
+
+interface PendingTask {
+  taskId: string;
+  accepted: boolean;
+  chunks: Set<string>;
+  records: unknown[];
+  platform: string;
+  pageUrl: string;
+  extractedAt: string;
+  warnings: string[];
+  totalChunks: number | undefined;
+  timer: NodeJS.Timeout;
+  resolve: (result: CollectResult) => void;
+  reject: (error: unknown) => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Desktop-side extension gateway. It sends collect tasks over the native
+ * messaging socket, waits for acceptance, de-duplicates result chunks by
+ * `${taskId}:${pageIndex}:${chunkIndex}` and re-emits protocol events.
+ */
+export class ExtensionGateway {
+  readonly #send: (envelope: MessageEnvelope) => void;
+  readonly #acceptTimeoutMs: number;
+  readonly #createId: () => string;
+  readonly #now: () => Date;
+  readonly #emitter = new EventEmitter();
+  readonly #pending = new Map<string, PendingTask>();
+  #disposed = false;
+
+  constructor(options: ExtensionGatewayOptions) {
+    this.#send = options.send;
+    this.#acceptTimeoutMs = options.acceptTimeoutMs ?? DEFAULT_TASK_ACCEPT_TIMEOUT_MS;
+    this.#createId = options.createId ?? (() => randomUUID());
+    this.#now = options.now ?? (() => new Date());
+  }
+
+  get pendingCount(): number {
+    return this.#pending.size;
+  }
+
+  /** Subscribes to collection events; returns an unsubscribe function. */
+  onEvent(listener: (event: CollectionEvent) => void): () => void {
+    this.#emitter.on('event', listener);
+    return () => {
+      this.#emitter.off('event', listener);
+    };
+  }
+
+  /** Subscribes to a specific event type (e.g. `task.progress`). */
+  onEventType(
+    type: CollectionEvent['type'],
+    listener: (event: CollectionEvent) => void,
+  ): () => void {
+    this.#emitter.on(type, listener);
+    return () => {
+      this.#emitter.off(type, listener);
+    };
+  }
+
+  /** Sends a collect.task and resolves when all result chunks arrived. */
+  sendTask(request: CollectTaskRequest): Promise<CollectResult> {
+    if (this.#disposed) {
+      return Promise.reject(new AppError('INTERNAL_ERROR', 'Extension gateway has been disposed'));
+    }
+
+    const taskId = request.taskId ?? randomUUID();
+    const payload: CollectTaskPayload = {
+      taskId,
+      platform: request.platform,
+      action: request.action,
+      url: request.url,
+    };
+    if (request.query !== undefined) {
+      payload.query = request.query;
+    }
+    if (request.maxItems !== undefined) {
+      payload.maxItems = request.maxItems;
+    }
+    if (request.checkpoint !== undefined) {
+      payload.checkpoint = request.checkpoint;
+    }
+
+    const envelope: MessageEnvelope<CollectTaskPayload> = {
+      id: this.#createId(),
+      version: '1',
+      type: 'collect.task',
+      timestamp: this.#now().toISOString(),
+      source: 'desktop',
+      target: 'extension',
+      correlationId: taskId,
+      payload,
+    };
+
+    const promise = new Promise<CollectResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(taskId);
+        reject(
+          new AppError(
+            'BROWSER_DISCONNECTED',
+            `Timed out waiting for task.accepted after ${this.#acceptTimeoutMs}ms`,
+            { retryable: true, context: { taskId } },
+          ),
+        );
+      }, this.#acceptTimeoutMs);
+      timer.unref();
+
+      this.#pending.set(taskId, {
+        taskId,
+        accepted: false,
+        chunks: new Set(),
+        records: [],
+        platform: request.platform,
+        pageUrl: request.url,
+        extractedAt: this.#now().toISOString(),
+        warnings: [],
+        totalChunks: undefined,
+        timer,
+        resolve,
+        reject,
+      });
+    });
+
+    try {
+      this.#send(envelope);
+    } catch (error) {
+      this.#failTask(
+        taskId,
+        new AppError('BROWSER_DISCONNECTED', 'Failed to send collect.task to the extension', {
+          retryable: true,
+          cause: error,
+          context: { taskId },
+        }),
+      );
+    }
+
+    return promise;
+  }
+
+  /** Routes one validated envelope received from the native host. */
+  handleEnvelope(envelope: MessageEnvelope): void {
+    if (envelope.type === 'collect.result') {
+      this.#handleResult(envelope);
+      return;
+    }
+
+    const payload = isRecord(envelope.payload) ? envelope.payload : {};
+    const eventResult = CollectionEventSchema.safeParse({
+      ...payload,
+      type: envelope.type,
+    });
+    if (!eventResult.success) {
+      return;
+    }
+
+    const event = eventResult.data;
+    this.#emitEvent(event);
+
+    const pending = this.#pending.get(event.taskId);
+    if (pending === undefined) {
+      return;
+    }
+
+    switch (event.type) {
+      case 'task.accepted': {
+        pending.accepted = true;
+        clearTimeout(pending.timer);
+        break;
+      }
+      case 'task.failed': {
+        this.#failTask(
+          event.taskId,
+          new AppError('EXTRACTION_FAILED', event.error, {
+            retryable: true,
+            context: { taskId: event.taskId },
+          }),
+        );
+        break;
+      }
+      case 'task.completed': {
+        this.#completeTask(pending);
+        break;
+      }
+      case 'task.progress':
+      case 'task.result': {
+        break;
+      }
+    }
+  }
+
+  /** Rejects every in-flight task after the native host disconnects. */
+  handleDisconnect(): void {
+    const taskIds = Array.from(this.#pending.keys());
+    for (const taskId of taskIds) {
+      this.#failTask(
+        taskId,
+        new AppError('BROWSER_DISCONNECTED', 'Native host disconnected', {
+          retryable: true,
+          context: { taskId },
+        }),
+      );
+    }
+  }
+
+  dispose(): void {
+    if (this.#disposed) {
+      return;
+    }
+    this.handleDisconnect();
+    this.#disposed = true;
+    this.#emitter.removeAllListeners();
+  }
+
+  #handleResult(envelope: MessageEnvelope): void {
+    const result = CollectResultPayloadSchema.safeParse(envelope.payload);
+    if (!result.success) {
+      return;
+    }
+
+    const payload = result.data;
+    const pending = this.#pending.get(payload.taskId);
+    if (pending === undefined) {
+      return;
+    }
+
+    const key = `${payload.taskId}:${payload.pageIndex ?? 0}:${payload.chunkIndex ?? 0}`;
+    if (pending.chunks.has(key)) {
+      return;
+    }
+    pending.chunks.add(key);
+
+    pending.records.push(...payload.records);
+    pending.platform = payload.platform;
+    pending.pageUrl = payload.pageUrl;
+    pending.extractedAt = payload.extractedAt;
+    for (const warning of payload.warnings) {
+      if (!pending.warnings.includes(warning)) {
+        pending.warnings.push(warning);
+      }
+    }
+    if (payload.totalChunks !== undefined) {
+      pending.totalChunks = payload.totalChunks;
+    }
+
+    if (pending.totalChunks !== undefined && pending.chunks.size >= pending.totalChunks) {
+      this.#completeTask(pending);
+    }
+  }
+
+  #completeTask(pending: PendingTask): void {
+    clearTimeout(pending.timer);
+    this.#pending.delete(pending.taskId);
+    pending.resolve({
+      taskId: pending.taskId,
+      platform: pending.platform,
+      pageUrl: pending.pageUrl,
+      records: pending.records,
+      extractedAt: pending.extractedAt,
+      warnings: pending.warnings,
+      chunkCount: pending.chunks.size,
+    });
+  }
+
+  #failTask(taskId: string, error: AppError): void {
+    const pending = this.#pending.get(taskId);
+    if (pending === undefined) {
+      return;
+    }
+    clearTimeout(pending.timer);
+    this.#pending.delete(taskId);
+    pending.reject(error);
+  }
+
+  #emitEvent(event: CollectionEvent): void {
+    this.#emitter.emit('event', event);
+    this.#emitter.emit(event.type, event);
+  }
+}

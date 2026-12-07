@@ -1,0 +1,202 @@
+import { timingSafeEqual } from 'node:crypto';
+import { chmod, mkdir, rm } from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+
+import {
+  HostHelloSchema,
+  MessageEnvelopeSchema,
+  type MessageEnvelope,
+} from '@product-intelligence/contracts';
+import { AppError } from '@product-intelligence/shared';
+
+import {
+  EXTENSION_TO_HOST_MAX_BYTES,
+  FrameDecoder,
+  HOST_TO_EXTENSION_MAX_BYTES,
+  encodeFrame,
+} from './wire.ts';
+
+export const NATIVE_HOST_PROTOCOL_VERSION = 1;
+
+export interface NativeMessagingServerOptions {
+  /** Unix socket path or Windows named pipe. */
+  socketPath: string;
+  /** Shared secret written by the host installer. */
+  token: string;
+  /** Called for every authenticated envelope from the extension. */
+  onEnvelope: (envelope: MessageEnvelope) => void | Promise<void>;
+  protocolVersion?: number;
+  /** Inbound budget (extension -> host); defaults to 4 MB. */
+  maxBytes?: number;
+  onError?: (error: unknown) => void;
+}
+
+export interface NativeMessagingServer {
+  readonly socketPath: string;
+  readonly protocolVersion: number;
+  readonly connectionCount: number;
+  /** Sends a frame to every authenticated host; returns the number written. */
+  send(message: unknown): number;
+  close(): Promise<void>;
+}
+
+function tokensMatch(expected: string, actual: string): boolean {
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  const actualBuffer = Buffer.from(actual, 'utf8');
+  return (
+    expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer)
+  );
+}
+
+/**
+ * Starts the Electron-side IPC server. Authentication is a token handshake on
+ * the first frame; only authenticated sockets later receive outbound frames.
+ */
+export async function startNativeMessagingServer(
+  options: NativeMessagingServerOptions,
+): Promise<NativeMessagingServer> {
+  const protocolVersion = options.protocolVersion ?? NATIVE_HOST_PROTOCOL_VERSION;
+  const maxBytes = options.maxBytes ?? EXTENSION_TO_HOST_MAX_BYTES;
+  const sockets = new Set<net.Socket>();
+  const isWindows = process.platform === 'win32';
+
+  const reportError = (error: unknown): void => {
+    options.onError?.(error);
+  };
+
+  if (!isWindows) {
+    const directory = path.dirname(options.socketPath);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await chmod(directory, 0o700);
+    await rm(options.socketPath, { force: true });
+  }
+
+  const server = net.createServer({ allowHalfOpen: false }, (socket) => {
+    socket.setNoDelay(true);
+    const decoder = new FrameDecoder({ maxBytes });
+    let authenticated = false;
+
+    socket.on('data', (chunk: Buffer) => {
+      let messages: unknown[];
+      try {
+        messages = decoder.push(chunk);
+      } catch (error) {
+        reportError(error);
+        socket.destroy();
+        return;
+      }
+
+      for (const message of messages) {
+        if (!authenticated) {
+          const hello = HostHelloSchema.safeParse(message);
+          if (!hello.success || !tokensMatch(options.token, hello.data.token)) {
+            socket.destroy();
+            return;
+          }
+
+          authenticated = true;
+          sockets.add(socket);
+          try {
+            socket.write(
+              encodeFrame(
+                { type: 'host.hello.ack', protocolVersion, ok: true },
+                { maxBytes: HOST_TO_EXTENSION_MAX_BYTES },
+              ),
+            );
+          } catch (error) {
+            reportError(error);
+            socket.destroy();
+            return;
+          }
+          continue;
+        }
+
+        const envelope = MessageEnvelopeSchema.safeParse(message);
+        if (!envelope.success) {
+          reportError(
+            new AppError('INVALID_DATA', 'Native messaging envelope failed validation', {
+              cause: envelope.error,
+            }),
+          );
+          socket.destroy();
+          return;
+        }
+
+        try {
+          Promise.resolve(options.onEnvelope(envelope.data)).catch(reportError);
+        } catch (error) {
+          reportError(error);
+        }
+      }
+    });
+
+    socket.on('close', () => {
+      sockets.delete(socket);
+    });
+
+    socket.on('error', (error) => {
+      sockets.delete(socket);
+      reportError(error);
+    });
+  });
+
+  server.on('error', reportError);
+
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => {
+      server.off('listening', onListening);
+      reject(error);
+    };
+    const onListening = (): void => {
+      server.off('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(options.socketPath);
+  });
+
+  if (!isWindows) {
+    await chmod(options.socketPath, 0o600);
+  }
+
+  let closed = false;
+  return {
+    socketPath: options.socketPath,
+    protocolVersion,
+    get connectionCount() {
+      return sockets.size;
+    },
+    send(message: unknown): number {
+      if (sockets.size === 0) {
+        return 0;
+      }
+      const frame = encodeFrame(message, { maxBytes: HOST_TO_EXTENSION_MAX_BYTES });
+      let written = 0;
+      for (const socket of sockets) {
+        socket.write(frame);
+        written += 1;
+      }
+      return written;
+    },
+    async close(): Promise<void> {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      sockets.clear();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        // A server without listeners closes immediately; listening servers fire
+        // the callback once remaining sockets are gone.
+      });
+      if (!isWindows) {
+        await rm(options.socketPath, { force: true });
+      }
+    },
+  };
+}
