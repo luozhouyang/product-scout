@@ -78,6 +78,16 @@ function firstRecord<T>(result: ConnectorResult<T[]>): ConnectorResult<T> {
   return common;
 }
 
+function hasMismatchedRecordPlatform(records: readonly unknown[], platform: string): boolean {
+  return records.some((record) => {
+    if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+      return false;
+    }
+    const value = (record as Record<string, unknown>)['platform'];
+    return typeof value === 'string' && value !== platform;
+  });
+}
+
 /**
  * Shared implementation for marketplace connectors whose extraction happens in
  * the browser extension.
@@ -254,10 +264,34 @@ export abstract class DelegatingMarketplaceConnector implements MarketplaceConne
       retrievedAt: payload.extractedAt,
     };
 
+    if (payload.platform !== this.platform) {
+      return failed(
+        this.id,
+        `The collection gateway returned ${options.label} for platform "${payload.platform}" while "${this.platform}" was requested.`,
+        {
+          ...context,
+          code: 'INVALID_RESPONSE',
+          retryable: false,
+        },
+      );
+    }
+
     if (!parsed.success) {
       return failed(
         this.id,
         `The collection gateway returned invalid ${options.label}: ${parsed.error.message}`,
+        {
+          ...context,
+          code: 'INVALID_RESPONSE',
+          retryable: false,
+        },
+      );
+    }
+
+    if (hasMismatchedRecordPlatform(parsed.data, this.platform)) {
+      return failed(
+        this.id,
+        `The collection gateway returned ${options.label} containing a record for another platform.`,
         {
           ...context,
           code: 'INVALID_RESPONSE',

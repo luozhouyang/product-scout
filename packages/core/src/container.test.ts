@@ -87,4 +87,21 @@ describe('createCoreContainer marketplace registration', () => {
       database.close();
     }
   });
+
+  it('forwards the injected clock to marketplace connectors', async () => {
+    const database = createTestDatabase();
+    container = createCoreContainer({ database, now: () => new Date(NOW) });
+
+    try {
+      const etsy = container.connectors.getMarketplace('etsy');
+      const result = await etsy?.searchProducts({ query: 'wall art' });
+
+      expect(result?.status).toBe('unavailable');
+      expect(result?.source.retrievedAt).toBe(NOW);
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
 });

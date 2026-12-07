@@ -139,7 +139,11 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
     const events = options.events ?? new EventBus();
     const connectors =
       options.connectors ??
-      registerMarketplaceConnectors(new ConnectorRegistry(), options.marketplaceGateway);
+      registerMarketplaceConnectors(
+        new ConnectorRegistry(),
+        options.marketplaceGateway,
+        options.now === undefined ? {} : { now: options.now },
+      );
     const taskStore = new SqliteTaskStore(database.db);
     const taskScheduler = sharedTaskScheduler;
     const taskExecutor = new TaskExecutor(taskStore, taskScheduler);

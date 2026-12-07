@@ -52,6 +52,24 @@ function listing(overrides: Partial<NormalizedListing> = {}): NormalizedListing 
   };
 }
 
+function temuListing(overrides: Partial<NormalizedListing> = {}): NormalizedListing {
+  return {
+    platform: 'temu',
+    externalId: 'temu-goods-1',
+    title: 'Cotton canvas tote bag',
+    url: 'https://www.temu.com/goods/1.html',
+    price: { amount: 8.99, currency: 'USD' },
+    images: [],
+    attributes: { goodsId: '1' },
+    source: {
+      sourceUrl: TEMU_SEARCH_URL,
+      collectedAt: NOW,
+      extractionMethod: 'dom',
+    },
+    ...overrides,
+  };
+}
+
 function listingDetail(overrides: Partial<ListingDetail> = {}): ListingDetail {
   return {
     id: 'etsy-listing-listing-1',
@@ -189,6 +207,54 @@ describe('EtsyConnector', () => {
     expect(result.metadata?.warnings).toEqual(['search result 1: price missing']);
   });
 
+  it('surfaces unsupported search filters as warnings and reports partial', async () => {
+    const { gateway } = gatewayReturning(collectPayload({ records: [listing()] }));
+
+    const result = await new EtsyConnector({ gateway }).searchProducts({
+      query: 'wall art',
+      market: 'US',
+      category: 'mugs',
+      filters: { color: 'red' },
+    });
+
+    expect(result.status).toBe('partial');
+    expect(result.metadata?.warnings).toHaveLength(3);
+    expect(result.metadata?.warnings?.join(' ')).toMatch(/market filtering/);
+    expect(result.metadata?.warnings?.join(' ')).toMatch(/category filtering/);
+    expect(result.metadata?.warnings?.join(' ')).toMatch(/search filters/);
+  });
+
+  it('returns an honest empty success for an empty search result set', async () => {
+    const { gateway } = gatewayReturning(collectPayload());
+
+    const result = await new EtsyConnector({ gateway }).searchProducts({ query: 'wall art' });
+
+    expect(result.status).toBe('success');
+    expect(result.data).toEqual([]);
+    expect(result.metadata?.completeness).toBe(0);
+  });
+
+  it('rejects a gateway payload for another platform as INVALID_RESPONSE', async () => {
+    const { gateway } = gatewayReturning(collectPayload({ platform: 'temu' }));
+
+    const result = await new EtsyConnector({ gateway }).searchProducts({ query: 'wall art' });
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('INVALID_RESPONSE');
+    expect(result.data).toBeUndefined();
+  });
+
+  it('rejects records carrying another platform as INVALID_RESPONSE', async () => {
+    const { gateway } = gatewayReturning(
+      collectPayload({ records: [listing({ platform: 'temu' })] }),
+    );
+
+    const result = await new EtsyConnector({ gateway }).searchProducts({ query: 'wall art' });
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('INVALID_RESPONSE');
+  });
+
   it('fails instead of dropping records that do not match the normalized listing schema', async () => {
     const { gateway } = gatewayReturning(
       collectPayload({ records: [{ platform: 'etsy', externalId: 'broken' }] }),
@@ -292,7 +358,7 @@ describe('EtsyConnector', () => {
 describe('TemuConnector', () => {
   it('delegates search to the collection gateway with an encoded Temu URL', async () => {
     const { gateway, calls } = gatewayReturning(
-      collectPayload({ platform: 'temu', pageUrl: TEMU_SEARCH_URL, records: [listing()] }),
+      collectPayload({ platform: 'temu', pageUrl: TEMU_SEARCH_URL, records: [temuListing()] }),
     );
 
     const result = await new TemuConnector({ gateway }).searchProducts({ query: 'wall art' });
@@ -304,6 +370,7 @@ describe('TemuConnector', () => {
       query: 'wall art',
     });
     expect(result.status).toBe('success');
+    expect(result.data).toEqual([temuListing()]);
   });
 
   it('returns unsupported for seller detail instead of calling the gateway', async () => {
@@ -336,7 +403,7 @@ describe('collection gateway failure mapping', () => {
     expect(result.error?.retryable).toBe(true);
   });
 
-  it('maps a disconnected browser to unavailable', async () => {
+  it('maps a disconnected browser to unavailable and keeps the original code', async () => {
     const connector = new EtsyConnector({
       gateway: failingGateway(
         new CollectionGatewayError('BROWSER_DISCONNECTED', 'Native host disconnected', {
@@ -349,6 +416,50 @@ describe('collection gateway failure mapping', () => {
 
     expect(result.status).toBe('unavailable');
     expect(result.error?.retryable).toBe(true);
+    expect(result.metadata?.warnings?.join(' ')).toContain('BROWSER_DISCONNECTED');
+  });
+
+  it.each([
+    { errorCode: 'RATE_LIMITED', status: 'rate_limited' },
+    { errorCode: 'BROWSER_DISCONNECTED', status: 'unavailable' },
+    { errorCode: 'FORBIDDEN', status: 'failed' },
+    { errorCode: 'CAPTCHA', status: 'failed' },
+  ] as const)(
+    'maps plain-object errorCode $errorCode to $status',
+    async ({ errorCode, status }) => {
+      const connector = new EtsyConnector({
+        gateway: failingGateway({ errorCode, message: `${errorCode} signal` }),
+      });
+
+      const result = await connector.searchProducts({ query: 'wall art' });
+
+      expect(result.status).toBe(status);
+      expect(result.data).toBeUndefined();
+      if (status === 'failed') {
+        expect(result.error?.code).toBe(errorCode);
+        expect(result.error?.retryable).toBe(false);
+      }
+      if (status === 'unavailable') {
+        expect(result.metadata?.warnings?.join(' ')).toContain(errorCode);
+      }
+    },
+  );
+
+  it('reads the extension error code preserved in bridge context', async () => {
+    const connector = new EtsyConnector({
+      gateway: failingGateway({
+        code: 'EXTRACTION_FAILED',
+        message: 'page blocked',
+        retryable: false,
+        context: { taskId: 'task-1', extensionErrorCode: 'CAPTCHA' },
+      }),
+    });
+
+    const result = await connector.searchProducts({ query: 'wall art' });
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('CAPTCHA');
+    expect(result.error?.retryable).toBe(false);
   });
 
   it('maps an unknown error to failed without inventing data', async () => {
@@ -400,6 +511,35 @@ describe('extension collection gateway adapter', () => {
       warnings: ['one warning'],
     });
   });
+
+  it('forwards nextCheckpoint and surfaces it as metadata.nextCursor', async () => {
+    const gateway = createExtensionCollectionGateway({
+      async sendTask() {
+        return {
+          taskId: 'extension-task-2',
+          platform: 'etsy',
+          pageUrl: ETSY_SEARCH_URL,
+          records: [listing()],
+          extractedAt: NOW,
+          warnings: [],
+          nextCheckpoint: 'page-2',
+        };
+      },
+    });
+
+    const payload = await gateway.collect({
+      platform: 'etsy',
+      action: 'search',
+      url: ETSY_SEARCH_URL,
+      query: 'wall art',
+    });
+    expect(payload.nextCheckpoint).toBe('page-2');
+
+    const result = await new EtsyConnector({ gateway }).searchProducts({ query: 'wall art' });
+    expect(result.status).toBe('partial');
+    expect(result.metadata?.nextCursor).toBe('page-2');
+    expect(result.metadata?.warnings?.join(' ')).toMatch(/checkpoint as the cursor/);
+  });
 });
 
 describe('marketplace connector registration', () => {
@@ -411,5 +551,14 @@ describe('marketplace connector registration', () => {
     expect(registry.getMarketplace('etsy')?.id).toBe('etsy');
     expect(registry.getMarketplace('temu')?.id).toBe('temu');
     expect(registry.getMarketplace('temu')?.capabilities.getSellerDetail).toBe(false);
+  });
+
+  it('throws on duplicate platform registration instead of silently overwriting', () => {
+    const { gateway } = gatewayReturning(collectPayload());
+    const registry = registerMarketplaceConnectors(new ConnectorRegistry(), gateway);
+
+    expect(() => registerMarketplaceConnectors(registry, gateway)).toThrow(
+      /already registered for platform "etsy"/,
+    );
   });
 });

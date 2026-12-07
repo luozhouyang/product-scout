@@ -17,6 +17,10 @@ export interface MarketplaceConnectorRegistrationOptions {
  * A missing gateway is intentional: the connectors still register (so the UI
  * can list them and report honest capabilities) but return `unavailable` until
  * the browser bridge supplies a `CollectionGateway`.
+ *
+ * Registration is deliberately strict: registering the same platform twice
+ * throws through `ConnectorRegistry`, so a duplicate cannot silently replace a
+ * connector that other services already hold.
  */
 export function registerMarketplaceConnectors(
   registry: ConnectorRegistry,

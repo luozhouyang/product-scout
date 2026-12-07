@@ -45,6 +45,12 @@ function statusForCode(code: string): CollectionGatewayFailureStatus {
     case 'CONNECTOR_UNAVAILABLE':
     case 'BROWSER_DISCONNECTED':
       return 'unavailable';
+    // Anti-bot signals are terminal for the requested page; the connector
+    // reports them as a failure with the original code preserved.
+    case 'FORBIDDEN':
+    case 'CAPTCHA':
+    case 'BLOCKED':
+      return 'failed';
     default:
       return 'failed';
   }
@@ -74,6 +80,8 @@ export class CollectionGatewayError extends Error {
 
 interface GatewayErrorShape {
   code?: unknown;
+  errorCode?: unknown;
+  context?: unknown;
   message?: unknown;
   retryable?: unknown;
   status?: unknown;
@@ -85,6 +93,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFailureStatus(value: unknown): value is CollectionGatewayFailureStatus {
   return value === 'failed' || value === 'rate_limited' || value === 'unavailable';
+}
+
+/**
+ * Reads the stable error code from either the in-process `code` field or the
+ * native-messaging `errorCode` field. The extension emits `errorCode`, while
+ * desktop `AppError` uses `code`. The desktop bridge also preserves the
+ * extension code as `context.extensionErrorCode` when normalizing anti-bot
+ * failures, so that nested field is read defensively too.
+ */
+function readErrorCode(shape: GatewayErrorShape): string | undefined {
+  let direct: string | undefined;
+  for (const candidate of [shape.code, shape.errorCode]) {
+    if (typeof candidate === 'string' && candidate.length > 0) {
+      direct = candidate;
+      break;
+    }
+  }
+
+  if (typeof shape.context === 'object' && shape.context !== null) {
+    const context = shape.context as Record<string, unknown>;
+    for (const key of ['extensionErrorCode', 'errorCode']) {
+      const candidate = context[key];
+      if (typeof candidate === 'string' && candidate.length > 0) {
+        // The desktop bridge normalizes unsupported anti-bot codes to
+        // EXTRACTION_FAILED but keeps the precise extension code in context.
+        if (
+          direct === undefined ||
+          direct === 'EXTRACTION_FAILED' ||
+          direct === 'CONNECTOR_FAILED'
+        ) {
+          return candidate;
+        }
+        return direct;
+      }
+    }
+  }
+
+  return direct;
 }
 
 function readFailure(error: unknown): {
@@ -104,7 +150,7 @@ function readFailure(error: unknown): {
 
   if (isRecord(error)) {
     const shape = error as GatewayErrorShape;
-    const code = typeof shape.code === 'string' ? shape.code : 'CONNECTOR_FAILED';
+    const code = readErrorCode(shape) ?? 'CONNECTOR_FAILED';
     const status = isFailureStatus(shape.status) ? shape.status : statusForCode(code);
     const retryable =
       typeof shape.retryable === 'boolean'
@@ -155,6 +201,9 @@ export function mapCollectionGatewayFailure(
       return unavailable(connectorId, failure.message, {
         ...source,
         retryable: failure.retryable,
+        metadata: {
+          warnings: [`original gateway failure code: ${failure.code}`],
+        },
       });
     case 'failed':
       return failed(connectorId, failure.message, {
@@ -173,6 +222,11 @@ export interface CollectTaskSenderResult {
   records: unknown[];
   extractedAt: string;
   warnings: string[];
+  /**
+   * Cursor for the next page when the sender aggregates checkpointed chunks.
+   * Optional so older desktop gateways remain compatible.
+   */
+  nextCheckpoint?: string;
 }
 
 /** Narrow structural port implemented by the desktop `ExtensionGateway`. */
@@ -196,6 +250,7 @@ export function createExtensionCollectionGateway(sender: CollectTaskSender): Col
         records: result.records,
         extractedAt: result.extractedAt,
         warnings: result.warnings,
+        ...(result.nextCheckpoint === undefined ? {} : { nextCheckpoint: result.nextCheckpoint }),
       };
     },
   };
