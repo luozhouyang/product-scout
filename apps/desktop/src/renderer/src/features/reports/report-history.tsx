@@ -36,6 +36,8 @@ export interface ReportHistoryProps {
   isLoading?: boolean | undefined;
   /** Human-readable, already-redacted error text. */
   error?: string | null | undefined;
+  /** Report ids currently being re-exported; only those rows are disabled. */
+  pendingReportIds?: ReadonlySet<string> | undefined;
   /** Re-export an existing report in its stored format. */
   onExport?: ((report: ResearchReport) => void) | undefined;
   /** Delete an existing report after an explicit confirmation. */
@@ -73,15 +75,17 @@ function DeleteButton({
 
 function ReportRow({
   report,
+  isPending,
   onExport,
   onDelete,
 }: {
   report: ResearchReport;
+  isPending: boolean;
   onExport?: ((report: ResearchReport) => void) | undefined;
   onDelete?: ((report: ResearchReport) => void) | undefined;
 }) {
   return (
-    <li className="flex flex-col gap-3 rounded-lg border border-border p-3">
+    <li className="flex flex-col gap-3 rounded-lg border border-border p-3" aria-busy={isPending}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">{reportFormatLabel(report.format)}</Badge>
         <span className="text-xs text-muted-foreground">
@@ -112,8 +116,13 @@ function ReportRow({
       {onExport === undefined && onDelete === undefined ? null : (
         <div className="flex flex-wrap items-center gap-2">
           {onExport === undefined ? null : (
-            <Button variant="outline" size="sm" onClick={() => onExport(report)}>
-              Export {reportFormatLabel(report.format)}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isPending}
+              onClick={() => onExport(report)}
+            >
+              {isPending ? 'Exporting…' : `Export ${reportFormatLabel(report.format)}`}
             </Button>
           )}
           {onDelete === undefined ? null : <DeleteButton report={report} onDelete={onDelete} />}
@@ -134,10 +143,12 @@ export function ReportHistory({
   reports,
   isLoading,
   error,
+  pendingReportIds,
   onExport,
   onDelete,
 }: ReportHistoryProps) {
   const [formatFilter, setFormatFilter] = useState<ReportFormat | 'all'>('all');
+  const pending = pendingReportIds ?? new Set<string>();
 
   if (isLoading === true) {
     return <EmptyState title="Loading reports…" />;
@@ -196,7 +207,13 @@ export function ReportHistory({
       ) : (
         <ul className="flex flex-col gap-2" aria-label="Reports">
           {visibleReports.map((report) => (
-            <ReportRow key={report.id} report={report} onExport={onExport} onDelete={onDelete} />
+            <ReportRow
+              key={report.id}
+              report={report}
+              isPending={pending.has(report.id)}
+              onExport={onExport}
+              onDelete={onDelete}
+            />
           ))}
         </ul>
       )}

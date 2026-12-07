@@ -30,6 +30,16 @@ const REPORT: ResearchReport = {
   evidenceIds: ['e1', 'e2'],
 };
 
+const PDF_REPORT: ResearchReport = {
+  id: 'report-2',
+  taskId: 'task-2',
+  opportunityIds: ['opp-2'],
+  format: 'pdf',
+  filePath: '/reports/report-2.pdf',
+  generatedAt: '2026-12-06T10:00:00.000Z',
+  evidenceIds: ['e3'],
+};
+
 function mockList(
   data: ResearchReport[] | undefined,
   options: { isLoading?: boolean; error?: Error | null } = {},
@@ -75,6 +85,42 @@ describe('ReportsPage', () => {
     );
     expect(await screen.findByText('Report exported')).toBeInTheDocument();
     expect(screen.getByText('/reports/regenerated-report-1.md')).toBeInTheDocument();
+    expect(screen.getByText(/Exported in \d+ ms\./)).toBeInTheDocument();
+  });
+
+  it('describes the page as listing and re-exporting, not generating', () => {
+    mockList([REPORT]);
+
+    render(<ReportsPage />);
+
+    expect(
+      screen.getByText(
+        'Review generated research reports and re-export them in their stored format.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Generate and export/)).not.toBeInTheDocument();
+  });
+
+  it('tracks pending state per report so one export cannot corrupt another', async () => {
+    const user = userEvent.setup();
+    mockList([REPORT, PDF_REPORT]);
+    let resolveExport: ((value: ResearchReport) => void) | undefined;
+    invokeIpcMock.mockReturnValue(
+      new Promise<ResearchReport>((resolve) => {
+        resolveExport = resolve;
+      }),
+    );
+
+    render(<ReportsPage />);
+    await user.click(screen.getByRole('button', { name: 'Export Markdown' }));
+
+    expect(await screen.findByRole('button', { name: 'Exporting…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export PDF' })).toBeEnabled();
+
+    resolveExport?.({ ...REPORT, filePath: '/reports/regenerated-report-1.md' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Export Markdown' })).toBeEnabled(),
+    );
   });
 
   it('redacts a failed export and never claims success', async () => {

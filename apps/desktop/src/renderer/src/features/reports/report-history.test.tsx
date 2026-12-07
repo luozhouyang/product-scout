@@ -69,6 +69,19 @@ describe('ReportHistory', () => {
     expect(onExport).toHaveBeenCalledWith(MARKDOWN_REPORT);
   });
 
+  it('disables and labels only the exporting row', () => {
+    render(
+      <ReportHistory
+        reports={[MARKDOWN_REPORT, PDF_REPORT]}
+        pendingReportIds={new Set(['report-1'])}
+        onExport={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export PDF' })).toBeEnabled();
+  });
+
   it('requires an explicit confirmation before deleting', async () => {
     const user = userEvent.setup();
     const onDelete = vi.fn();

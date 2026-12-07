@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import type { Evidence, Opportunity, ResearchReport } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildPersistedReportDocument,
@@ -48,6 +48,28 @@ const evidence: Evidence = {
   metadata: {},
 };
 
+const history: ResearchReport[] = [
+  report,
+  {
+    ...report,
+    id: 'report-2',
+    taskId: 'task-2',
+    opportunityIds: ['opp-2'],
+    format: 'pdf',
+    filePath: '/old/report-2.pdf',
+    generatedAt: '2026-12-02T00:00:00.000Z',
+  },
+  {
+    ...report,
+    id: 'report-3',
+    taskId: 'task-1',
+    opportunityIds: ['opp-1'],
+    format: 'markdown',
+    filePath: '/old/report-3.md',
+    generatedAt: '2026-12-03T00:00:00.000Z',
+  },
+];
+
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'reports-ipc-'));
 });
@@ -58,7 +80,10 @@ afterEach(async () => {
 
 function dependencies(overrides: Partial<ReportsIpcDependencies> = {}): ReportsIpcDependencies {
   return {
-    research: { findReport: (id) => (id === report.id ? report : undefined) },
+    research: {
+      findReport: (id) => (id === report.id ? report : undefined),
+      listReportRecords: () => history,
+    },
     opportunities: { findById: (id) => (id === opportunity.id ? opportunity : undefined) },
     evidence: { findByIds: (ids) => (ids.includes(evidence.id) ? [evidence] : []) },
     appPaths: { reports: directory },
@@ -88,6 +113,58 @@ describe('buildPersistedReportDocument', () => {
     expect(document.risks?.some((risk) => risk.includes('未随报告记录持久化'))).toBe(true);
     expect(document.opportunityIds).toEqual(['opp-1']);
     expect(document.evidenceIds).toEqual(['ev-1', 'ev-9']);
+  });
+});
+
+describe('reports.list IPC handler', () => {
+  it('passes task and format filters with the default pagination', async () => {
+    const listReportRecords = vi.fn(() => [history[2]!]);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: { findReport: () => undefined, listReportRecords },
+      }),
+    );
+
+    await expect(
+      handlers['reports.list']({ taskId: 'task-1', format: 'markdown' }),
+    ).resolves.toEqual([history[2]]);
+    expect(listReportRecords).toHaveBeenCalledWith({
+      taskId: 'task-1',
+      format: 'markdown',
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it('honors explicit limit and offset', async () => {
+    const listReportRecords = vi.fn(() => []);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: { findReport: () => undefined, listReportRecords },
+      }),
+    );
+
+    await expect(handlers['reports.list']({ limit: 5, offset: 10 })).resolves.toEqual([]);
+    expect(listReportRecords).toHaveBeenCalledWith({ limit: 5, offset: 10 });
+  });
+
+  it('filters by opportunity before applying pagination', async () => {
+    const listReportRecords = vi.fn(() => history);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: { findReport: () => undefined, listReportRecords },
+      }),
+    );
+
+    const result = await handlers['reports.list']({
+      opportunityId: 'opp-1',
+      limit: 1,
+      offset: 1,
+    });
+
+    expect(result.map((record) => record.id)).toEqual(['report-3']);
+    // Pagination happens in memory after the opportunity filter.
+    expect(listReportRecords).toHaveBeenCalledWith({});
   });
 });
 

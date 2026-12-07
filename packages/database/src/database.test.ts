@@ -183,6 +183,69 @@ describe('database', () => {
     expect(research.listReports('task-1')).toHaveLength(1);
   });
 
+  it('lists report records across tasks with filters, order and pagination', () => {
+    const research = new ResearchRepository(handle.db);
+    research.saveReport({
+      id: 'report-a',
+      taskId: 'task-1',
+      opportunityIds: ['opp-1'],
+      format: 'markdown',
+      filePath: '/tmp/report-a.md',
+      generatedAt: '2026-12-01T00:00:00.000Z',
+      evidenceIds: [],
+    });
+    research.saveReport({
+      id: 'report-b',
+      taskId: 'task-1',
+      opportunityIds: ['opp-2'],
+      format: 'pdf',
+      filePath: '/tmp/report-b.pdf',
+      generatedAt: '2026-12-03T00:00:00.000Z',
+      evidenceIds: ['ev-1'],
+    });
+    research.saveReport({
+      id: 'report-c',
+      taskId: 'task-2',
+      opportunityIds: ['opp-1', 'opp-2'],
+      format: 'markdown',
+      filePath: '/tmp/report-c.md',
+      generatedAt: '2026-12-03T00:00:00.000Z',
+      evidenceIds: [],
+    });
+    research.saveReport({
+      id: 'report-d',
+      taskId: 'task-2',
+      opportunityIds: [],
+      format: 'csv',
+      filePath: '/tmp/report-d.csv',
+      generatedAt: '2026-12-02T00:00:00.000Z',
+      evidenceIds: [],
+    });
+
+    // Newest first, id desc breaks the `generatedAt` tie deterministically.
+    expect(research.listReportRecords().map((record) => record.id)).toEqual([
+      'report-c',
+      'report-b',
+      'report-d',
+      'report-a',
+    ]);
+    expect(
+      research.listReportRecords({ taskId: 'task-1' }).map((record) => record.id),
+    ).toEqual(['report-b', 'report-a']);
+    expect(
+      research.listReportRecords({ format: 'markdown' }).map((record) => record.id),
+    ).toEqual(['report-c', 'report-a']);
+    expect(
+      research.listReportRecords({ limit: 2, offset: 1 }).map((record) => record.id),
+    ).toEqual(['report-b', 'report-d']);
+
+    // The task-scoped MCP helper keeps its previous behavior.
+    expect(research.listReports('task-1').map((record) => record.id)).toEqual([
+      'report-b',
+      'report-a',
+    ]);
+  });
+
   it('preserves enabled state when platform metadata is upserted', () => {
     const platforms = new PlatformRepository(handle.db);
     platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });

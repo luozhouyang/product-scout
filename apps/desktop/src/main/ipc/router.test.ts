@@ -531,7 +531,7 @@ describe('registerIpcHandlers', () => {
 
   it('registers reports.export with validation and structured errors', async () => {
     const reports = createReportsIpcHandlers({
-      research: { findReport: () => undefined },
+      research: { findReport: () => undefined, listReportRecords: () => [] },
       appPaths: { reports: '/tmp/product-intelligence-reports' },
     });
 
@@ -548,6 +548,24 @@ describe('registerIpcHandlers', () => {
       code: 'INVALID_INPUT',
       context: { reason: 'not_found', reportId: 'report-1' },
     });
+  });
+
+  it('registers reports.list and delegates filters through the router', async () => {
+    const listReportRecords = vi.fn(() => []);
+    const reports = createReportsIpcHandlers({
+      research: { findReport: () => undefined, listReportRecords },
+      appPaths: { reports: '/tmp/product-intelligence-reports' },
+    });
+
+    const ipcMain = fakeIpcMain();
+    registerIpcHandlers(ipcMain, { reports }, { rendererRoot: RENDERER_ROOT });
+
+    await expect(ipcMain.invoke('reports.list', FILE_EVENT, { limit: 5 })).resolves.toEqual([]);
+    expect(listReportRecords).toHaveBeenCalledWith({ limit: 5, offset: 0 });
+
+    await expect(
+      ipcMain.invoke('reports.list', FILE_EVENT, { limit: 0 }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
   it('is idempotent and replaces the previous handlers', async () => {

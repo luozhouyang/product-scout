@@ -3,6 +3,7 @@ import type {
   IpcInput,
   IpcOutput,
   Opportunity,
+  ReportFormat,
   ResearchReport,
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
@@ -17,18 +18,21 @@ import {
 /**
  * `reports.*` IPC handlers.
  *
- * `reports.export` receives only `{ reportId, format }` from the renderer. The
- * handler loads the persisted report record from the research repository,
- * rebuilds a document from related opportunities/evidence (never inventing
- * section prose), and generates the requested format under `appPaths.reports`.
+ * `reports.list` returns persisted report records (optionally filtered by task,
+ * opportunity or format) newest first. `reports.export` receives only
+ * `{ reportId, format }` from the renderer: the handler loads the persisted
+ * report record from the research repository, rebuilds a document from related
+ * opportunities/evidence (never inventing section prose), and generates the
+ * requested format under `appPaths.reports`.
  *
  * Registration is intentionally not performed here (Task 2.4 owns the router).
  * Wire it with:
  *
- *   'reports.export': fromMap(createReportsIpcHandlers({ ... }).reports.export)
+ *   'reports.list': fromMap('reports.list', (input) => reports['reports.list'](input))
+ *   'reports.export': fromMap('reports.export', (input) => reports['reports.export'](input))
  */
 
-export const REPORTS_IPC_CHANNELS = ['reports.export'] as const;
+export const REPORTS_IPC_CHANNELS = ['reports.list', 'reports.export'] as const;
 
 export type ReportsIpcChannel = (typeof REPORTS_IPC_CHANNELS)[number];
 
@@ -36,8 +40,16 @@ export type ReportsIpcHandlers = {
   [K in ReportsIpcChannel]: (input: IpcInput<K>) => Promise<IpcOutput<K>>;
 };
 
+export interface ReportListQuery {
+  taskId?: string | undefined;
+  format?: ReportFormat | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
+}
+
 export interface ReportRecordSource {
   findReport(id: string): ResearchReport | undefined;
+  listReportRecords(query?: ReportListQuery): ResearchReport[];
 }
 
 export interface OpportunityRecordSource {
@@ -183,7 +195,7 @@ function asAppError(error: unknown): AppError {
   return new AppError('INTERNAL_ERROR', 'Report export failed', { cause: error });
 }
 
-/** Creates the `reports.export` handler map. The router owns registration. */
+/** Creates the `reports.*` handler map. The router owns registration. */
 export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): ReportsIpcHandlers {
   const service = new ReportService({
     reportsDir: dependencies.appPaths.reports,
@@ -193,6 +205,29 @@ export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): 
   });
 
   return {
+    'reports.list': async (input) => {
+      const limit = input.limit ?? 50;
+      const offset = input.offset ?? 0;
+      const opportunityId = input.opportunityId;
+
+      // Opportunity ids are stored as JSON, so they cannot be filtered in SQL.
+      // Fetch the task/format slice first, filter by opportunity, then page so
+      // `limit` always counts matching rows rather than pre-filter rows.
+      const query: ReportListQuery = {
+        ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+        ...(input.format === undefined ? {} : { format: input.format }),
+        ...(opportunityId === undefined ? { limit, offset } : {}),
+      };
+      const reports = dependencies.research.listReportRecords(query);
+
+      if (opportunityId === undefined) {
+        return reports;
+      }
+
+      return reports
+        .filter((report) => report.opportunityIds.includes(opportunityId))
+        .slice(offset, offset + limit);
+    },
     'reports.export': async (input) => {
       const report = dependencies.research.findReport(input.reportId);
       if (report === undefined) {

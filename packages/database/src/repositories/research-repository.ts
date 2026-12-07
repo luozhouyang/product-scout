@@ -1,4 +1,4 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 
 import type {
   ReportFormat,
@@ -69,6 +69,13 @@ export interface SaveResearchReportInput {
   generatedAt: string;
   evidenceIds: string[];
   createdAt?: string | undefined;
+}
+
+export interface ListReportRecordsOptions {
+  taskId?: string | undefined;
+  format?: ReportFormat | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
 }
 
 type ResearchTaskRow = typeof researchTasks.$inferSelect;
@@ -217,6 +224,39 @@ export class ResearchRepository {
       .orderBy(desc(researchReports.generatedAt))
       .all()
       .map(toReport);
+  }
+
+  /**
+   * Lists report records across tasks, newest first.
+   *
+   * Ordering is `generatedAt DESC` with the id as a stable tie-breaker so
+   * offset-based pagination cannot shuffle rows generated at the same instant.
+   * All arguments are optional: omitting `limit` returns every matching row.
+   */
+  listReportRecords(options: ListReportRecordsOptions = {}): ResearchReport[] {
+    const conditions = [];
+    if (options.taskId !== undefined) {
+      conditions.push(eq(researchReports.taskId, options.taskId));
+    }
+    if (options.format !== undefined) {
+      conditions.push(eq(researchReports.format, options.format));
+    }
+
+    const ordered = this.db
+      .select()
+      .from(researchReports)
+      .where(and(...conditions))
+      .orderBy(desc(researchReports.generatedAt), desc(researchReports.id));
+
+    const rows =
+      options.limit === undefined
+        ? ordered.all()
+        : ordered
+            .limit(options.limit)
+            .offset(options.offset ?? 0)
+            .all();
+
+    return rows.map(toReport);
   }
 }
 
