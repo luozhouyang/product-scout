@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -40,14 +40,34 @@ afterEach(async () => {
 });
 
 describe('DesktopDatabaseService.getInfo', () => {
-  it('reports the real path, size, schema version and WAL mode', async () => {
+  it('reports the real path, size, migration hash and WAL mode', async () => {
     const info = await service.getInfo();
+    const latest = handle.sqlite
+      .prepare('SELECT hash FROM __drizzle_migrations ORDER BY id DESC LIMIT 1')
+      .get() as { hash: string };
 
     expect(info.path).toBe(databasePath);
     expect(info.sizeBytes).toBeGreaterThan(0);
-    expect(info.schemaVersion).not.toBe('');
-    expect(info.schemaVersion).not.toBe('0');
+    expect(info.schemaVersion).toBe(latest.hash);
+    expect(info.schemaVersion).not.toMatch(/^\d{13}$/u);
     expect(info.walMode).toBe(true);
+  });
+
+  it('surfaces an unreadable database instead of reporting a zero version', async () => {
+    const broken = new DesktopDatabaseService({
+      handle: {
+        sqlite: {
+          pragma: () => 'wal',
+          prepare: () => {
+            throw new Error('disk I/O error');
+          },
+        },
+      } as unknown as DatabaseHandle,
+      databasePath,
+      backupsDir,
+    });
+
+    await expect(broken.getInfo()).rejects.toMatchObject({ code: 'DATABASE_ERROR' });
   });
 });
 
@@ -87,6 +107,39 @@ describe('DesktopDatabaseService.backup', () => {
     await expect(service.backup({ destinationPath: databasePath })).rejects.toThrow(
       'live database',
     );
+  });
+
+  it('refuses a symlink that resolves to the live database', async () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const link = join(root, 'link-to-live.sqlite');
+    await symlink(databasePath, link);
+
+    await expect(service.backup({ destinationPath: link })).rejects.toThrow('live database');
+  });
+
+  it('does not delete a pre-existing destination when the backup fails', async () => {
+    const destination = join(root, 'existing.sqlite');
+    await writeFile(destination, 'keep-me', 'utf8');
+
+    const broken = new DesktopDatabaseService({
+      handle: {
+        sqlite: {
+          backup: async () => {
+            throw new Error('disk full');
+          },
+        },
+      } as unknown as DatabaseHandle,
+      databasePath,
+      backupsDir,
+      now: () => new Date('2026-12-07T00:00:00.000Z'),
+    });
+
+    await expect(broken.backup({ destinationPath: destination })).rejects.toMatchObject({
+      code: 'DATABASE_ERROR',
+    });
+    expect(await readFile(destination, 'utf8')).toBe('keep-me');
   });
 });
 

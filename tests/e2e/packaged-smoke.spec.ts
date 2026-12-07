@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -90,13 +90,15 @@ test('packaged desktop app boots, migrates the database and closes gracefully', 
   }
 
   const userDataDir = await mkdtemp(join(tmpdir(), 'product-intelligence-packaged-'));
-  const app = await electron.launch({
-    executablePath,
-    args: [`--user-data-dir=${userDataDir}`],
-    env: { ...process.env, PI_USER_DATA_DIR: userDataDir },
-  });
+  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
 
   try {
+    app = await electron.launch({
+      executablePath,
+      args: [`--user-data-dir=${userDataDir}`],
+      env: { ...process.env, PI_USER_DATA_DIR: userDataDir },
+    });
+
     const window = await app.firstWindow();
     await expect(window).toHaveTitle('Product Intelligence');
     await expect(window.locator('[data-slot="card"]').first()).toBeVisible({ timeout: 30_000 });
@@ -124,27 +126,29 @@ test('packaged desktop app boots, migrates the database and closes gracefully', 
       return api ? api.app.getInfo() : null;
     });
     expect(info?.isPackaged).toBe(true);
-    expect(info?.userDataPath).toBe(userDataDir);
-  } finally {
-    // A rejected close also fails when the database/socket teardown hangs.
+    // macOS reports `/private/var/...` while mkdtemp returns `/var/...`.
+    expect(await realpath(info?.userDataPath ?? '')).toBe(await realpath(userDataDir));
+
     await app.close();
-  }
+    app = undefined;
 
-  const databasePath = join(userDataDir, 'database', 'product-intelligence.sqlite');
-  const sqlite = new Database(databasePath, { readonly: true, fileMustExist: true });
-  try {
-    const migrations = sqlite
-      .prepare('SELECT count(*) AS count FROM __drizzle_migrations')
-      .get() as { count: number };
-    expect(migrations.count).toBeGreaterThan(0);
+    const sqlite = new Database(databasePath, { readonly: true, fileMustExist: true });
+    try {
+      const migrations = sqlite
+        .prepare('SELECT count(*) AS count FROM __drizzle_migrations')
+        .get() as { count: number };
+      expect(migrations.count).toBeGreaterThan(0);
 
-    const platformTable = sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'platforms'")
-      .get() as { name: string } | undefined;
-    expect(platformTable?.name).toBe('platforms');
+      const platformTable = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'platforms'")
+        .get() as { name: string } | undefined;
+      expect(platformTable?.name).toBe('platforms');
+    } finally {
+      sqlite.close();
+    }
   } finally {
-    sqlite.close();
+    // Clean the temp profile even when an assertion above fails.
+    await app?.close().catch(() => undefined);
+    await rm(userDataDir, { recursive: true, force: true });
   }
-
-  await rm(userDataDir, { recursive: true, force: true });
 });

@@ -1,4 +1,4 @@
-import { access, rm, stat } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -7,6 +7,10 @@ import type {
   InstallNativeHostInput,
   InstallNativeHostResult,
   NativeHostConfig,
+  SetExtensionIdInput,
+  SetExtensionIdResult,
+  UninstallNativeHostInput,
+  UninstallNativeHostResult,
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 
@@ -45,6 +49,8 @@ export interface InstallNativeHostFromResourcesOptions {
   exec?: ExecFn;
   /** Fixed token for tests; a fresh 32-byte token is generated otherwise. */
   token?: string;
+  /** Live socket path; keeps an active bridge on the same endpoint. */
+  socketPath?: string;
 }
 
 export interface NativeHostInstallation {
@@ -112,6 +118,13 @@ export async function installNativeHostFromResources(
   try {
     await access(hostPath);
   } catch (error) {
+    if (isPermissionError(error)) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        `Permission denied reading the native host binary at ${hostPath}`,
+        { cause: error, context: { hostPath, code: 'EACCES' } },
+      );
+    }
     throw new AppError('INTERNAL_ERROR', `Native host binary not found at ${hostPath}`, {
       cause: error,
       context: { hostPath },
@@ -125,6 +138,7 @@ export async function installNativeHostFromResources(
     ...(options.userDataDir === undefined
       ? {}
       : { configPath: path.join(options.userDataDir, 'native-host', 'config.json') }),
+    ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
     platform,
     ...(options.home === undefined ? {} : { home: options.home }),
     ...(options.env === undefined ? {} : { env: options.env }),
@@ -207,21 +221,44 @@ function resolveBrowserProfilePath(options: {
   throw new AppError('INVALID_INPUT', `Unsupported platform for browser detection: ${platform}`);
 }
 
-async function isDirectory(directory: string): Promise<boolean> {
+function isMissingPath(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EACCES' || code === 'EPERM';
+}
+
+/** `undefined` means the path does not exist; permission errors never become "not found". */
+async function statOrNull(filePath: string): Promise<Awaited<ReturnType<typeof stat>> | undefined> {
   try {
-    return (await stat(directory)).isDirectory();
-  } catch {
-    return false;
+    return await stat(filePath);
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return undefined;
+    }
+    if (isPermissionError(error)) {
+      throw new AppError('INTERNAL_ERROR', `Permission denied while reading ${filePath}`, {
+        cause: error,
+        context: { path: filePath, code: 'EACCES' },
+      });
+    }
+    throw new AppError('INTERNAL_ERROR', `Unable to read ${filePath}`, {
+      cause: error,
+      context: { path: filePath },
+    });
   }
 }
 
+async function isDirectory(directory: string): Promise<boolean> {
+  const info = await statOrNull(directory);
+  return info?.isDirectory() === true;
+}
+
 async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath);
-    return true;
-  } catch {
-    return false;
-  }
+  return (await statOrNull(filePath)) !== undefined;
 }
 
 /** Detects installed browsers and whether each already has our manifest. */
@@ -264,6 +301,107 @@ export function resolveConfiguredExtensionIds(env: NodeJS.ProcessEnv = process.e
     .split(',')
     .map((extensionId) => extensionId.trim())
     .filter((extensionId) => extensionId !== '');
+}
+
+export const EXTENSION_ID_FILE_NAME = 'extension-id.json';
+
+export interface ExtensionIdStoreOptions {
+  userDataDir?: string;
+  platform?: NodeJS.Platform;
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** `<userData>/native-host/extension-id.json`; `userData` is an Electron option. */
+export function resolveExtensionIdPath(options: ExtensionIdStoreOptions = {}): string {
+  if (options.userDataDir !== undefined) {
+    return path.join(options.userDataDir, 'native-host', EXTENSION_ID_FILE_NAME);
+  }
+  const platform = options.platform ?? process.platform;
+  const home = options.home ?? homedir();
+  const env = options.env ?? process.env;
+  return path.join(
+    path.dirname(path.dirname(resolveConfigPath({ platform, home, env }))),
+    'native-host',
+    EXTENSION_ID_FILE_NAME,
+  );
+}
+
+/**
+ * Reads the persisted extension id. This is the packaged-app mechanism: the
+ * settings UI writes the id the browser reports for the loaded extension, and
+ * every install afterwards uses it without requiring an environment variable.
+ */
+export async function readPersistedExtensionId(
+  options: ExtensionIdStoreOptions = {},
+): Promise<string | undefined> {
+  const filePath = resolveExtensionIdPath(options);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, 'utf8');
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return undefined;
+    }
+    if (isPermissionError(error)) {
+      throw new AppError('INTERNAL_ERROR', `Permission denied reading ${filePath}`, {
+        cause: error,
+        context: { path: filePath, code: 'EACCES' },
+      });
+    }
+    throw new AppError('INTERNAL_ERROR', `Unable to read ${filePath}`, {
+      cause: error,
+      context: { path: filePath },
+    });
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    throw new AppError('INVALID_DATA', `Extension id file at ${filePath} is not JSON`, {
+      cause: error,
+      context: { path: filePath },
+    });
+  }
+
+  const extensionId =
+    typeof parsed === 'object' && parsed !== null
+      ? (parsed as { extensionId?: unknown }).extensionId
+      : undefined;
+  if (typeof extensionId !== 'string' || !/^[a-p]{32}$/u.test(extensionId)) {
+    throw new AppError('INVALID_DATA', `Extension id file at ${filePath} is invalid`, {
+      context: { path: filePath },
+    });
+  }
+  return extensionId;
+}
+
+export async function writePersistedExtensionId(
+  extensionId: string,
+  options: ExtensionIdStoreOptions = {},
+): Promise<string> {
+  assertExtensionIds([extensionId]);
+  const filePath = resolveExtensionIdPath(options);
+  const directory = path.dirname(filePath);
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await chmod(directory, 0o700).catch(() => undefined);
+    await writeFile(filePath, `${JSON.stringify({ extensionId }, null, 2)}\n`, { mode: 0o600 });
+    await chmod(filePath, 0o600).catch(() => undefined);
+  } catch (error) {
+    if (isPermissionError(error)) {
+      throw new AppError('INTERNAL_ERROR', `Permission denied writing ${filePath}`, {
+        cause: error,
+        context: { path: filePath, code: 'EACCES' },
+      });
+    }
+    throw new AppError('INTERNAL_ERROR', `Unable to write ${filePath}`, {
+      cause: error,
+      context: { path: filePath },
+    });
+  }
+  return filePath;
 }
 
 function assertExtensionIds(extensionIds: readonly string[]): void {
@@ -333,11 +471,29 @@ export async function installNativeHostForBrowser(
     );
   }
 
-  const installation = await installNativeHostFromResources({
-    ...options,
-    extensionIds,
-    browsers: [options.browser],
-  });
+  let installation: NativeHostInstallation;
+  try {
+    installation = await installNativeHostFromResources({
+      ...options,
+      extensionIds,
+      browsers: [options.browser],
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+    if (isPermissionError(error)) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        `Permission denied writing the native host manifest or config for ${options.browser}`,
+        { cause: error, context: { browser: options.browser, code: 'EACCES' } },
+      );
+    }
+    throw new AppError('INTERNAL_ERROR', `Native host installation failed for ${options.browser}`, {
+      cause: error,
+      context: { browser: options.browser },
+    });
+  }
   const manifest = installation.manifests[0];
   if (manifest === undefined) {
     throw new AppError('INTERNAL_ERROR', 'Native host manifest was not written', {
@@ -364,14 +520,17 @@ export interface UninstallNativeHostForBrowserOptions {
 }
 
 export interface NativeHostUninstallResult {
+  /** Manifest paths that existed before uninstall and were removed. */
   removedManifests: string[];
+  manifestPath: string;
+  removed: boolean;
   configRemoved: boolean;
 }
 
 /**
- * Removes the manifest/registry entry for one browser and the shared config.
- * The running desktop process keeps its in-memory token until restart, so the
- * caller should tell the user to restart if they immediately reinstall.
+ * Removes one browser's manifest/registry entry. The shared config is removed
+ * only when no other browser still references the host; otherwise the live
+ * installation for the remaining browsers would lose its token/socket path.
  */
 export async function uninstallNativeHostForBrowser(
   options: UninstallNativeHostForBrowserOptions,
@@ -380,28 +539,60 @@ export async function uninstallNativeHostForBrowser(
   const home = options.home ?? homedir();
   const env = options.env ?? process.env;
 
-  const { removed } = await uninstallNativeHostManifests({
-    browsers: [options.browser],
-    platform,
-    home,
-    env,
-    ...(options.exec === undefined ? {} : { exec: options.exec }),
-  });
+  const before = await detectNativeHostBrowsers({ platform, home, env });
+  const target = before.find((browser) => browser.browser === options.browser);
+  const manifestPath =
+    target?.manifestPath ??
+    resolveNativeHostManifestPath({ browser: options.browser, platform, home, env });
+  const existed = target?.installed === true;
 
-  const configPath =
-    options.userDataDir === undefined
-      ? resolveConfigPath({ platform, home, env })
-      : path.join(options.userDataDir, 'native-host', 'config.json');
-
-  let configRemoved = false;
   try {
-    await rm(configPath, { force: true });
-    configRemoved = true;
-  } catch {
-    configRemoved = false;
+    await uninstallNativeHostManifests({
+      browsers: [options.browser],
+      platform,
+      home,
+      env,
+      ...(options.exec === undefined ? {} : { exec: options.exec }),
+    });
+  } catch (error) {
+    if (isPermissionError(error)) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        `Permission denied removing the native host manifest for ${options.browser}`,
+        { cause: error, context: { browser: options.browser, code: 'EACCES' } },
+      );
+    }
+    throw new AppError(
+      'INTERNAL_ERROR',
+      `Failed to remove the native host manifest for ${options.browser}`,
+      { cause: error, context: { browser: options.browser } },
+    );
   }
 
-  return { removedManifests: removed, configRemoved };
+  const after = await detectNativeHostBrowsers({ platform, home, env });
+  const remaining = after.filter((browser) => browser.installed);
+  let configRemoved = false;
+  if (remaining.length === 0) {
+    const configPath =
+      options.userDataDir === undefined
+        ? resolveConfigPath({ platform, home, env })
+        : path.join(options.userDataDir, 'native-host', 'config.json');
+    if (await pathExists(configPath)) {
+      try {
+        await rm(configPath, { force: true });
+        configRemoved = true;
+      } catch {
+        configRemoved = false;
+      }
+    }
+  }
+
+  return {
+    removedManifests: existed ? [manifestPath] : [],
+    manifestPath,
+    removed: existed,
+    configRemoved,
+  };
 }
 
 export interface ExtensionConnectionStatus {
@@ -420,6 +611,11 @@ export interface DesktopExtensionServiceOptions {
   env?: NodeJS.ProcessEnv;
   exec?: ExecFn;
   extensionIds?: readonly string[];
+  /**
+   * Live native-host config. Supplying this reuses the running server's token
+   * so installing a manifest never invalidates the current bridge.
+   */
+  nativeHostConfig?: () => NativeHostConfig | Promise<NativeHostConfig>;
   /** Live process state, supplied by `DesktopContainer.extensionStatus`. */
   connectionStatus: () => ExtensionConnectionStatus;
 }
@@ -441,11 +637,18 @@ export class DesktopExtensionService {
     const installed = browsers.filter((browser) => browser.installed);
     const first = installed[0] ?? browsers.find((browser) => browser.detected);
     const connection = this.options.connectionStatus();
+    const extensionId = await this.resolveExtensionId();
 
     return {
       installed: installed.length > 0,
       connected: connection.connected,
+      browsers: browsers.map((browser) => ({
+        browser: browser.browser,
+        detected: browser.detected,
+        installed: browser.installed,
+      })),
       ...(first === undefined ? {} : { browser: first.browser }),
+      ...(extensionId === undefined ? {} : { extensionId }),
     };
   }
 
@@ -458,20 +661,25 @@ export class DesktopExtensionService {
     };
   }
 
-  /**
-   * Not exposed by the current IPC contract (`extension.installNativeHost`
-   * only installs). Exported for the controller to wire once an uninstall
-   * channel exists.
-   */
-  async uninstallNativeHost(browser: NativeHostBrowser): Promise<NativeHostUninstallResult> {
-    return uninstallNativeHostForBrowser({
-      browser,
+  async uninstallNativeHost(input: UninstallNativeHostInput): Promise<UninstallNativeHostResult> {
+    const result = await uninstallNativeHostForBrowser({
+      browser: input.browser,
       userDataDir: this.options.userDataDir,
       ...(this.options.platform === undefined ? {} : { platform: this.options.platform }),
       ...(this.options.home === undefined ? {} : { home: this.options.home }),
       ...(this.options.env === undefined ? {} : { env: this.options.env }),
       ...(this.options.exec === undefined ? {} : { exec: this.options.exec }),
     });
+    return {
+      removed: result.removed,
+      manifestPath: result.manifestPath,
+      configRemoved: result.configRemoved,
+    };
+  }
+
+  async setExtensionId(input: SetExtensionIdInput): Promise<SetExtensionIdResult> {
+    await writePersistedExtensionId(input.extensionId, this.extensionIdOptions());
+    return { extensionId: input.extensionId };
   }
 
   async detectBrowsers(): Promise<NativeHostBrowserStatus[]> {
@@ -482,10 +690,34 @@ export class DesktopExtensionService {
     });
   }
 
+  private extensionIdOptions(): ExtensionIdStoreOptions {
+    return {
+      userDataDir: this.options.userDataDir,
+      ...(this.options.platform === undefined ? {} : { platform: this.options.platform }),
+      ...(this.options.home === undefined ? {} : { home: this.options.home }),
+      ...(this.options.env === undefined ? {} : { env: this.options.env }),
+    };
+  }
+
+  /** Explicit option > persisted userData value > environment override. */
+  private async resolveExtensionId(): Promise<string | undefined> {
+    if (this.options.extensionIds !== undefined && this.options.extensionIds.length > 0) {
+      return this.options.extensionIds[0];
+    }
+    const persisted = await readPersistedExtensionId(this.extensionIdOptions());
+    if (persisted !== undefined) {
+      return persisted;
+    }
+    const env = this.options.env ?? process.env;
+    return resolveConfiguredExtensionIds(env)[0];
+  }
+
   private async installForBrowser(
     browser: NativeHostBrowser,
     force: boolean,
   ): Promise<BrowserNativeHostInstallation> {
+    const extensionId = await this.resolveExtensionId();
+    const liveConfig = await this.options.nativeHostConfig?.();
     return installNativeHostForBrowser({
       browser,
       userDataDir: this.options.userDataDir,
@@ -493,14 +725,15 @@ export class DesktopExtensionService {
         ? {}
         : { resourcesPath: this.options.resourcesPath }),
       ...(this.options.hostPath === undefined ? {} : { hostPath: this.options.hostPath }),
-      ...(this.options.extensionIds === undefined
-        ? {}
-        : { extensionIds: this.options.extensionIds }),
+      ...(extensionId === undefined ? {} : { extensionIds: [extensionId] }),
       ...(this.options.platform === undefined ? {} : { platform: this.options.platform }),
       ...(this.options.arch === undefined ? {} : { arch: this.options.arch }),
       ...(this.options.home === undefined ? {} : { home: this.options.home }),
       ...(this.options.env === undefined ? {} : { env: this.options.env }),
       ...(this.options.exec === undefined ? {} : { exec: this.options.exec }),
+      ...(liveConfig === undefined
+        ? {}
+        : { token: liveConfig.token, socketPath: liveConfig.socketPath }),
       force,
     });
   }

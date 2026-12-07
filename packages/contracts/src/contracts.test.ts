@@ -78,6 +78,25 @@ describe('contracts', () => {
     expect(evidence.sourceType).toBe('marketplace');
   });
 
+  it('exposes native-host uninstall and extension-id channels', () => {
+    expect(Object.hasOwn(IpcMap, 'extension.uninstallNativeHost')).toBe(true);
+    expect(Object.hasOwn(IpcMap, 'extension.setExtensionId')).toBe(true);
+
+    expect(IpcMap['extension.uninstallNativeHost'].input.parse({ browser: 'chrome' })).toEqual({
+      browser: 'chrome',
+    });
+    expect(() =>
+      IpcMap['extension.uninstallNativeHost'].input.parse({ browser: 'safari' }),
+    ).toThrow();
+
+    expect(IpcMap['extension.setExtensionId'].input.parse({ extensionId: 'a'.repeat(32) })).toEqual(
+      { extensionId: 'a'.repeat(32) },
+    );
+    expect(() =>
+      IpcMap['extension.setExtensionId'].input.parse({ extensionId: 'not-an-id' }),
+    ).toThrow();
+  });
+
   it('accepts collect pause, resume and cancel message types', () => {
     expect(CollectMessageTypeSchema.parse('collect.pause')).toBe('collect.pause');
     expect(CollectMessageTypeSchema.parse('collect.resume')).toBe('collect.resume');

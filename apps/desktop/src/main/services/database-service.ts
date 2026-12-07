@@ -1,5 +1,5 @@
-import { mkdir, rm, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import type {
   DatabaseBackupInput,
@@ -60,20 +60,48 @@ function timestamp(date: Date): string {
   return date.toISOString().replace(/[:.]/g, '-');
 }
 
+function isMissingPath(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 async function pathExists(filePath: string): Promise<boolean> {
   try {
     await stat(filePath);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return false;
+    }
+    throw new AppError('DATABASE_ERROR', `Unable to inspect ${filePath}`, {
+      cause: error,
+      context: { path: filePath },
+    });
   }
 }
 
 async function isDirectory(filePath: string): Promise<boolean> {
   try {
     return (await stat(filePath)).isDirectory();
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return false;
+    }
+    throw new AppError('DATABASE_ERROR', `Unable to inspect ${filePath}`, {
+      cause: error,
+      context: { path: filePath },
+    });
+  }
+}
+
+/** Resolves symlinks without requiring the final file to exist. */
+async function canonicalPath(filePath: string): Promise<string> {
+  const absolute = resolve(filePath);
+  try {
+    return await realpath(absolute);
   } catch {
-    return false;
+    const directory = await realpath(dirname(absolute)).catch(() => resolve(dirname(absolute)));
+    return join(directory, basename(absolute));
   }
 }
 
@@ -106,7 +134,7 @@ export class DesktopDatabaseService {
     const createdAt = this.now();
     const destination = await this.resolveBackupDestination(input.destinationPath, createdAt);
 
-    if (this.isLiveDatabasePath(destination)) {
+    if (await this.isLiveDatabasePath(destination)) {
       throw new AppError(
         'INVALID_INPUT',
         'Refusing to back up the database over the live database',
@@ -116,9 +144,18 @@ export class DesktopDatabaseService {
       );
     }
 
+    const directory = dirname(destination);
+    // Write beside the target, then rename: a failed backup can never delete
+    // an existing file at the destination.
+    const temporary = join(
+      directory,
+      `${basename(destination)}.tmp-${process.pid}-${Date.now().toString(36)}`,
+    );
+
     try {
-      await mkdir(dirname(destination), { recursive: true });
-      await backupDatabase(this.handle, destination);
+      await mkdir(directory, { recursive: true });
+      await backupDatabase(this.handle, temporary);
+      await rename(temporary, destination);
       const sizeBytes = await this.databaseSize(destination);
       return {
         filePath: destination,
@@ -126,8 +163,8 @@ export class DesktopDatabaseService {
         createdAt: createdAt.toISOString(),
       };
     } catch (error) {
-      // A failed backup must not leave a partially written file behind.
-      await rm(destination, { force: true }).catch(() => undefined);
+      // Only the temp file belongs to this attempt; the destination is untouched.
+      await rm(temporary, { force: true }).catch(() => undefined);
       if (error instanceof AppError) {
         throw error;
       }
@@ -139,27 +176,57 @@ export class DesktopDatabaseService {
   }
 
   private schemaVersion(): string {
+    let hasMigrationsTable: unknown;
+    try {
+      hasMigrationsTable = this.handle.sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
+        )
+        .get();
+    } catch (error) {
+      throw new AppError('DATABASE_ERROR', 'Unable to read the database schema version', {
+        cause: error,
+        context: { databasePath: this.databasePath },
+      });
+    }
+    if (hasMigrationsTable === undefined) {
+      return '0';
+    }
+
     try {
       const row = this.handle.sqlite
-        .prepare(
-          'SELECT created_at AS createdAt FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1',
-        )
-        .get() as { createdAt?: number | string | null } | undefined;
-      if (row?.createdAt !== undefined && row.createdAt !== null) {
-        return String(row.createdAt);
+        .prepare('SELECT hash AS hash FROM __drizzle_migrations ORDER BY id DESC LIMIT 1')
+        .get() as { hash?: unknown } | undefined;
+      const hash = row?.hash;
+      if (typeof hash !== 'string' || hash.length === 0) {
+        throw new AppError('DATABASE_ERROR', 'The latest Drizzle migration has no hash', {
+          context: { databasePath: this.databasePath },
+        });
       }
-    } catch {
-      // No migrations table: the database exists but has no applied schema.
+      return hash;
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      throw new AppError('DATABASE_ERROR', 'Unable to read the database schema version', {
+        cause: error,
+        context: { databasePath: this.databasePath },
+      });
     }
-    return '0';
   }
 
   private async databaseSize(filePath: string): Promise<number> {
     try {
       const info = await stat(filePath);
       return info.isFile() ? info.size : 0;
-    } catch {
-      return 0;
+    } catch (error) {
+      if (isMissingPath(error)) {
+        return 0;
+      }
+      throw new AppError('DATABASE_ERROR', `Unable to stat database at ${filePath}`, {
+        cause: error,
+        context: { path: filePath },
+      });
     }
   }
 
@@ -199,12 +266,16 @@ export class DesktopDatabaseService {
     });
   }
 
-  private isLiveDatabasePath(candidate: string): boolean {
-    return (
-      candidate === this.databasePath ||
-      candidate === `${this.databasePath}-wal` ||
-      candidate === `${this.databasePath}-shm`
+  private async isLiveDatabasePath(candidate: string): Promise<boolean> {
+    const canonical = await canonicalPath(candidate);
+    const livePaths = await Promise.all(
+      [this.databasePath, `${this.databasePath}-wal`, `${this.databasePath}-shm`].map(
+        canonicalPath,
+      ),
     );
+    const normalize = (value: string): string =>
+      process.platform === 'win32' ? value.toLowerCase() : value;
+    return livePaths.some((live) => normalize(live) === normalize(canonical));
   }
 }
 

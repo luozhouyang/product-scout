@@ -129,6 +129,14 @@ export class DesktopContainer {
     };
   }
 
+  /**
+   * Live native-host token/socket config. Installs reuse this token so a
+   * manifest written while the app is open cannot invalidate the bridge.
+   */
+  getNativeHostConfig(): Promise<NativeHostConfig> {
+    return this.loadOrCreateNativeHostConfig();
+  }
+
   /** Starts the native messaging socket server. Idempotent. */
   start(): Promise<void> {
     if (this.startPromise === undefined) {

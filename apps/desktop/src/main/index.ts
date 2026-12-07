@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 
@@ -13,7 +13,7 @@ import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
 import { createDesktopExtensionService } from './native-messaging/host-installer';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
-import { createDatabaseService } from './services/database-service';
+import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
@@ -62,18 +62,32 @@ async function bootstrap(): Promise<void> {
   installPermissionHandlers(defaultSession);
   installNavigationGuard(app, devServerUrl, getRendererRoot());
 
-  const container = createDesktopContainer({
-    appPaths,
-    logger,
-    // Packaged builds copy the Drizzle migrations into `<resources>/drizzle`
-    // through the database package build script.
-    ...(app.isPackaged
-      ? {
-          migrationsFolder: `${process.resourcesPath}/drizzle`,
-          resourcesPath: process.resourcesPath,
-        }
-      : {}),
-  });
+  // Development resolves migrations beside the database package; packaged
+  // builds use electron-builder's `<resources>/drizzle` copy.
+  const migrationsFolder = app.isPackaged
+    ? resolveMigrationsFolder({ isPackaged: true, resourcesPath: process.resourcesPath })
+    : undefined;
+
+  let container: DesktopContainer;
+  try {
+    container = createDesktopContainer({
+      appPaths,
+      logger,
+      ...(migrationsFolder === undefined ? {} : { migrationsFolder }),
+      ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+    });
+  } catch (error) {
+    // A migration/schema failure must stop startup instead of continuing with
+    // a partially usable database.
+    const message = error instanceof Error ? error.message : String(error);
+    logger.error({ err: error }, 'database initialization failed');
+    dialog.showErrorBox(
+      'Product Intelligence could not open its database',
+      `The local database or its migrations failed to load.\n\n${message}`,
+    );
+    app.exit(1);
+    return;
+  }
   desktopContainer = container;
 
   // Forward core events to every renderer. IPC event channels are part of the
@@ -118,7 +132,11 @@ async function bootstrap(): Promise<void> {
         userDataDir: appPaths.userData,
         ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
         connectionStatus: () => container.extensionStatus,
-        extensionIds: [process.env.PI_EXTENSION_ID ?? ''].filter((id) => id.length > 0),
+        // Reuse the live token/socket; an install must not invalidate the
+        // already-authenticated native-messaging connection.
+        nativeHostConfig: () => container.getNativeHostConfig(),
+        // The extension id is persisted through the settings UI; the service
+        // falls back to PI_EXTENSION_ID/PI_EXTENSION_IDS for development/CI.
       }),
       platforms: {
         list: () => container.core.repositories.platforms.list(),

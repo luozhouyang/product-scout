@@ -8,6 +8,50 @@ import type { Plugin } from 'vite';
 import { productionContentSecurityPolicy } from './src/main/security/csp-policy';
 
 /**
+ * Workspace packages export raw TypeScript from `src/`. Externalizing them
+ * would ship `.ts` files inside `app/node_modules` where Electron's Node
+ * runtime cannot load them, so main/preload must bundle every one of them.
+ */
+const WORKSPACE_RUNTIME_PACKAGES = [
+  '@product-intelligence/contracts',
+  '@product-intelligence/core',
+  '@product-intelligence/database',
+  '@product-intelligence/shared',
+  '@product-intelligence/ui',
+];
+
+/**
+ * Fails the main build if a workspace package is still an external runtime
+ * import. This is the regression guard for the packaged boot failure where
+ * `@product-intelligence/database` resolved to `src/index.ts`.
+ */
+function assertNoWorkspaceRuntimeImports(): Plugin {
+  return {
+    name: 'desktop-no-workspace-runtime-imports',
+    apply: 'build',
+    closeBundle() {
+      const mainBundle = resolve('out/main/index.js');
+      if (!existsSync(mainBundle)) {
+        throw new Error('desktop-no-workspace-runtime-imports: main bundle is missing');
+      }
+      const source = readFileSync(mainBundle, 'utf8');
+      const leaked = WORKSPACE_RUNTIME_PACKAGES.find(
+        (packageName) =>
+          source.includes(`from "${packageName}`) ||
+          source.includes(`from '${packageName}`) ||
+          source.includes(`import("${packageName}`) ||
+          source.includes(`import('${packageName}`),
+      );
+      if (leaked !== undefined) {
+        throw new Error(
+          `desktop-no-workspace-runtime-imports: ${leaked} is externalized in out/main/index.js`,
+        );
+      }
+    },
+  };
+}
+
+/**
  * electron-vite emits ESM main bundles as `index.mjs` because the package is
  * `"type": "module"`, while `package.json#main` and the smoke test both point at
  * `out/main/index.js`. Renaming keeps the documented entry point stable, and
@@ -76,11 +120,15 @@ function productionCspMeta(): Plugin {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), mainEntryWithJsExtension()],
+    plugins: [
+      externalizeDepsPlugin({ exclude: WORKSPACE_RUNTIME_PACKAGES }),
+      mainEntryWithJsExtension(),
+      assertNoWorkspaceRuntimeImports(),
+    ],
     resolve: { alias: { '@main': resolve('src/main') } },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: WORKSPACE_RUNTIME_PACKAGES })],
     resolve: { alias: { '@preload': resolve('src/preload') } },
     build: {
       // Sandboxed preload scripts must be CommonJS, and the package is ESM.

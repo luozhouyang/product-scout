@@ -18,6 +18,11 @@ mac:
   category: public.app-category.business
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
+  # Child processes (the native host) inherit the same sandbox/JIT exceptions.
+  entitlementsInherit: build/entitlements.mac.plist
+  # Notarization is intentionally left to the release environment:
+  # set APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID and run
+  # `electron-builder --mac --publish never` from a networked release job.
 win:
   target: [nsis]
 linux:

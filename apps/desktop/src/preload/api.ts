@@ -4,6 +4,9 @@ import type {
   IpcEventPayload,
   IpcInput,
   IpcOutput,
+  InstallNativeHostInput,
+  SetExtensionIdInput,
+  UninstallNativeHostInput,
 } from '@product-intelligence/contracts';
 
 /** Browser-side shape of Electron's `ipcRenderer`; injected for testability. */
@@ -22,6 +25,17 @@ export interface ProductIntelligenceApi {
   /** Backwards-compatible convenience wrapper over `invoke('app.getInfo')`. */
   app: {
     getInfo: () => Promise<IpcOutput<'app.getInfo'>>;
+  };
+  /** Typed extension/native-host helpers; `invoke` remains the generic path. */
+  extension: {
+    getStatus: () => Promise<IpcOutput<'extension.getStatus'>>;
+    installNativeHost: (
+      input: InstallNativeHostInput,
+    ) => Promise<IpcOutput<'extension.installNativeHost'>>;
+    uninstallNativeHost: (
+      input: UninstallNativeHostInput,
+    ) => Promise<IpcOutput<'extension.uninstallNativeHost'>>;
+    setExtensionId: (input: SetExtensionIdInput) => Promise<IpcOutput<'extension.setExtensionId'>>;
   };
 }
 
@@ -49,6 +63,12 @@ export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi 
     },
     app: {
       getInfo: () => invoke('app.getInfo', undefined),
+    },
+    extension: {
+      getStatus: () => invoke('extension.getStatus', undefined),
+      installNativeHost: (input) => invoke('extension.installNativeHost', input),
+      uninstallNativeHost: (input) => invoke('extension.uninstallNativeHost', input),
+      setExtensionId: (input) => invoke('extension.setExtensionId', input),
     },
   };
 }

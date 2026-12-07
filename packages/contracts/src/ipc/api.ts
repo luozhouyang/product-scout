@@ -71,10 +71,22 @@ export const BrowserSchema = z.enum(['chrome', 'chromium', 'edge', 'brave']);
 
 export type Browser = z.infer<typeof BrowserSchema>;
 
+export const ExtensionBrowserStatusSchema = z.object({
+  browser: BrowserSchema,
+  detected: z.boolean(),
+  installed: z.boolean(),
+});
+
+export type ExtensionBrowserStatus = z.infer<typeof ExtensionBrowserStatusSchema>;
+
 export const ExtensionStatusSchema = z.object({
   installed: z.boolean(),
   connected: z.boolean(),
   browser: BrowserSchema.optional(),
+  /** Per-browser detection/installation state; `browser` stays for old callers. */
+  browsers: z.array(ExtensionBrowserStatusSchema).optional(),
+  /** Persisted extension id (userData) or the configured build-time id. */
+  extensionId: z.string().optional(),
   extensionVersion: z.string().optional(),
   nativeHostVersion: z.string().optional(),
   lastSeenAt: IsoDateSchema.optional(),
@@ -96,6 +108,32 @@ export const InstallNativeHostResultSchema = z.object({
 });
 
 export type InstallNativeHostResult = z.infer<typeof InstallNativeHostResultSchema>;
+
+export const UninstallNativeHostInputSchema = z.object({
+  browser: BrowserSchema,
+});
+
+export type UninstallNativeHostInput = z.infer<typeof UninstallNativeHostInputSchema>;
+
+export const UninstallNativeHostResultSchema = z.object({
+  removed: z.boolean(),
+  manifestPath: z.string().min(1),
+  configRemoved: z.boolean(),
+});
+
+export type UninstallNativeHostResult = z.infer<typeof UninstallNativeHostResultSchema>;
+
+export const SetExtensionIdInputSchema = z.object({
+  extensionId: z.string().regex(/^[a-p]{32}$/u, 'Extension id must be 32 characters in a-p'),
+});
+
+export type SetExtensionIdInput = z.infer<typeof SetExtensionIdInputSchema>;
+
+export const SetExtensionIdResultSchema = z.object({
+  extensionId: z.string().min(1),
+});
+
+export type SetExtensionIdResult = z.infer<typeof SetExtensionIdResultSchema>;
 
 export const DatabaseInfoSchema = z.object({
   path: z.string().min(1),
@@ -445,6 +483,14 @@ export const IpcMap = {
     input: InstallNativeHostInputSchema,
     output: InstallNativeHostResultSchema,
   },
+  'extension.uninstallNativeHost': {
+    input: UninstallNativeHostInputSchema,
+    output: UninstallNativeHostResultSchema,
+  },
+  'extension.setExtensionId': {
+    input: SetExtensionIdInputSchema,
+    output: SetExtensionIdResultSchema,
+  },
   'database.getInfo': { input: z.undefined(), output: DatabaseInfoSchema },
   'database.backup': { input: DatabaseBackupInputSchema, output: DatabaseBackupResultSchema },
   'platforms.list': { input: z.undefined(), output: z.array(PlatformSchema) },
@@ -540,6 +586,8 @@ export const M1_IPC_CHANNELS = [
   'settings.update',
   'extension.getStatus',
   'extension.installNativeHost',
+  'extension.uninstallNativeHost',
+  'extension.setExtensionId',
   'database.getInfo',
   'database.backup',
   'platforms.list',

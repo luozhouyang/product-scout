@@ -8,15 +8,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@product-intelligence/ui/components/card';
+import { Input } from '@product-intelligence/ui/components/input';
 import { Separator } from '@product-intelligence/ui/components/separator';
 import { Skeleton } from '@product-intelligence/ui/components/skeleton';
 import type {
   Browser,
+  ExtensionBrowserStatus,
   ExtensionStatus,
   InstallNativeHostResult,
+  UninstallNativeHostResult,
 } from '@product-intelligence/contracts';
 import { CircleAlert, CircleCheck, Plug, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
@@ -31,18 +34,16 @@ const BROWSERS: readonly { id: Browser; label: string }[] = [
 ];
 
 /**
- * The extension id is not checked in: an unpacked build gets a path-derived
- * id, and a store build gets one at publish time. Define
- * `VITE_PI_EXTENSION_ID` at build time (and `PI_EXTENSION_ID` for the desktop
- * process) so both sides agree; without it the page says so instead of
- * displaying a fabricated id.
+ * The id is persisted by the desktop app (`userData/native-host/extension-id.json`)
+ * after the user copies it from the loaded extension. `VITE_PI_EXTENSION_ID`
+ * only seeds the input for CI/demo builds; it is not required at runtime.
  */
-function readConfiguredExtensionId(): string {
+function readBuildExtensionId(): string {
   const configured = import.meta.env['VITE_PI_EXTENSION_ID'];
   return typeof configured === 'string' ? configured.trim() : '';
 }
 
-const CONFIGURED_EXTENSION_ID = readConfiguredExtensionId();
+const BUILD_EXTENSION_ID = readBuildExtensionId();
 
 interface ActionError {
   code?: string;
@@ -51,12 +52,10 @@ interface ActionError {
 
 function toActionError(error: unknown): ActionError {
   if (isIpcClientError(error)) {
-    return error.message === ''
-      ? { code: error.code, message: error.code }
-      : {
-          code: error.code,
-          message: error.message,
-        };
+    return {
+      code: error.code,
+      message: error.message === '' ? error.code : error.message,
+    };
   }
   if (error instanceof Error && error.message !== '') {
     const code = (error as { code?: unknown }).code;
@@ -66,6 +65,13 @@ function toActionError(error: unknown): ActionError {
     };
   }
   return { message: 'The native host operation failed.' };
+}
+
+function browserStatus(
+  status: ExtensionStatus | undefined,
+  browser: Browser,
+): ExtensionBrowserStatus | undefined {
+  return status?.browsers?.find((entry) => entry.browser === browser);
 }
 
 function StatusCard({ status }: { status: ExtensionStatus | undefined }) {
@@ -90,9 +96,6 @@ function StatusCard({ status }: { status: ExtensionStatus | undefined }) {
           <Badge variant={status.installed ? 'outline' : 'secondary'}>
             {status.installed ? 'Host installed' : 'Host not installed'}
           </Badge>
-          {status.browser === undefined ? null : (
-            <Badge variant="outline">Detected: {status.browser}</Badge>
-          )}
           {status.extensionVersion === undefined ? null : (
             <Badge variant="outline">Extension {status.extensionVersion}</Badge>
           )}
@@ -108,31 +111,73 @@ function StatusCard({ status }: { status: ExtensionStatus | undefined }) {
 }
 
 interface ExtensionSettingsPageProps {
-  /** Override for tests; the route uses the build-time value. */
+  /** Override for tests; the route uses the build-time seed. */
   extensionId?: string;
 }
 
+type PendingAction =
+  | { kind: 'install'; browser: Browser }
+  | { kind: 'uninstall'; browser: Browser }
+  | { kind: 'save-id' };
+
 export function ExtensionSettingsPage({
-  extensionId = CONFIGURED_EXTENSION_ID,
+  extensionId: buildExtensionId = BUILD_EXTENSION_ID,
 }: ExtensionSettingsPageProps) {
   const { data, error, isLoading, refetch } = useIpcQuery('extension.getStatus');
-  const [pendingBrowser, setPendingBrowser] = useState<Browser | undefined>(undefined);
-  const [result, setResult] = useState<InstallNativeHostResult | undefined>(undefined);
+  const [pending, setPending] = useState<PendingAction | undefined>(undefined);
+  const [installResult, setInstallResult] = useState<InstallNativeHostResult | undefined>();
+  const [uninstallResult, setUninstallResult] = useState<UninstallNativeHostResult | undefined>();
   const [actionError, setActionError] = useState<ActionError | undefined>(undefined);
+  const [extensionIdInput, setExtensionIdInput] = useState('');
+  const [savedId, setSavedId] = useState<string | undefined>(undefined);
 
-  const install = async (browser: Browser): Promise<void> => {
-    setPendingBrowser(browser);
-    setResult(undefined);
+  const activeExtensionId = data?.extensionId ?? savedId ?? buildExtensionId;
+
+  useEffect(() => {
+    if (activeExtensionId !== '' && extensionIdInput === '') {
+      setExtensionIdInput(activeExtensionId);
+    }
+  }, [activeExtensionId, extensionIdInput]);
+
+  const run = async (action: PendingAction, operation: () => Promise<void>): Promise<void> => {
+    setPending(action);
     setActionError(undefined);
+    setInstallResult(undefined);
+    setUninstallResult(undefined);
     try {
-      const output = await invokeIpc('extension.installNativeHost', { browser });
-      setResult(output);
+      await operation();
       await refetch();
     } catch (caught) {
       setActionError(toActionError(caught));
     } finally {
-      setPendingBrowser(undefined);
+      setPending(undefined);
     }
+  };
+
+  const install = (browser: Browser, detected: boolean): void => {
+    void run({ kind: 'install', browser }, async () => {
+      const output = await invokeIpc('extension.installNativeHost', {
+        browser,
+        ...(detected ? {} : { force: true }),
+      });
+      setInstallResult(output);
+    });
+  };
+
+  const uninstall = (browser: Browser): void => {
+    void run({ kind: 'uninstall', browser }, async () => {
+      const output = await invokeIpc('extension.uninstallNativeHost', { browser });
+      setUninstallResult(output);
+    });
+  };
+
+  const saveExtensionId = (): void => {
+    void run({ kind: 'save-id' }, async () => {
+      const output = await invokeIpc('extension.setExtensionId', {
+        extensionId: extensionIdInput.trim(),
+      });
+      setSavedId(output.extensionId);
+    });
   };
 
   return (
@@ -179,65 +224,100 @@ export function ExtensionSettingsPage({
         <CardHeader>
           <CardTitle>Extension ID</CardTitle>
           <CardDescription>
-            Allowed native-messaging origins must match the loaded extension exactly.
+            Copy the ID from the loaded extension (chrome://extensions) and save it here. The
+            desktop app stores it under its user-data directory and reuses it for every install.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          {extensionId === '' ? (
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              aria-label="Extension ID"
+              value={extensionIdInput}
+              placeholder="32-character extension id"
+              spellCheck={false}
+              className="font-mono"
+              onChange={(event) => setExtensionIdInput(event.target.value)}
+            />
+            <Button
+              size="sm"
+              disabled={pending !== undefined || extensionIdInput.trim().length === 0}
+              onClick={saveExtensionId}
+            >
+              {pending?.kind === 'save-id' ? 'Saving…' : 'Save ID'}
+            </Button>
+          </div>
+          {activeExtensionId === '' ? (
             <p className="text-sm text-muted-foreground">
-              Not configured. Build the extension, copy its ID, then set
-              <code className="mx-1 rounded bg-muted px-1 py-0.5 text-xs">
-                VITE_PI_EXTENSION_ID
-              </code>
-              and
-              <code className="mx-1 rounded bg-muted px-1 py-0.5 text-xs">PI_EXTENSION_ID</code>
-              before packaging.
+              Not configured. Save the extension ID before installing the host.
             </p>
           ) : (
-            <code className="break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">
-              {extensionId}
-            </code>
+            <p className="text-sm text-muted-foreground">
+              Active ID:{' '}
+              <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-xs">
+                {activeExtensionId}
+              </code>
+            </p>
           )}
         </CardContent>
       </Card>
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Install the native host</CardTitle>
+          <CardTitle>Native host per browser</CardTitle>
           <CardDescription>
-            Install for the browser where you loaded the extension. The manifest is written only for
-            a browser profile that exists on this machine.
+            Install only for a browser profile that exists on this machine. Each browser gets its
+            own manifest; the shared token/socket config is removed only after the last one is
+            uninstalled.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-2 sm:grid-cols-2">
             {BROWSERS.map((browser) => {
-              const isInstalled = data?.browser === browser.id && data.installed;
+              const state = browserStatus(data, browser.id);
+              const detected = state?.detected ?? false;
+              const installed = state?.installed ?? false;
+              const isPending =
+                (pending?.kind === 'install' || pending?.kind === 'uninstall') &&
+                pending.browser === browser.id;
               return (
                 <div
                   key={browser.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
+                  className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2"
                 >
-                  <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium">{browser.label}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {isInstalled ? 'Manifest installed' : 'Install to register the host'}
-                    </p>
+                    <Badge variant={installed ? 'outline' : 'secondary'}>
+                      {installed ? 'Installed' : detected ? 'Detected' : 'Not detected'}
+                    </Badge>
                   </div>
-                  <Button
-                    size="sm"
-                    variant={isInstalled ? 'outline' : 'default'}
-                    disabled={pendingBrowser !== undefined}
-                    onClick={() => {
-                      void install(browser.id);
-                    }}
-                  >
-                    {pendingBrowser === browser.id
-                      ? 'Installing…'
-                      : isInstalled
-                        ? 'Reinstall'
-                        : `Install for ${browser.label}`}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant={installed ? 'outline' : 'default'}
+                      disabled={pending !== undefined}
+                      onClick={() => install(browser.id, detected)}
+                    >
+                      {pending?.kind === 'install' && isPending
+                        ? 'Installing…'
+                        : installed
+                          ? `Reinstall for ${browser.label}`
+                          : detected
+                            ? `Install for ${browser.label}`
+                            : `Install anyway for ${browser.label}`}
+                    </Button>
+                    {installed ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={pending !== undefined}
+                        onClick={() => uninstall(browser.id)}
+                      >
+                        {pending?.kind === 'uninstall' && isPending
+                          ? 'Uninstalling…'
+                          : `Uninstall ${browser.label}`}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               );
             })}
@@ -245,41 +325,45 @@ export function ExtensionSettingsPage({
 
           <Separator />
 
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">Remove the host</p>
-              <p className="text-xs text-muted-foreground">
-                The desktop uninstall channel is not available in this build. The installer service
-                already supports it; wire it before enabling this action.
-              </p>
-            </div>
-            <Button size="sm" variant="outline" disabled>
-              Uninstall
-            </Button>
-          </div>
-
           {actionError === undefined ? null : (
             <Alert variant="destructive">
               <CircleAlert />
-              <AlertTitle>{actionError.code ?? 'Install failed'}</AlertTitle>
+              <AlertTitle>{actionError.code ?? 'Operation failed'}</AlertTitle>
               <AlertDescription>{actionError.message}</AlertDescription>
             </Alert>
           )}
 
-          {result === undefined ? null : (
+          {installResult === undefined ? null : (
             <Alert>
               <CircleCheck />
               <AlertTitle>Native host installed</AlertTitle>
               <AlertDescription>
                 <p>Manifest written to:</p>
                 <code className="mt-1 block break-all rounded bg-muted px-2 py-1 font-mono text-xs">
-                  {result.manifestPath}
+                  {installResult.manifestPath}
                 </code>
-                {result.socketPath === undefined ? null : (
+                {installResult.socketPath === undefined ? null : (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Socket: <code className="font-mono">{result.socketPath}</code>
+                    Socket: <code className="font-mono">{installResult.socketPath}</code>
                   </p>
                 )}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {uninstallResult === undefined ? null : (
+            <Alert>
+              <CircleCheck />
+              <AlertTitle>
+                {uninstallResult.removed ? 'Native host uninstalled' : 'No manifest found'}
+              </AlertTitle>
+              <AlertDescription>
+                <p>{uninstallResult.manifestPath}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {uninstallResult.configRemoved
+                    ? 'The shared token/socket config was removed.'
+                    : 'The shared config was kept because another browser still has a manifest.'}
+                </p>
               </AlertDescription>
             </Alert>
           )}

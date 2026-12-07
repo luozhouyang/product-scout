@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -150,6 +150,21 @@ describe('browser detection and per-browser installation', () => {
     await expect(readFile(result.configPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('surfaces permission errors instead of reporting a missing browser', async () => {
+    const lockedHome = path.join(root, 'locked-home');
+    const configDir = path.join(lockedHome, '.config');
+    await mkdir(path.join(configDir, 'google-chrome'), { recursive: true });
+    await chmod(configDir, 0o000);
+
+    try {
+      await expect(
+        detectNativeHostBrowsers({ platform: 'linux', home: lockedHome, env: {} }),
+      ).rejects.toThrow('Permission denied');
+    } finally {
+      await chmod(configDir, 0o700);
+    }
+  });
+
   it('reports an honest error when no matching browser profile exists', async () => {
     await expect(
       installNativeHostForBrowser({
@@ -180,6 +195,29 @@ describe('browser detection and per-browser installation', () => {
         env: {},
       }),
     ).rejects.toThrow('Extension ID mismatch');
+  });
+
+  it('reports permission denied when the browser directory is not writable', async () => {
+    await createBrowserProfile('chrome');
+    const chromeProfile = path.join(home, 'Library', 'Application Support', 'Google', 'Chrome');
+    await chmod(chromeProfile, 0o555);
+
+    try {
+      await expect(
+        installNativeHostForBrowser({
+          browser: 'chrome',
+          extensionIds: [EXTENSION_ID],
+          userDataDir,
+          resourcesPath,
+          platform: 'darwin',
+          arch: 'arm64',
+          home,
+          env: {},
+        }),
+      ).rejects.toThrow('Permission denied');
+    } finally {
+      await chmod(chromeProfile, 0o755);
+    }
   });
 
   it('reports a missing native host binary', async () => {
@@ -235,14 +273,77 @@ describe('DesktopExtensionService', () => {
     });
 
     const before = await service.getStatus();
-    expect(before).toEqual({ installed: false, connected: true, browser: 'chrome' });
+    expect(before).toMatchObject({
+      installed: false,
+      connected: true,
+      browser: 'chrome',
+      extensionId: EXTENSION_ID,
+      browsers: [
+        { browser: 'chrome', detected: true, installed: false },
+        { browser: 'chromium', detected: false, installed: false },
+        { browser: 'edge', detected: false, installed: false },
+        { browser: 'brave', detected: false, installed: false },
+      ],
+    });
 
     const installed = await service.installNativeHost({ browser: 'chrome' });
     expect(installed.installed).toBe(true);
     expect(installed.manifestPath).toContain('com.product_intelligence.host.json');
 
     const after = await service.getStatus();
-    expect(after).toEqual({ installed: true, connected: true, browser: 'chrome' });
+    expect(after).toMatchObject({
+      installed: true,
+      connected: true,
+      browser: 'chrome',
+      extensionId: EXTENSION_ID,
+    });
+    expect(after.browsers?.find((browser) => browser.browser === 'chrome')?.installed).toBe(true);
+  });
+
+  it('reuses the live native-host token instead of rotating it', async () => {
+    const liveSocketPath = path.join(root, 'user-data', 'native-host', 'native.sock');
+    const service = new DesktopExtensionService({
+      userDataDir: path.join(root, 'user-data'),
+      resourcesPath,
+      platform: 'darwin',
+      arch: 'arm64',
+      home,
+      env: {},
+      extensionIds: [EXTENSION_ID],
+      connectionStatus: () => ({ connected: true, connectionCount: 1 }),
+      nativeHostConfig: async () => ({
+        socketPath: liveSocketPath,
+        token: 'live-token'.padEnd(64, '0'),
+        protocolVersion: 1,
+      }),
+    });
+
+    const installed = await service.installNativeHost({ browser: 'chrome' });
+    const config = JSON.parse(
+      await readFile(path.join(root, 'user-data', 'native-host', 'config.json'), 'utf8'),
+    ) as { token: string; socketPath: string };
+
+    expect(config.token).toBe('live-token'.padEnd(64, '0'));
+    expect(config.socketPath).toBe(liveSocketPath);
+    expect(installed.socketPath).toBe(liveSocketPath);
+  });
+
+  it('persists and reuses the extension id for packaged installs', async () => {
+    const service = new DesktopExtensionService({
+      userDataDir: path.join(root, 'user-data'),
+      resourcesPath,
+      platform: 'darwin',
+      arch: 'arm64',
+      home,
+      env: {},
+      connectionStatus: () => ({ connected: false, connectionCount: 0 }),
+    });
+
+    await service.setExtensionId({ extensionId: EXTENSION_ID });
+    await expect(service.installNativeHost({ browser: 'chrome' })).resolves.toMatchObject({
+      installed: true,
+    });
+    await expect(service.getStatus()).resolves.toMatchObject({ extensionId: EXTENSION_ID });
   });
 
   it('uses PI_EXTENSION_ID when the caller does not inject ids', async () => {
@@ -277,7 +378,13 @@ describe('DesktopExtensionService', () => {
     );
   });
 
-  it('uninstalls the manifest and config for a browser', async () => {
+  it('keeps the shared config until the last browser manifest is removed', async () => {
+    await mkdir(
+      path.join(home, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'),
+      {
+        recursive: true,
+      },
+    );
     const service = new DesktopExtensionService({
       userDataDir: path.join(root, 'user-data'),
       resourcesPath,
@@ -289,11 +396,39 @@ describe('DesktopExtensionService', () => {
       connectionStatus: () => ({ connected: false, connectionCount: 0 }),
     });
 
-    const installed = await service.installNativeHost({ browser: 'chrome' });
-    const removed = await service.uninstallNativeHost('chrome');
+    const chrome = await service.installNativeHost({ browser: 'chrome' });
+    await service.installNativeHost({ browser: 'brave' });
+    const configPath = path.join(root, 'user-data', 'native-host', 'config.json');
 
-    expect(removed.removedManifests).toContain(installed.manifestPath);
-    expect(removed.configRemoved).toBe(true);
+    const chromeRemoved = await service.uninstallNativeHost({ browser: 'chrome' });
+    expect(chromeRemoved).toEqual({
+      removed: true,
+      manifestPath: chrome.manifestPath,
+      configRemoved: false,
+    });
+    await expect(readFile(configPath, 'utf8')).resolves.toContain('token');
+
+    const braveRemoved = await service.uninstallNativeHost({ browser: 'brave' });
+    expect(braveRemoved.configRemoved).toBe(true);
+    await expect(readFile(configPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('reports an already-uninstalled browser as not removed', async () => {
+    const service = new DesktopExtensionService({
+      userDataDir: path.join(root, 'user-data'),
+      resourcesPath,
+      platform: 'darwin',
+      arch: 'arm64',
+      home,
+      env: {},
+      extensionIds: [EXTENSION_ID],
+      connectionStatus: () => ({ connected: false, connectionCount: 0 }),
+    });
+
+    await expect(service.uninstallNativeHost({ browser: 'chromium' })).resolves.toMatchObject({
+      removed: false,
+      configRemoved: false,
+    });
   });
 
   it('lets force bypass profile detection for tests and custom installs', async () => {

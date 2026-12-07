@@ -18,7 +18,13 @@ import { getAppInfo, type AppService } from './handlers/app';
 import type { ResearchIpcHandlers } from './handlers/research';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
-import { getExtensionStatus, installNativeHost, type ExtensionService } from './handlers/extension';
+import {
+  getExtensionStatus,
+  installNativeHost,
+  setExtensionId,
+  uninstallNativeHost,
+  type ExtensionService,
+} from './handlers/extension';
 import { listPlatforms, setPlatformEnabled, type PlatformsService } from './handlers/platforms';
 import { getSettings, updateSettings, type SettingsService } from './handlers/settings';
 
@@ -286,6 +292,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   );
   handlers['extension.installNativeHost'] = fromMap('extension.installNativeHost', (input) =>
     installNativeHost(services.extension, input),
+  );
+  handlers['extension.uninstallNativeHost'] = fromMap('extension.uninstallNativeHost', (input) =>
+    uninstallNativeHost(services.extension, input),
+  );
+  handlers['extension.setExtensionId'] = fromMap('extension.setExtensionId', (input) =>
+    setExtensionId(services.extension, input),
   );
 
   handlers['database.getInfo'] = fromMap('database.getInfo', () =>
