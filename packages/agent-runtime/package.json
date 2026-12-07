@@ -11,11 +11,15 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
+    "@ai-sdk/anthropic": "4.0.115",
+    "@ai-sdk/mcp": "2.0.110",
+    "@ai-sdk/openai": "4.0.130",
+    "@ai-sdk/openai-compatible": "3.0.100",
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/core": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
-    "openai": "^7.71.0",
+    "ai": "7.1.1",
+    "ollama-ai-provider-v2": "4.1.0",
     "zod": "catalog:"
   },
   "devDependencies": {

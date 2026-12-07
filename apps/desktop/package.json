@@ -15,6 +15,7 @@
     "package:dir": "node build/assert-native-host.mjs && electron-vite build && electron-builder --dir"
   },
   "dependencies": {
+    "@ai-sdk/react": "4.0.196",
     "@product-intelligence/connectors": "workspace:*",
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/core": "workspace:*",
@@ -23,6 +24,7 @@
     "@product-intelligence/shared": "workspace:*",
     "@product-intelligence/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.6",
+    "ai": "7.1.1",
     "pino": "^10.4.0",
     "pino-roll": "^4.0.0",
     "react": "^19.3.1",
