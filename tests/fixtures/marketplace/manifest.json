@@ -1,0 +1,33 @@
+{
+  "version": "2026-12-08",
+  "platforms": {
+    "etsy": {
+      "origin": "https://www.etsy.com",
+      "pages": {
+        "search": "search.html",
+        "listing": "listing.html",
+        "seller": "shop.html",
+        "reviews": "reviews.html",
+        "empty": "empty.html",
+        "captcha": "captcha.html",
+        "forbidden": "forbidden.html",
+        "markupDrift": "markup-drift.html",
+        "partialSearch": "partial-search.html",
+        "promoSearch": "promo-search.html",
+        "saleSearch": "sale-search.html",
+        "saleListing": "sale-listing.html"
+      }
+    },
+    "temu": {
+      "origin": "https://www.temu.com",
+      "pages": {
+        "search": "search.html",
+        "listing": "product.html",
+        "reviews": "reviews.html",
+        "empty": "empty.html",
+        "captcha": "captcha.html",
+        "forbidden": "forbidden.html"
+      }
+    }
+  }
+}
