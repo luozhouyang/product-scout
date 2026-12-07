@@ -1,0 +1,37 @@
+import type { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+
+import type { CollectionGateway } from './collection-gateway.ts';
+import { EtsyConnector, type EtsyConnectorOptions } from './etsy/connector.ts';
+import { TemuConnector, type TemuConnectorOptions } from './temu/connector.ts';
+
+export interface MarketplaceConnectorRegistrationOptions {
+  /** Injectable clock forwarded to both connectors. */
+  now?: () => Date;
+}
+
+/**
+ * Registers the extension-backed marketplace connectors in the shared
+ * registry. MCP tools and the agent runtime resolve connectors by platform
+ * here instead of importing concrete classes.
+ *
+ * A missing gateway is intentional: the connectors still register (so the UI
+ * can list them and report honest capabilities) but return `unavailable` until
+ * the browser bridge supplies a `CollectionGateway`.
+ */
+export function registerMarketplaceConnectors(
+  registry: ConnectorRegistry,
+  gateway?: CollectionGateway,
+  options: MarketplaceConnectorRegistrationOptions = {},
+): ConnectorRegistry {
+  const shared = {
+    ...(gateway === undefined ? {} : { gateway }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+  };
+
+  const etsyOptions: EtsyConnectorOptions = { ...shared };
+  const temuOptions: TemuConnectorOptions = { ...shared };
+
+  registry.registerMarketplace(new EtsyConnector(etsyOptions));
+  registry.registerMarketplace(new TemuConnector(temuOptions));
+  return registry;
+}

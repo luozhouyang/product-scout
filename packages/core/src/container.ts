@@ -37,6 +37,10 @@ import {
   TaskExecutor,
   TaskScheduler,
 } from '@product-intelligence/task-engine';
+import {
+  registerMarketplaceConnectors,
+  type CollectionGateway,
+} from '@product-intelligence/connectors';
 import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
 
 import { EventBus } from './events/event-bus.ts';
@@ -65,7 +69,10 @@ export interface CoreContainerOptions {
   database?: DatabaseHandle;
   transport?: CollectionTransport;
   events?: EventBus;
+  /** Pre-built registry; when supplied the caller owns connector registration. */
   connectors?: ConnectorRegistry;
+  /** Extension collection port used by the default Etsy/Temu registration. */
+  marketplaceGateway?: CollectionGateway;
   now?: () => Date;
   createId?: () => string;
   pipeline?: CollectionServiceOptions['pipeline'];
@@ -76,6 +83,7 @@ export type {
   CollectionTransportRequest,
   CollectionTransportResult,
 } from './services/collection-service.ts';
+export type { CollectionGateway, CollectionGatewayRequest } from '@product-intelligence/connectors';
 
 export interface CoreRepositories {
   collectionChunks: CollectionChunkRepository;
@@ -129,7 +137,9 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
 
   try {
     const events = options.events ?? new EventBus();
-    const connectors = options.connectors ?? new ConnectorRegistry();
+    const connectors =
+      options.connectors ??
+      registerMarketplaceConnectors(new ConnectorRegistry(), options.marketplaceGateway);
     const taskStore = new SqliteTaskStore(database.db);
     const taskScheduler = sharedTaskScheduler;
     const taskExecutor = new TaskExecutor(taskStore, taskScheduler);
