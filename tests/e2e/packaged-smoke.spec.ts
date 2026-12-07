@@ -55,7 +55,10 @@ function findExecutable(): string | undefined {
         relativePath.endsWith('Product Intelligence.app/Contents/MacOS/product-intelligence')
       );
     }
-    return relativePath.includes('unpacked') && /product.intelligence|productintelligence/i.test(entry.name);
+    return (
+      relativePath.includes('unpacked') &&
+      /product.intelligence|productintelligence/i.test(entry.name)
+    );
   });
   return match === undefined ? undefined : join(match.parentPath, match.name);
 }
