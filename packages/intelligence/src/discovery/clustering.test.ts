@@ -102,4 +102,41 @@ describe('clusterListings', () => {
     expect(clusters[0]?.label).toBe('minimalist botanical wall art print');
     expect(clusters[0]?.keywords).toEqual(['art', 'botanical', 'minimalist', 'print', 'wall']);
   });
+
+  it('falls back to the default threshold when it is not finite', () => {
+    const listings = [
+      { id: '1', title: 'minimalist botanical wall art print' },
+      { id: '2', title: 'botanical wall art minimalist print' },
+      { id: '3', title: 'industrial metal desk lamp' },
+    ];
+
+    expect(clusterListings(listings, { threshold: Number.NaN })).toEqual(clusterListings(listings));
+  });
+
+  it('clamps the threshold into the 0..1 range', () => {
+    const listings = [
+      { id: '1', title: 'minimalist botanical wall art print' },
+      { id: '2', title: 'botanical wall art minimalist print' },
+      { id: '3', title: 'industrial metal desk lamp' },
+    ];
+
+    const merged = clusterListings(listings, { threshold: -5 });
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.listingIds).toEqual(['1', '2', '3']);
+
+    const exactMatchOnly = clusterListings(listings, { threshold: 5 });
+    expect(exactMatchOnly.map((cluster) => cluster.listingIds)).toEqual([['1', '2'], ['3']]);
+  });
+
+  it('normalizes an invalid minimum cluster size', () => {
+    const listings = [
+      { id: '1', title: 'minimalist botanical wall art print' },
+      { id: '2', title: 'botanical wall art minimalist print' },
+      { id: '3', title: 'industrial metal desk lamp' },
+    ];
+
+    expect(clusterListings(listings, { minClusterSize: Number.NaN })).toHaveLength(2);
+    expect(clusterListings(listings, { minClusterSize: -2 })).toHaveLength(2);
+    expect(clusterListings(listings, { minClusterSize: 2.9 })).toHaveLength(1);
+  });
 });

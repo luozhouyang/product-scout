@@ -60,11 +60,14 @@ export function classifyTrend(observations: readonly TrendPoint[]): TrendDirecti
     return 'unknown';
   }
 
+  const slope = covariance / variance;
+
   if (meanValue === 0) {
-    return 'stable';
+    // The relative slope is undefined at a zero mean. A flat zero series is
+    // genuinely stable, but any movement cannot be expressed as a ratio.
+    return slope === 0 ? 'stable' : 'unknown';
   }
 
-  const slope = covariance / variance;
   const relativeSlope = slope / meanValue;
 
   if (relativeSlope > RELATIVE_SLOPE_THRESHOLD) {

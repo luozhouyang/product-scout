@@ -126,6 +126,22 @@ export function jaccardSimilarity(left: ReadonlySet<string>, right: ReadonlySet<
   return intersection / (left.size + right.size - intersection);
 }
 
+/** Clamps a threshold to [0, 1]; non-finite values fall back to the default. */
+function normalizeThreshold(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_SIMILARITY_THRESHOLD;
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Clamps a minimum cluster size to an integer of at least 1. */
+function normalizeMinClusterSize(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 1;
+  }
+  return Math.max(1, Math.floor(value));
+}
+
 function slugify(value: string): string {
   return (
     value
@@ -185,8 +201,8 @@ export function clusterListings(
     return [];
   }
 
-  const threshold = options.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
-  const minClusterSize = Math.max(1, options.minClusterSize ?? 1);
+  const threshold = normalizeThreshold(options.threshold);
+  const minClusterSize = normalizeMinClusterSize(options.minClusterSize);
   const tokenSets = listings.map(
     (listing) => new Set(normalizeTokens(listing.title, options.stopWords)),
   );

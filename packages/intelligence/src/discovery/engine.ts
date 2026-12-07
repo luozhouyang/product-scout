@@ -95,6 +95,14 @@ function roundToTwoDecimals(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Clamps a numeric option to a finite integer, falling back when invalid. */
+function finiteIntegerOption(value: number | undefined, fallback: number, minimum: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(minimum, Math.floor(value));
+}
+
 function uniqueCaseInsensitive(values: readonly string[]): string[] {
   const seen = new Set<string>();
   const unique: string[] = [];
@@ -141,6 +149,145 @@ function keywordMatchesCluster(
   }
 
   return matches === keywordTokens.length || matches / keywordTokens.length >= 0.75;
+}
+
+function hasEvidenceId(observation: { evidenceId?: string }): boolean {
+  return typeof observation.evidenceId === 'string' && observation.evidenceId.trim().length > 0;
+}
+
+function hasValidTimestamp(observedAt: string): boolean {
+  return Number.isFinite(Date.parse(observedAt));
+}
+
+/** Keyword observations need evidence, a finite value and a parseable date. */
+function isUsableKeywordObservation(observation: KeywordObservation): boolean {
+  return (
+    hasEvidenceId(observation) &&
+    Number.isFinite(observation.value) &&
+    hasValidTimestamp(observation.observedAt)
+  );
+}
+
+/** Trend observations need evidence, a finite value and a parseable date. */
+function isUsableTrendObservation(observation: DiscoveryTrendObservation): boolean {
+  return (
+    hasEvidenceId(observation) &&
+    Number.isFinite(observation.value) &&
+    hasValidTimestamp(observation.observedAt)
+  );
+}
+
+/**
+ * Canonical grouping key for a keyword. Token order, case and punctuation do
+ * not create separate series; two labels with the same normalized token set are
+ * the same keyword.
+ */
+function keywordGroupKey(keyword: string): string {
+  const tokens = normalizeTokens(keyword);
+  return tokens.length > 0 ? [...tokens].sort().join(' ') : keyword.trim().toLowerCase();
+}
+
+interface KeywordTrendSeries {
+  keyword: string;
+  points: TrendPoint[];
+}
+
+/**
+ * Groups trend observations by keyword and builds one series per keyword.
+ * Timestamps are bucketed by parsed epoch so the same instant expressed with
+ * different ISO strings is not double-counted. Keywords with fewer than two
+ * distinct timestamps are dropped: a single observation is not a trend.
+ */
+function buildKeywordTrendSeries(
+  observations: readonly DiscoveryTrendObservation[],
+): KeywordTrendSeries[] {
+  const groups = new Map<string, { keyword: string; buckets: Map<number, number[]> }>();
+
+  for (const observation of observations) {
+    const epoch = Date.parse(observation.observedAt);
+    if (!Number.isFinite(epoch)) {
+      continue;
+    }
+
+    const key = keywordGroupKey(observation.keyword);
+    let group = groups.get(key);
+    if (!group) {
+      group = { keyword: observation.keyword, buckets: new Map<number, number[]>() };
+      groups.set(key, group);
+    }
+
+    const values = group.buckets.get(epoch);
+    if (values) {
+      values.push(observation.value);
+    } else {
+      group.buckets.set(epoch, [observation.value]);
+    }
+  }
+
+  const series: KeywordTrendSeries[] = [];
+  for (const group of groups.values()) {
+    if (group.buckets.size < 2) {
+      continue;
+    }
+
+    const points = [...group.buckets.entries()]
+      .sort((left, right) => left[0] - right[0])
+      .map(([epoch, values]) => ({
+        observedAt: new Date(epoch).toISOString(),
+        value: values.reduce((sum, value) => sum + value, 0) / values.length,
+      }));
+
+    series.push({ keyword: group.keyword, points });
+  }
+
+  return series;
+}
+
+interface AggregatedTrend {
+  direction: TrendDirection;
+  /** Total valid points across classifiable keyword series. */
+  pointCount: number;
+}
+
+/**
+ * Classifies each keyword series independently and combines them with a strict
+ * majority rule. Keywords are never pooled into one synthetic series, so two
+ * one-off observations cannot manufacture a trend.
+ */
+function aggregateTrendDirections(seriesList: readonly KeywordTrendSeries[]): AggregatedTrend {
+  const directions: TrendDirection[] = [];
+  let pointCount = 0;
+
+  for (const series of seriesList) {
+    const direction = classifyTrend(series.points);
+    if (direction === 'unknown') {
+      continue;
+    }
+    directions.push(direction);
+    pointCount += series.points.length;
+  }
+
+  if (directions.length === 0) {
+    return { direction: 'unknown', pointCount: 0 };
+  }
+
+  const counts: Record<'rising' | 'stable' | 'declining', number> = {
+    rising: 0,
+    stable: 0,
+    declining: 0,
+  };
+  for (const direction of directions) {
+    if (direction === 'rising' || direction === 'stable' || direction === 'declining') {
+      counts[direction] += 1;
+    }
+  }
+
+  const majority = directions.length / 2;
+  const winner = (['rising', 'stable', 'declining'] as const).find(
+    (direction) => counts[direction] > majority,
+  );
+
+  return { direction: winner ?? 'unknown', pointCount };
 }
 
 function averageReliability(values: readonly (number | undefined)[]): number {
@@ -236,24 +383,37 @@ class DemandSignalCollector {
  * "every demand signal references evidence" rules.
  */
 export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryResult[] {
-  const listings = input.listings ?? [];
   const keywordObservations = input.keywordObservations ?? [];
   const trendObservations = input.trendObservations ?? [];
   const reviews = input.reviews ?? [];
+
+  // First occurrence wins for duplicate listing ids. Without this, the same
+  // real listing could satisfy the minimum niche size on its own.
+  const listingsById = new Map<string, DiscoveryListing>();
+  const listings: DiscoveryListing[] = [];
+  for (const listing of input.listings ?? []) {
+    if (listingsById.has(listing.id)) {
+      continue;
+    }
+    listingsById.set(listing.id, listing);
+    listings.push(listing);
+  }
 
   if (listings.length === 0) {
     return [];
   }
 
-  const minClusterSize = Math.max(
+  const minClusterSize = finiteIntegerOption(
+    input.options?.minClusterSize,
     DEFAULT_MIN_CLUSTER_SIZE,
-    input.options?.minClusterSize ?? DEFAULT_MIN_CLUSTER_SIZE,
+    DEFAULT_MIN_CLUSTER_SIZE,
   );
-  const maxRelatedProducts = Math.max(
+  const maxRelatedProducts = finiteIntegerOption(
+    input.options?.maxRelatedProducts,
+    DEFAULT_MAX_RELATED_PRODUCTS,
     1,
-    input.options?.maxRelatedProducts ?? DEFAULT_MAX_RELATED_PRODUCTS,
   );
-  const maxKeywords = Math.max(1, input.options?.maxKeywords ?? DEFAULT_MAX_KEYWORDS);
+  const maxKeywords = finiteIntegerOption(input.options?.maxKeywords, DEFAULT_MAX_KEYWORDS, 1);
 
   const similarityThreshold = input.options?.similarityThreshold;
   const clusters = clusterListings(
@@ -264,7 +424,6 @@ export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryRe
     },
   );
 
-  const listingsById = new Map(listings.map((listing) => [listing.id, listing]));
   const results: DiscoveryResult[] = [];
   const usedNicheIds = new Map<string, number>();
 
@@ -272,20 +431,40 @@ export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryRe
     const clusterListings = cluster.listingIds
       .map((listingId) => listingsById.get(listingId))
       .filter((listing): listing is DiscoveryListing => listing !== undefined);
-    const clusterTokens = new Set(cluster.keywords);
 
     if (clusterListings.length < minClusterSize) {
       continue;
     }
 
-    const matchedKeywords = keywordObservations.filter((observation) =>
-      keywordMatchesCluster(clusterTokens, normalizeTokens(observation.keyword)),
+    // The cluster matches both title tokens and the discovery keywords recorded
+    // on its listings, so a keyword-backed trend is not lost when the keyword
+    // does not literally appear in the title.
+    const clusterMatchTokens = new Set(cluster.keywords);
+    for (const listing of clusterListings) {
+      if (!listing.keyword) {
+        continue;
+      }
+      for (const token of normalizeTokens(listing.keyword)) {
+        clusterMatchTokens.add(token);
+      }
+    }
+
+    // Unevidenced or malformed observations are excluded before they can
+    // influence direction, evidence, reliability or the confidence bonus.
+    const matchedKeywords = keywordObservations.filter(
+      (observation) =>
+        isUsableKeywordObservation(observation) &&
+        keywordMatchesCluster(clusterMatchTokens, normalizeTokens(observation.keyword)),
     );
-    const matchedTrends = trendObservations.filter((observation) =>
-      keywordMatchesCluster(clusterTokens, normalizeTokens(observation.keyword)),
+    const matchedTrends = trendObservations.filter(
+      (observation) =>
+        isUsableTrendObservation(observation) &&
+        keywordMatchesCluster(clusterMatchTokens, normalizeTokens(observation.keyword)),
     );
     const clusterListingIds = new Set(clusterListings.map((listing) => listing.id));
-    const matchedReviews = reviews.filter((review) => clusterListingIds.has(review.listingId));
+    const matchedReviews = reviews.filter(
+      (review) => hasEvidenceId(review) && clusterListingIds.has(review.listingId),
+    );
 
     const demandSignals = new DemandSignalCollector();
     for (const listing of clusterListings) {
@@ -306,23 +485,9 @@ export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryRe
       continue;
     }
 
-    const valuesByTimestamp = new Map<string, number[]>();
-    for (const observation of matchedTrends) {
-      const values = valuesByTimestamp.get(observation.observedAt);
-      if (values) {
-        values.push(observation.value);
-      } else {
-        valuesByTimestamp.set(observation.observedAt, [observation.value]);
-      }
-    }
-
-    const trendSeries: TrendPoint[] = [...valuesByTimestamp.entries()].map(
-      ([observedAt, values]) => ({
-        observedAt,
-        value: values.reduce((sum, value) => sum + value, 0) / values.length,
-      }),
+    const { direction: trendDirection, pointCount: trendPointCount } = aggregateTrendDirections(
+      buildKeywordTrendSeries(matchedTrends),
     );
-    const trendDirection = classifyTrend(trendSeries);
 
     const relatedProducts = uniqueCaseInsensitive(
       clusterListings.map((listing) => listing.title),
@@ -361,7 +526,7 @@ export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryRe
         listingsWithEvidence: clusterListings.filter((listing) => Boolean(listing.evidenceId))
           .length,
         reliabilityValues,
-        trendPointCount: trendSeries.length,
+        trendPointCount,
       }),
     });
   }
