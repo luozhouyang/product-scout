@@ -399,6 +399,30 @@ describe('IpcChatTransport', () => {
     expect(subscribe.unsubscribeCount()).toBe(0);
   });
 
+  it('closes without cancelling when a resumed stream signal is already aborted', async () => {
+    const { transport, calls, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [{ type: 'text-start', id: 't1' }],
+      },
+    });
+    const abortController = new AbortController();
+    abortController.abort();
+
+    const stream = await transport.reconnectToStream({
+      chatId: 's1',
+      abortSignal: abortController.signal,
+    });
+    expect(stream).not.toBeNull();
+
+    expect(await readChunkTypes(stream as ReadableStream<UIMessageChunk>)).toEqual(['text-start']);
+    // `useChat` aborts the resume request when its cleanup runs (React
+    // StrictMode double-invokes effects), so an already-aborted signal at
+    // registration must close the stream without cancelling a live run.
+    expect(calls.some((call) => call.channel === 'agent.chat.cancel')).toBe(false);
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
   it('cancels the live run when a resumed stream is aborted', async () => {
     const { transport, calls, subscribe } = createHarness({
       reconnect: {

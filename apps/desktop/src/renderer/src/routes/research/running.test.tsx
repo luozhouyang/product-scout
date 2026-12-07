@@ -173,8 +173,11 @@ describe('RunningResearchPage', () => {
 
     // A failed history load must not hide an active run, so the chat still
     // mounts (with no history) and can resume its live stream.
-    expect(screen.getByTestId('agent-chat').dataset['sessionId']).toBe('s1');
-    expect(screen.getByTestId('agent-chat')).toHaveTextContent('');
+    const chat = screen.getByTestId('agent-chat');
+    expect(chat.dataset['sessionId']).toBe('s1');
+    // With no persisted history there are no messages to render, but the chat
+    // still mounts so it can resume the active run.
+    expect(chat.querySelectorAll('p')).toHaveLength(0);
     expect(screen.getByText('Conversation history unavailable')).toBeInTheDocument();
   });
 

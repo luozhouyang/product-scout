@@ -296,7 +296,14 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
       abortListener = onAbort;
       abortSignal.addEventListener('abort', abortListener, { once: true });
       if (abortSignal.aborted) {
-        onAbort();
+        // The resume request was aborted before this listener existed (for
+        // example React StrictMode's cleanup calls `chat.stop()` while
+        // `reconnectToStream` is still awaiting IPC). That is not a user
+        // Stop for the live run, so close the replayed stream without
+        // cancelling it. `useChat` then calls `cancel()` on the already
+        // closed stream, which is a no-op. A real abort arriving after
+        // registration still goes through `onAbort` and cancels.
+        close();
       }
     }
 
