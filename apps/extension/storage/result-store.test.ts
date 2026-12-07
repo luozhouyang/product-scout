@@ -1,5 +1,8 @@
+import type { MessageEnvelope } from '@product-intelligence/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { OutboundMessenger } from '../messaging/outbound';
+import type { NativeClient } from '../messaging/native-client';
 import { ResultStore, deriveResultId } from './result-store';
 import { TaskStore } from './task-store';
 
@@ -65,15 +68,66 @@ describe('ResultStore.ingest', () => {
     expect(await results.countByTask(TASK_ID)).toBe(2);
   });
 
-  it('keeps the checkpoint supplied with a chunk', async () => {
+  it('persists the checkpoint on both the task and the result row', async () => {
     await tasks.put(task());
 
-    await results.ingest(
+    const outcome = await results.ingest(
       { ...chunk(0, [{ id: 1 }]), checkpoint: 'cursor-2' },
       { receivedAt: EXTRACTED_AT },
     );
 
     expect((await tasks.get(TASK_ID))?.checkpoint).toBe('cursor-2');
+    expect(outcome.record.nextCheckpoint).toBe('cursor-2');
+    expect((await results.get(`${TASK_ID}:0:0`))?.nextCheckpoint).toBe('cursor-2');
+  });
+
+  it('backfills a cursor on an older result row without changing counters', async () => {
+    await tasks.put(task());
+    const legacy = chunk(0, [{ id: 1 }]);
+    await results.ingest(legacy, { receivedAt: EXTRACTED_AT });
+    expect((await results.get(`${TASK_ID}:0:0`))?.nextCheckpoint).toBeUndefined();
+
+    const replay = await results.ingest(
+      { ...legacy, checkpoint: 'cursor-1' },
+      { receivedAt: EXTRACTED_AT },
+    );
+
+    expect(replay.created).toBe(false);
+    expect(replay.record.nextCheckpoint).toBe('cursor-1');
+    expect(await results.countByTask(TASK_ID)).toBe(1);
+    expect(await tasks.get(TASK_ID)).toMatchObject({
+      recordsCollected: 1,
+      resultCount: 1,
+      checkpoint: 'cursor-1',
+    });
+  });
+
+  it('carries a persisted page checkpoint on the outbound collect.result envelope', async () => {
+    await tasks.put(task());
+    const sent: MessageEnvelope[] = [];
+    const client = {
+      send: (envelope: MessageEnvelope) => {
+        sent.push(envelope);
+      },
+    } as unknown as NativeClient;
+    const messenger = new OutboundMessenger(client, () => EXTRACTED_AT);
+
+    const outcome = await results.ingest(
+      { ...chunk(0, [{ id: 1 }]), checkpoint: 'opaque-cursor-1' },
+      { receivedAt: EXTRACTED_AT },
+    );
+    messenger.collectResult(outcome.record);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: 'collect.result',
+      correlationId: TASK_ID,
+      payload: {
+        taskId: TASK_ID,
+        pageIndex: 0,
+        nextCheckpoint: 'opaque-cursor-1',
+      },
+    });
   });
 
   it('persists a result even when the task row is missing', async () => {

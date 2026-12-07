@@ -624,7 +624,9 @@ export class TaskDispatcher {
             chunkIndex: result.chunkIndex ?? 0,
             warnings: result.warnings ?? [],
             ...(result.totalChunks === undefined ? {} : { totalChunks: result.totalChunks }),
-            ...(result.nextCheckpoint === undefined ? {} : { checkpoint: result.nextCheckpoint }),
+            ...(decision.nextCheckpoint === undefined
+              ? {}
+              : { checkpoint: decision.nextCheckpoint }),
           });
           collected = outcome.recordsCollected;
           resultCount = outcome.resultCount;

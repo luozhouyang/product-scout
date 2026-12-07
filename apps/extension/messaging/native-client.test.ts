@@ -302,6 +302,7 @@ describe('OutboundMessenger', () => {
       receivedAt: TIMESTAMP,
       pageIndex: 0,
       chunkIndex: 0,
+      nextCheckpoint: 'cursor-1',
     });
     messenger.taskFailed(
       {
@@ -326,6 +327,9 @@ describe('OutboundMessenger', () => {
     expect((sent[0] as MessageEnvelope).type).toBe('task.accepted');
     expect((sent[1] as MessageEnvelope).payload).toMatchObject({ progress: 0.5 });
     expect((sent[2] as MessageEnvelope).type).toBe('collect.result');
+    expect((sent[2] as MessageEnvelope).payload).toMatchObject({
+      nextCheckpoint: 'cursor-1',
+    });
     expect((sent[3] as MessageEnvelope).payload).toMatchObject({
       taskId: 'task-1',
       errorCode: 'EXTRACTION_FAILED',

@@ -2,6 +2,11 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
 /** IndexedDB database shared by every extension storage module. */
 export const DATABASE_NAME = 'product-intelligence';
+/**
+ * Optional value fields (such as `ResultRecord.nextCheckpoint`) need no
+ * migration: IndexedDB stores the whole object and older rows simply read back
+ * without the property. Bump this only when object stores or indexes change.
+ */
 export const DATABASE_VERSION = 1;
 
 export type TaskStatus = 'accepted' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
@@ -37,6 +42,8 @@ export interface ResultRecord {
   pageIndex?: number | undefined;
   chunkIndex?: number | undefined;
   totalChunks?: number | undefined;
+  /** Adapter cursor for the page after this chunk, when pagination continues. */
+  nextCheckpoint?: string | undefined;
   warnings: string[];
   receivedAt: string;
 }

@@ -265,7 +265,10 @@ describe('TaskDispatcher', () => {
     expect(checkpoint?.pageIndex).toBe(1);
     expect(checkpoint?.cursor).toBe('page:1:done');
     expect(isDoneCheckpoint((await store.get('page-1'))?.checkpoint)).toBe(true);
-    expect(await results.listByTask('page-1')).toHaveLength(2);
+    const rows = await results.listByTask('page-1');
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.pageIndex === 0)?.nextCheckpoint).toBe('page:1');
+    expect(rows.find((row) => row.pageIndex === 1)?.nextCheckpoint).toBeUndefined();
   });
 
   it('retries transient failures with exponential backoff', async () => {

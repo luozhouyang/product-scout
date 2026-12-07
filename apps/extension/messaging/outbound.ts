@@ -52,6 +52,7 @@ export class OutboundMessenger {
         ...(result.pageIndex === undefined ? {} : { pageIndex: result.pageIndex }),
         ...(result.chunkIndex === undefined ? {} : { chunkIndex: result.chunkIndex }),
         ...(result.totalChunks === undefined ? {} : { totalChunks: result.totalChunks }),
+        ...(result.nextCheckpoint === undefined ? {} : { nextCheckpoint: result.nextCheckpoint }),
       },
       result.taskId,
     );

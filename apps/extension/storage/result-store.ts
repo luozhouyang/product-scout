@@ -88,10 +88,18 @@ export class ResultStore {
       ...(input.pageIndex === undefined ? {} : { pageIndex: input.pageIndex }),
       ...(input.chunkIndex === undefined ? {} : { chunkIndex: input.chunkIndex }),
       ...(input.totalChunks === undefined ? {} : { totalChunks: input.totalChunks }),
+      ...(input.checkpoint === undefined ? {} : { nextCheckpoint: input.checkpoint }),
     };
 
+    let stored: ResultRecord | undefined = existing;
     if (existing === undefined) {
       await results.put(record);
+      stored = record;
+    } else if (input.checkpoint !== undefined && existing.nextCheckpoint !== input.checkpoint) {
+      // Replaying an older row (created before results carried cursors) should
+      // backfill the cursor without changing records or counters.
+      stored = { ...existing, nextCheckpoint: input.checkpoint };
+      await results.put(stored);
     }
 
     // Recompute from the store rather than adding a delta, so retries and
@@ -116,7 +124,7 @@ export class ResultStore {
     await transaction.done;
 
     return {
-      record: existing ?? record,
+      record: stored ?? record,
       created: existing === undefined,
       task,
       recordsCollected,
