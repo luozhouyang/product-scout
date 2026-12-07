@@ -1,0 +1,8 @@
+@import '@product-intelligence/ui/globals.css';
+
+/* WXT bundles this stylesheet into the popup, options page and the content
+   script shadow root. Scan the extension surfaces too: the UI package only
+   knows about `apps/extension/src` by default. */
+@source '../../entrypoints/**/*.{ts,tsx}';
+@source '../../ui/**/*.{ts,tsx}';
+@source '../../adapters/**/*.{ts,tsx}';

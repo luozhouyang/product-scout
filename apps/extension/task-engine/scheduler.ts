@@ -1,0 +1,139 @@
+import { browser } from 'wxt/browser';
+
+import type { TaskRecord } from '../storage/db';
+import type { TaskStore } from '../storage/task-store';
+
+export const TASK_RECOVERY_ALARM = 'task-recovery';
+export const NATIVE_RECONNECT_ALARM = 'native-reconnect';
+
+/** Chrome enforces a 30 second minimum for MV3 alarm periods. */
+export const TASK_RECOVERY_PERIOD_MINUTES = 1;
+export const NATIVE_RECONNECT_PERIOD_MINUTES = 0.5;
+
+/** Structural subset of `browser.alarms`, injectable in unit tests. */
+export interface AlarmApi {
+  create(name: string, alarmInfo: { periodInMinutes: number }): void;
+  clear(name: string): void;
+  onAlarm: {
+    addListener(listener: (alarm: { name?: string }) => void): void;
+    removeListener(listener: (alarm: { name?: string }) => void): void;
+  };
+}
+
+export interface SchedulerOptions {
+  store: TaskStore;
+  /** Starts one task. Rejections are reported through `onTaskError`. */
+  startTask?: (task: TaskRecord) => Promise<void> | void;
+  onTaskError?: (task: TaskRecord, error: unknown) => void;
+  onRecovery?: () => Promise<void> | void;
+  onNativeReconnect?: () => Promise<void> | void;
+  alarms?: AlarmApi;
+  now?: () => string;
+}
+
+function defaultAlarmApi(): AlarmApi {
+  return browser.alarms as unknown as AlarmApi;
+}
+
+/**
+ * Persisted task queue with single-task concurrency.
+ *
+ * The queue itself lives in IndexedDB (`TaskStore.nextAccepted`); this class
+ * only tracks which task currently owns the browser. Background execution is
+ * driven by the `task-recovery` alarm so a suspended MV3 worker resumes work.
+ */
+export class Scheduler {
+  private readonly store: TaskStore;
+  private readonly startTask: ((task: TaskRecord) => Promise<void> | void) | undefined;
+  private readonly onTaskError: ((task: TaskRecord, error: unknown) => void) | undefined;
+  private readonly onRecovery: (() => Promise<void> | void) | undefined;
+  private readonly onNativeReconnect: (() => Promise<void> | void) | undefined;
+  private readonly alarms: AlarmApi;
+  private activeTaskId: string | null = null;
+
+  constructor(options: SchedulerOptions) {
+    this.store = options.store;
+    this.startTask = options.startTask;
+    this.onTaskError = options.onTaskError;
+    this.onRecovery = options.onRecovery;
+    this.onNativeReconnect = options.onNativeReconnect;
+    this.alarms = options.alarms ?? defaultAlarmApi();
+  }
+
+  get activeTask(): string | null {
+    return this.activeTaskId;
+  }
+
+  get idle(): boolean {
+    return this.activeTaskId === null;
+  }
+
+  /** Registers the periodic alarms. Safe to call on every worker start. */
+  registerAlarms(): void {
+    this.alarms.create(TASK_RECOVERY_ALARM, { periodInMinutes: TASK_RECOVERY_PERIOD_MINUTES });
+    this.alarms.create(NATIVE_RECONNECT_ALARM, {
+      periodInMinutes: NATIVE_RECONNECT_PERIOD_MINUTES,
+    });
+  }
+
+  /** Wires alarm delivery. Returns an unsubscribe function. */
+  attach(): () => void {
+    const listener = (alarm: { name?: string }): void => {
+      if (alarm.name === undefined) {
+        return;
+      }
+      void this.handleAlarm(alarm.name);
+    };
+
+    this.alarms.onAlarm.addListener(listener);
+    return () => {
+      this.alarms.onAlarm.removeListener(listener);
+    };
+  }
+
+  async handleAlarm(name: string): Promise<void> {
+    if (name === TASK_RECOVERY_ALARM) {
+      await this.onRecovery?.();
+      await this.kick();
+      return;
+    }
+    if (name === NATIVE_RECONNECT_ALARM) {
+      await this.onNativeReconnect?.();
+    }
+  }
+
+  /** Starts the next accepted task when the browser is idle. */
+  async kick(): Promise<TaskRecord | undefined> {
+    if (this.activeTaskId !== null || this.startTask === undefined) {
+      return undefined;
+    }
+
+    const next = await this.store.nextAccepted();
+    if (next === undefined) {
+      return undefined;
+    }
+
+    this.activeTaskId = next.taskId;
+    try {
+      await this.startTask(next);
+    } catch (error) {
+      this.activeTaskId = null;
+      this.onTaskError?.(next, error);
+    }
+    return next;
+  }
+
+  /** Releases the active slot after a task finishes, then starts the next. */
+  async release(taskId: string): Promise<void> {
+    if (this.activeTaskId === taskId) {
+      this.activeTaskId = null;
+    }
+    await this.kick();
+  }
+
+  /** Number of tasks waiting behind the active one. */
+  async queuedCount(): Promise<number> {
+    const accepted = await this.store.listByStatus('accepted');
+    return accepted.length;
+  }
+}

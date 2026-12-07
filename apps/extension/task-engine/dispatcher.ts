@@ -1,0 +1,175 @@
+import type { CollectAction, CollectPlatform } from '@product-intelligence/contracts';
+import { newId } from '@product-intelligence/shared';
+
+import type { TaskRecord, TaskStatus } from '../storage/db';
+import type { TaskStore } from '../storage/task-store';
+
+export interface AcceptTaskInput {
+  /** Optional idempotency key supplied by the desktop host. */
+  taskId?: string | undefined;
+  name?: string | undefined;
+  platform: CollectPlatform;
+  action: CollectAction;
+  query?: string | undefined;
+  url: string;
+  maxItems?: number | undefined;
+  checkpoint?: string | undefined;
+}
+
+export interface TaskDispatcherOptions {
+  store: TaskStore;
+  now?: () => string;
+  /** Called after the new state is persisted, never before. */
+  onChange?: (task: TaskRecord) => void;
+}
+
+const PAUSABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running']);
+const RESUMABLE: ReadonlySet<TaskStatus> = new Set(['paused']);
+const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running', 'paused']);
+const TERMINAL: ReadonlySet<TaskStatus> = new Set(['completed', 'failed', 'cancelled']);
+
+/**
+ * Owns task lifecycle transitions.
+ *
+ * Every transition is persisted to IndexedDB before `onChange` runs, so the
+ * background worker can be torn down at any moment without losing task state.
+ */
+export class TaskDispatcher {
+  private readonly store: TaskStore;
+  private readonly now: () => string;
+  private readonly onChange: ((task: TaskRecord) => void) | undefined;
+
+  constructor(options: TaskDispatcherOptions) {
+    this.store = options.store;
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.onChange = options.onChange;
+  }
+
+  /** Idempotent: re-accepting an existing `taskId` returns the stored task. */
+  async accept(input: AcceptTaskInput): Promise<TaskRecord> {
+    const taskId = input.taskId ?? newId();
+    const existing = await this.store.get(taskId);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const timestamp = this.now();
+    const task: TaskRecord = {
+      taskId,
+      status: 'accepted',
+      name: input.name ?? defaultTaskName(input),
+      platform: input.platform,
+      action: input.action,
+      recordsCollected: 0,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...(input.query === undefined ? {} : { query: input.query }),
+      url: input.url,
+      ...(input.maxItems === undefined ? {} : { maxItems: input.maxItems }),
+      ...(input.checkpoint === undefined ? {} : { checkpoint: input.checkpoint }),
+    };
+
+    await this.store.put(task);
+    this.notify(task);
+    return task;
+  }
+
+  async pause(taskId: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'paused', PAUSABLE);
+  }
+
+  async resume(taskId: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'accepted', RESUMABLE);
+  }
+
+  async cancel(taskId: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'cancelled', CANCELLABLE);
+  }
+
+  async markRunning(taskId: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'running', new Set<TaskStatus>(['accepted']));
+  }
+
+  async complete(taskId: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'completed', new Set<TaskStatus>(['accepted', 'running']));
+  }
+
+  async fail(taskId: string, error: string): Promise<TaskRecord | undefined> {
+    return this.transition(taskId, 'failed', new Set<TaskStatus>(['accepted', 'running']), {
+      error,
+    });
+  }
+
+  /** Persists accumulated progress and the next resume checkpoint. */
+  async recordProgress(
+    taskId: string,
+    update: { recordsCollected: number; resultCount?: number; checkpoint?: string },
+  ): Promise<TaskRecord | undefined> {
+    const current = await this.store.get(taskId);
+    if (current === undefined || TERMINAL.has(current.status)) {
+      return current;
+    }
+
+    const next: TaskRecord = {
+      ...current,
+      recordsCollected: update.recordsCollected,
+      updatedAt: this.now(),
+      ...(update.resultCount === undefined ? {} : { resultCount: update.resultCount }),
+      ...(update.checkpoint === undefined ? {} : { checkpoint: update.checkpoint }),
+    };
+    await this.store.put(next);
+    this.notify(next);
+    return next;
+  }
+
+  async get(taskId: string): Promise<TaskRecord | undefined> {
+    return this.store.get(taskId);
+  }
+
+  async list(): Promise<TaskRecord[]> {
+    return this.store.list();
+  }
+
+  private async transition(
+    taskId: string,
+    status: TaskStatus,
+    allowed: ReadonlySet<TaskStatus>,
+    patch: Partial<Omit<TaskRecord, 'taskId' | 'status'>> = {},
+  ): Promise<TaskRecord | undefined> {
+    const current = await this.store.get(taskId);
+    if (current === undefined) {
+      return undefined;
+    }
+    if (!allowed.has(current.status)) {
+      return current;
+    }
+
+    const next: TaskRecord = {
+      ...current,
+      ...patch,
+      taskId,
+      status,
+      updatedAt: this.now(),
+    };
+    await this.store.put(next);
+    this.notify(next);
+    return next;
+  }
+
+  private notify(task: TaskRecord): void {
+    if (this.onChange === undefined) {
+      return;
+    }
+
+    try {
+      this.onChange(task);
+    } catch (error) {
+      console.error('[dispatcher] task change listener failed', error);
+    }
+  }
+}
+
+function defaultTaskName(input: AcceptTaskInput): string {
+  const suffix = input.query === undefined || input.query === '' ? '' : `: ${input.query}`;
+  return `${input.platform} ${input.action}${suffix}`;
+}
