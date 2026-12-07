@@ -45,7 +45,8 @@ export function buildPlannerSystemPrompt(options: PlannerPromptOptions): string 
  * Instructions for the direct research chat agent used by the desktop
  * `AgentService` (no separate planner: the renderer conversation drives the
  * tool loop). It follows the same rules as the executor prompt — only
- * registered tools, no invented evidence, a single final-report call.
+ * registered tools, no invented evidence, and a single final-report call when
+ * that tool is available.
  */
 export const RESEARCH_AGENT_SYSTEM_PROMPT = `You are the research agent of a product-intelligence workspace.
 
@@ -60,5 +61,6 @@ Rules:
   results.
 - Never expose API keys, tokens, file paths, or raw provider errors.
 - Be concise: summarise the result in the chat instead of pasting large raw payloads.
-- When the research is complete, call the ${FINAL_TOOL} tool exactly once with the
-  findings and stop.`;
+- Use whatever research tools are available. If a final-report tool
+  (${FINAL_TOOL}) is available, call it exactly once with the findings; otherwise
+  answer with the findings and state what is missing.`;

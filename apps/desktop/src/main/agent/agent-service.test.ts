@@ -101,6 +101,7 @@ function createService(
     createAgent: AgentServiceOptions['createAgent'];
     createId?: () => string;
     secrets?: readonly string[];
+    resolveSecrets?: AgentServiceOptions['resolveSecrets'];
   },
 ): AgentService {
   const { createId = () => 'run-1', ...rest } = overrides;
@@ -1110,7 +1111,10 @@ describe('AgentService guards and errors', () => {
     const repository = createRepository();
     const service = createService(repository, {
       createModel: () => {
-        throw new AppError('RATE_LIMITED', '429 for token sk-test-abcdef123456');
+        throw new AppError(
+          'RATE_LIMITED',
+          '429 for token sk-test-abcdef123456 key sk-test-key-12345',
+        );
       },
       createAgent: (value) => agentFor(value as MockLanguageModelV4),
     });
@@ -1125,7 +1129,7 @@ describe('AgentService guards and errors', () => {
     const errorText = errorChunkOf(sender);
     expect(errorText).toMatch(/^RATE_LIMITED: /);
     expect(errorText).toContain('[REDACTED]');
-    expect(errorText).not.toContain('sk-test');
+    expect(errorText).not.toContain('sk-test-key-12345');
     await vi.waitFor(() => {
       expect(repository.sessions.get('s1')?.status).toBe('failed');
     });
@@ -1175,6 +1179,58 @@ describe('AgentService guards and errors', () => {
     expect(errorText).toContain('Auth failed for');
     expect(errorText).not.toContain('sk-live-abcdef123456');
     expect(errorText).toContain('[REDACTED]');
+  });
+
+  it('redacts a per-run resolved provider secret from a thrown error', async () => {
+    const repository = createRepository();
+    const resolveSecrets = vi.fn(async () => ['custom-provider-key']);
+    const service = createService(repository, {
+      createModel: () => {
+        throw new Error('Upstream rejected custom-provider-key');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+      resolveSecrets,
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(errorChunkOf(sender)).toBeDefined();
+    });
+
+    const errorText = errorChunkOf(sender);
+    expect(resolveSecrets).toHaveBeenCalled();
+    expect(errorText).toContain('Upstream rejected');
+    expect(errorText).toContain('[REDACTED]');
+    expect(errorText).not.toContain('custom-provider-key');
+    expect(errorText).toMatch(/^MODEL_ERROR: /);
+  });
+
+  it('falls back to injected secrets when per-run resolution fails', async () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => {
+        throw new Error('Auth failed for sk-live-abcdef123456');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+      secrets: ['sk-live-abcdef123456'],
+      resolveSecrets: async () => {
+        throw new Error('secret store unavailable');
+      },
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(errorChunkOf(sender)).toBeDefined();
+    });
+
+    const errorText = errorChunkOf(sender);
+    expect(errorText).toContain('Auth failed for');
+    expect(errorText).toContain('[REDACTED]');
+    expect(errorText).not.toContain('sk-live-abcdef123456');
   });
 });
 

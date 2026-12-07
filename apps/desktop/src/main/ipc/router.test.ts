@@ -389,20 +389,29 @@ describe('createIpcRouter', () => {
 
   it('keeps agent and ai channels NOT_IMPLEMENTED without services', async () => {
     const router = trustedRouter();
+    const channels: Array<[IpcChannel, unknown]> = [
+      [
+        'agent.chat.start',
+        {
+          sessionId: 's1',
+          messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+          trigger: 'submit-message',
+        },
+      ],
+      ['agent.chat.cancel', { sessionId: 's1', runId: 'r1' }],
+      ['agent.chat.reconnect', { sessionId: 's1' }],
+      ['agent.listSessions', undefined],
+      ['agent.getSession', { sessionId: 's1' }],
+      ['ai.listProviders', undefined],
+      ['ai.saveProvider', { name: 'OpenAI', kind: 'openai', model: 'gpt-4o-mini' }],
+      ['ai.testProvider', { providerId: 'p1' }],
+    ];
 
-    await expect(
-      router.invoke('agent.chat.start', FILE_EVENT, {
-        sessionId: 's1',
-        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
-        trigger: 'submit-message',
-      }),
-    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
-    await expect(router.invoke('agent.listSessions', FILE_EVENT, undefined)).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
-    });
-    await expect(router.invoke('ai.listProviders', FILE_EVENT, undefined)).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
-    });
+    for (const [channel, input] of channels) {
+      await expect(router.invoke(channel, FILE_EVENT, input)).rejects.toMatchObject({
+        code: 'NOT_IMPLEMENTED',
+      });
+    }
   });
 });
 

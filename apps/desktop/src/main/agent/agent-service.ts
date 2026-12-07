@@ -79,6 +79,14 @@ export interface AgentServiceOptions {
    */
   secrets?: readonly string[] | undefined;
   /**
+   * Resolves the literal secrets (provider API keys) to redact, called once
+   * per run before streaming. This covers keys saved after startup; the
+   * composition root lists provider metadata and decrypts each key from the
+   * secret store. A rejection is ignored (the last known list is kept), so a
+   * credential lookup can never fail a chat run.
+   */
+  resolveSecrets?: (() => Promise<readonly string[]>) | undefined;
+  /**
    * Accepted so the composition root can keep one configuration object. The
    * injected `createAgent` closes over them (the service never reaches inside
    * a `ToolLoopAgent`).
@@ -176,7 +184,15 @@ export class AgentService {
   private readonly streams: AgentStreamRegistry;
   private readonly now: () => string;
   private readonly createId: () => string;
-  private readonly secrets: readonly string[];
+  /**
+   * Literal secrets scrubbed from every error surfaced to the renderer.
+   * Refreshed from `resolveSecrets` at the start of each run; concurrent runs
+   * share this one configured list (refresh is idempotent, so the newest
+   * snapshot applies to all in-flight redaction). Injected `secrets` seed the
+   * initial value for tests and callers that already know the keys.
+   */
+  private secrets: readonly string[];
+  private readonly resolveSecrets: (() => Promise<readonly string[]>) | undefined;
   /** Bound so the same redaction (including configured secrets) is used everywhere. */
   private readonly redactError: (error: unknown) => string;
   /**
@@ -213,6 +229,7 @@ export class AgentService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.createId = options.createId ?? (() => generateId());
     this.secrets = options.secrets ?? [];
+    this.resolveSecrets = options.resolveSecrets;
     this.redactError = (error: unknown) => redactStreamError(error, this.secrets);
     this.redactRunError = (error: unknown) =>
       isAppError(error) ? this.redactError(error) : `MODEL_ERROR: ${this.redactError(error)}`;
@@ -316,6 +333,21 @@ export class AgentService {
   }
 
   /**
+   * Refreshes the configured literal secrets before a run starts. Idempotent;
+   * a rejection keeps the previously-known list (never discarding a known
+   * secret and never failing the run because credentials could not be read).
+   */
+  private async refreshSecrets(): Promise<void> {
+    if (this.resolveSecrets === undefined) return;
+    try {
+      const resolved = await this.resolveSecrets();
+      this.secrets = resolved.filter((secret) => secret.length > 0);
+    } catch {
+      // Keep the last known list; secret resolution must not fail the run.
+    }
+  }
+
+  /**
    * Runs the agent and mirrors the UI stream into the registry.
    *
    * `createUIMessageStream` is used exactly as the brief requires: the agent
@@ -330,6 +362,9 @@ export class AgentService {
     signal: AbortSignal,
   ): Promise<void> {
     const sessionId = input.sessionId;
+    // Refresh the configured-key snapshot so keys saved after startup are
+    // redacted from this run's errors. Failure keeps the previous list.
+    await this.refreshSecrets();
     // Resume support: a history containing an answered approval has no
     // `tool-input-available` chunk, so the tool name/input for the resumed call
     // are seeded from the message parts. Without this, the final
