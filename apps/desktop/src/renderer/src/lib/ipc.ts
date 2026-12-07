@@ -1,12 +1,16 @@
-import type {
-  IpcChannel,
-  IpcEventChannel,
-  IpcEventPayload,
-  IpcInput,
-  IpcOutput,
+import {
+  parseIpcError,
+  type IpcChannel,
+  type IpcEventChannel,
+  type IpcEventPayload,
+  type IpcInput,
+  type IpcOutput,
 } from '@product-intelligence/contracts';
+import type { AppErrorCode } from '@product-intelligence/shared';
 
 import type { ProductIntelligenceApi } from '../../../preload/api';
+
+export { IPC_ERROR_PREFIX } from '@product-intelligence/contracts';
 
 declare global {
   interface Window {
@@ -14,22 +18,20 @@ declare global {
   }
 }
 
-export const IPC_ERROR_PREFIX = '__PI_IPC_ERROR__:';
-
 export interface IpcClientErrorOptions {
-  code: string;
+  code: AppErrorCode;
   message: string;
   retryable?: boolean;
   context?: Record<string, unknown>;
 }
 
 /**
- * Renderer-side structured IPC error. The preload normally decodes it already;
- * this decoder also handles errors that were thrown before reaching preload
- * (for example a missing preload bridge in a browser test).
+ * Renderer-side structured IPC error. The main process encodes AppError fields
+ * into the Electron error message; this is the single place that decodes them,
+ * so `code`/`retryable`/`context` reach hooks and UI unchanged.
  */
 export class IpcClientError extends Error {
-  readonly code: string;
+  readonly code: AppErrorCode;
   readonly retryable: boolean;
   readonly context: Record<string, unknown> | undefined;
 
@@ -51,35 +53,19 @@ function normalizeIpcError(error: unknown): IpcClientError {
     return error;
   }
 
-  const message = error instanceof Error ? error.message : String(error);
-  const marker = message.indexOf(IPC_ERROR_PREFIX);
-  if (marker >= 0) {
-    try {
-      const payload = JSON.parse(message.slice(marker + IPC_ERROR_PREFIX.length)) as {
-        code?: unknown;
-        message?: unknown;
-        retryable?: unknown;
-        context?: unknown;
-      };
-      if (typeof payload.code === 'string' && typeof payload.message === 'string') {
-        const context =
-          typeof payload.context === 'object' &&
-          payload.context !== null &&
-          !Array.isArray(payload.context)
-            ? (payload.context as Record<string, unknown>)
-            : undefined;
-        return new IpcClientError({
-          code: payload.code,
-          message: payload.message,
-          retryable: payload.retryable === true,
-          ...(context === undefined ? {} : { context }),
-        });
-      }
-    } catch {
-      // Use the opaque error below.
-    }
+  const payload = parseIpcError(error);
+  if (payload !== undefined) {
+    return new IpcClientError({
+      // The main process only emits AppErrorCode values. Treat anything else
+      // as an opaque internal failure rather than trusting an arbitrary string.
+      code: payload.code as AppErrorCode,
+      message: payload.message,
+      retryable: payload.retryable,
+      ...(payload.context === undefined ? {} : { context: payload.context }),
+    });
   }
 
+  const message = error instanceof Error ? error.message : String(error);
   return new IpcClientError({
     code: 'INTERNAL_ERROR',
     message: message === '' ? 'IPC request failed' : message,

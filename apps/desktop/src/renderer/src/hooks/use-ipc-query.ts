@@ -24,6 +24,12 @@ function isChannelFirst<K extends IpcChannel>(
  *   useIpcQuery('dashboard.getSummary')
  *   useIpcQuery('dashboard', 'dashboard.getSummary')
  *
+ * Overload dispatch assumption: every `IpcMap` input is an object or
+ * `undefined`, so a string second argument is unambiguously the channel in the
+ * keyed form. If a future channel accepts a string input, use the explicit
+ * keyed signature `useIpcQuery(key, channel, input)`; the keyed form is checked
+ * first and remains unambiguous.
+ *
  * The generated query key always contains the channel and input, so different
  * filters never share a cache entry.
  */

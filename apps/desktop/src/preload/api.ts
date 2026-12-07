@@ -13,75 +13,6 @@ export interface IpcRendererLike {
   removeListener(channel: string, listener: (event: unknown, ...args: unknown[]) => void): unknown;
 }
 
-export const IPC_ERROR_PREFIX = '__PI_IPC_ERROR__:';
-
-export interface IpcClientErrorOptions {
-  code: string;
-  message: string;
-  retryable?: boolean;
-  context?: Record<string, unknown>;
-}
-
-/**
- * The renderer never sees Electron's serialized Error (which only preserves
- * `message`). The router encodes the structured payload into the message; this
- * class turns it back into a normal error with a stable `code`.
- */
-export class IpcClientError extends Error {
-  readonly code: string;
-  readonly retryable: boolean;
-  readonly context: Record<string, unknown> | undefined;
-
-  constructor(options: IpcClientErrorOptions) {
-    super(options.message);
-    this.name = 'IpcClientError';
-    this.code = options.code;
-    this.retryable = options.retryable ?? false;
-    this.context = options.context;
-  }
-}
-
-function decodeIpcError(error: unknown): IpcClientError {
-  if (error instanceof IpcClientError) {
-    return error;
-  }
-
-  const message = error instanceof Error ? error.message : String(error);
-  const marker = message.indexOf(IPC_ERROR_PREFIX);
-  if (marker >= 0) {
-    try {
-      const payload = JSON.parse(message.slice(marker + IPC_ERROR_PREFIX.length)) as {
-        code?: unknown;
-        message?: unknown;
-        retryable?: unknown;
-        context?: unknown;
-      };
-      if (typeof payload.code === 'string' && typeof payload.message === 'string') {
-        const context =
-          typeof payload.context === 'object' &&
-          payload.context !== null &&
-          !Array.isArray(payload.context)
-            ? (payload.context as Record<string, unknown>)
-            : undefined;
-        return new IpcClientError({
-          code: payload.code,
-          message: payload.message,
-          retryable: payload.retryable === true,
-          ...(context === undefined ? {} : { context }),
-        });
-      }
-    } catch {
-      // Fall through to the opaque error below.
-    }
-  }
-
-  return new IpcClientError({
-    code: 'INTERNAL_ERROR',
-    message: message === '' ? 'IPC request failed' : message,
-    retryable: false,
-  });
-}
-
 export interface ProductIntelligenceApi {
   invoke<K extends IpcChannel>(channel: K, input: IpcInput<K>): Promise<IpcOutput<K>>;
   on<K extends IpcEventChannel>(
@@ -99,13 +30,11 @@ export interface ProductIntelligenceApi {
  * `process` object escapes this closure.
  */
 export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi {
+  // Do not decode IPC errors here. Electron preserves only `message`, and a
+  // class created in the preload world loses its identity across the context
+  // bridge. The renderer decodes the marked message exactly once.
   const invoke = <K extends IpcChannel>(channel: K, input: IpcInput<K>): Promise<IpcOutput<K>> =>
-    ipcRenderer
-      .invoke(channel, input)
-      .then((result) => result as IpcOutput<K>)
-      .catch((error: unknown) => {
-        throw decodeIpcError(error);
-      });
+    ipcRenderer.invoke(channel, input).then((result) => result as IpcOutput<K>);
 
   return {
     invoke,

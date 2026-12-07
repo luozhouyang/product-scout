@@ -8,16 +8,25 @@ import {
 import { AppError } from '@product-intelligence/shared';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';
 import {
   IPC_ERROR_PREFIX,
   createIpcHandler,
   createIpcRouter,
+  isTrustedIpcSender,
   registerIpcHandlers,
   type IpcInvokeEvent,
+  type IpcRouterOptions,
+  type IpcServices,
 } from './router';
 
+const RENDERER_ROOT = '/app/out/renderer';
 const FILE_EVENT: IpcInvokeEvent = {
-  senderFrame: { url: 'file:///app/out/renderer/index.html' },
+  senderFrame: { url: `file://${RENDERER_ROOT}/index.html` },
+};
+const DEV_ORIGIN = 'http://localhost:5173';
+const DEV_EVENT: IpcInvokeEvent = {
+  senderFrame: { url: `${DEV_ORIGIN}/dashboard` },
 };
 
 const REMOTE_EVENT: IpcInvokeEvent = {
@@ -31,6 +40,10 @@ const APP_INFO: AppInfo = {
   platform: 'darwin',
   userDataPath: '/tmp/product-intelligence',
 };
+
+function trustedRouter(services: IpcServices = {}, options: IpcRouterOptions = {}) {
+  return createIpcRouter(services, { rendererRoot: RENDERER_ROOT, ...options });
+}
 
 function transportPayload(error: unknown): Record<string, unknown> {
   const message = error instanceof Error ? error.message : String(error);
@@ -141,15 +154,28 @@ describe('createIpcHandler', () => {
 
 describe('createIpcRouter', () => {
   it('rejects an unknown channel without dispatching', async () => {
-    const router = createIpcRouter({});
+    const router = trustedRouter();
     await expect(
       router.invoke('not.a.channel' as IpcChannel, FILE_EVENT, undefined),
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
+  it.each(['toString', '__proto__', 'constructor'])(
+    'rejects the prototype-chain channel %s',
+    async (channel) => {
+      const getInfo = vi.fn(() => APP_INFO);
+      const router = trustedRouter({ app: { getInfo } });
+
+      await expect(router.invoke(channel, FILE_EVENT, undefined)).rejects.toMatchObject({
+        code: 'INVALID_INPUT',
+      });
+      expect(getInfo).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects an untrusted sender before calling a handler', async () => {
     const getInfo = vi.fn(() => APP_INFO);
-    const router = createIpcRouter({ app: { getInfo } });
+    const router = trustedRouter({ app: { getInfo } });
 
     await expect(router.invoke('app.getInfo', REMOTE_EVENT, undefined)).rejects.toMatchObject({
       code: 'INVALID_INPUT',
@@ -157,13 +183,20 @@ describe('createIpcRouter', () => {
     expect(getInfo).not.toHaveBeenCalled();
   });
 
+  it('rejects a file sender outside the renderer root', async () => {
+    const router = trustedRouter({ app: { getInfo: () => APP_INFO } });
+    await expect(
+      router.invoke('app.getInfo', { senderFrame: { url: 'file:///etc/passwd' } }, undefined),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
+
   it('validates input and output on the happy path', async () => {
-    const router = createIpcRouter({ app: { getInfo: () => APP_INFO } });
+    const router = trustedRouter({ app: { getInfo: () => APP_INFO } });
     await expect(router.invoke('app.getInfo', FILE_EVENT, undefined)).resolves.toEqual(APP_INFO);
   });
 
   it('returns NOT_IMPLEMENTED for contract channels without a service', async () => {
-    const router = createIpcRouter({});
+    const router = trustedRouter();
     await expect(
       router.invoke('research.create', FILE_EVENT, {
         goal: 'Find wall art niches',
@@ -173,7 +206,7 @@ describe('createIpcRouter', () => {
   });
 
   it('returns an honest empty dashboard summary when aggregation is unavailable', async () => {
-    const router = createIpcRouter({});
+    const router = trustedRouter();
     const summary = await router.invoke('dashboard.getSummary', FILE_EVENT, undefined);
 
     expect(summary).toMatchObject({
@@ -199,7 +232,7 @@ describe('createIpcRouter', () => {
     };
     const updateSettings = vi.fn(() => ({ ...settings, theme: 'dark' as const }));
     const setEnabled = vi.fn(() => ({ ...platform, enabled: false }));
-    const router = createIpcRouter({
+    const router = trustedRouter({
       settings: {
         get: () => settings,
         update: updateSettings,
@@ -223,10 +256,61 @@ describe('createIpcRouter', () => {
   });
 });
 
+describe('isTrustedIpcSender', () => {
+  it('scopes file URLs to the configured renderer root', () => {
+    expect(isTrustedIpcSender(FILE_EVENT, { rendererRoot: RENDERER_ROOT })).toBe(true);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: 'file:///etc/passwd' } },
+        {
+          rendererRoot: RENDERER_ROOT,
+        },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: `file://${RENDERER_ROOT}/../secrets.html` } },
+        { rendererRoot: RENDERER_ROOT },
+      ),
+    ).toBe(false);
+    expect(isTrustedIpcSender(FILE_EVENT)).toBe(false);
+  });
+
+  it('requires the configured dev origin and exact port', () => {
+    const policy = { allowedOrigins: [DEV_ORIGIN] };
+    expect(isTrustedIpcSender(DEV_EVENT, policy)).toBe(true);
+    expect(isTrustedIpcSender({ senderFrame: { url: 'http://localhost:9999/' } }, policy)).toBe(
+      false,
+    );
+    expect(isTrustedIpcSender(DEV_EVENT)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: 'http://127.0.0.1:5173/' } }, policy)).toBe(
+      false,
+    );
+  });
+});
+
+describe('dashboard empty summary', () => {
+  it('is deeply frozen and returns a mutable copy', () => {
+    expect(Object.isFrozen(EMPTY_DASHBOARD_SUMMARY)).toBe(true);
+    expect(Object.isFrozen(EMPTY_DASHBOARD_SUMMARY.counts)).toBe(true);
+    expect(Object.isFrozen(EMPTY_DASHBOARD_SUMMARY.warnings)).toBe(true);
+
+    const first = createEmptyDashboardSummary();
+    first.counts.platforms = 99;
+    first.recentTasks.push({} as never);
+    first.warnings.push('mutated');
+
+    const second = createEmptyDashboardSummary();
+    expect(second.counts.platforms).toBe(0);
+    expect(second.recentTasks).toEqual([]);
+    expect(second.warnings).toEqual(['Dashboard aggregation is not available yet.']);
+  });
+});
+
 describe('registerIpcHandlers', () => {
   it('registers exactly the known IpcMap channels', () => {
     const ipcMain = fakeIpcMain();
-    registerIpcHandlers(ipcMain, {});
+    registerIpcHandlers(ipcMain, {}, { rendererRoot: RENDERER_ROOT });
 
     expect([...ipcMain.handlers.keys()].sort()).toEqual(
       (Object.keys(IpcMap) as IpcChannel[]).sort(),
@@ -236,7 +320,11 @@ describe('registerIpcHandlers', () => {
 
   it('invokes handlers through the registered ipcMain callbacks', async () => {
     const ipcMain = fakeIpcMain();
-    registerIpcHandlers(ipcMain, { app: { getInfo: () => APP_INFO } });
+    registerIpcHandlers(
+      ipcMain,
+      { app: { getInfo: () => APP_INFO } },
+      { rendererRoot: RENDERER_ROOT },
+    );
 
     await expect(ipcMain.invoke('app.getInfo', FILE_EVENT, undefined)).resolves.toEqual(APP_INFO);
     await expect(
@@ -245,5 +333,25 @@ describe('registerIpcHandlers', () => {
         platforms: ['etsy'],
       }),
     ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('is idempotent and replaces the previous handlers', async () => {
+    const ipcMain = fakeIpcMain();
+    const first = { app: { getInfo: () => APP_INFO } };
+    const second = {
+      app: {
+        getInfo: () => ({ ...APP_INFO, version: '0.2.0' }),
+      },
+    };
+
+    registerIpcHandlers(ipcMain, first, { rendererRoot: RENDERER_ROOT });
+    expect(() =>
+      registerIpcHandlers(ipcMain, second, { rendererRoot: RENDERER_ROOT }),
+    ).not.toThrow();
+
+    expect(ipcMain.handlers.size).toBe(Object.keys(IpcMap).length);
+    await expect(ipcMain.invoke('app.getInfo', FILE_EVENT, undefined)).resolves.toMatchObject({
+      version: '0.2.0',
+    });
   });
 });

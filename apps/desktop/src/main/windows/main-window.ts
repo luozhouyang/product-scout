@@ -1,9 +1,9 @@
 import { BrowserWindow, shell } from 'electron';
 import { join } from 'node:path';
 
-export function getRendererRoot(): string {
-  return join(__dirname, '../renderer');
-}
+import { getRendererRoot } from '../renderer-root';
+
+export { getRendererRoot };
 
 export function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({

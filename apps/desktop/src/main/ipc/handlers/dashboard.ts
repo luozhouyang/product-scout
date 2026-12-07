@@ -9,7 +9,19 @@ export interface DashboardService {
   getSummary(): DashboardSummary | Promise<DashboardSummary>;
 }
 
-export const EMPTY_DASHBOARD_SUMMARY: DashboardSummary = {
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+    return value;
+  }
+  Object.freeze(value);
+  for (const nested of Object.values(value)) {
+    deepFreeze(nested);
+  }
+  return value;
+}
+
+/** Immutable baseline. Callers receive a fresh copy so they cannot mutate it. */
+export const EMPTY_DASHBOARD_SUMMARY: DashboardSummary = deepFreeze({
   available: false,
   counts: {
     platforms: 0,
@@ -22,13 +34,23 @@ export const EMPTY_DASHBOARD_SUMMARY: DashboardSummary = {
   recentTasks: [],
   topOpportunities: [],
   warnings: ['Dashboard aggregation is not available yet.'],
-};
+});
+
+export function createEmptyDashboardSummary(): DashboardSummary {
+  return {
+    ...EMPTY_DASHBOARD_SUMMARY,
+    counts: { ...EMPTY_DASHBOARD_SUMMARY.counts },
+    recentTasks: [...EMPTY_DASHBOARD_SUMMARY.recentTasks],
+    topOpportunities: [...EMPTY_DASHBOARD_SUMMARY.topOpportunities],
+    warnings: [...EMPTY_DASHBOARD_SUMMARY.warnings],
+  };
+}
 
 export async function getDashboardSummary(
   service: DashboardService | undefined,
 ): Promise<DashboardSummary> {
   if (service === undefined) {
-    return EMPTY_DASHBOARD_SUMMARY;
+    return createEmptyDashboardSummary();
   }
   return service.getSummary();
 }

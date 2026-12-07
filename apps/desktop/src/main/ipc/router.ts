@@ -1,11 +1,15 @@
 import {
   IpcMap,
+  serializeIpcError,
   type IpcChannel,
   type IpcInput,
   type IpcOutput,
+  type IpcSerializedError,
 } from '@product-intelligence/contracts';
 import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
 
+import { getRendererRoot } from '../renderer-root';
+import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
 import type { ResearchIpcHandlers } from './handlers/research';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
@@ -20,16 +24,12 @@ import { getSettings, updateSettings, type SettingsService } from './handlers/se
  * its output with the contract's Zod schemas, so a buggy service cannot send a
  * shape the renderer never agreed to.
  */
-export const IPC_ERROR_PREFIX = '__PI_IPC_ERROR__:';
+export { IPC_ERROR_PREFIX } from '@product-intelligence/contracts';
 
-export interface IpcErrorPayload {
-  code: AppErrorCode;
-  message: string;
-  retryable: boolean;
-  context?: Record<string, unknown>;
-}
+export type IpcErrorPayload = IpcSerializedError;
 
 export class IpcError extends Error {
+  readonly payload: IpcErrorPayload;
   readonly code: AppErrorCode;
   readonly retryable: boolean;
   readonly context: Record<string, unknown> | undefined;
@@ -45,28 +45,13 @@ export class IpcError extends Error {
             retryable: payload.retryable,
             context,
           };
-    super(`${IPC_ERROR_PREFIX}${JSON.stringify(serialized)}`);
+    // Electron only transports `message`; keep the structured payload there.
+    super(serializeIpcError(serialized));
     this.name = 'IpcError';
-    this.code = payload.code;
+    this.payload = serialized;
+    this.code = payload.code as AppErrorCode;
     this.retryable = payload.retryable;
     this.context = context;
-  }
-
-  get payload(): IpcErrorPayload {
-    return this.context === undefined
-      ? { code: this.code, message: this.transportMessage, retryable: this.retryable }
-      : {
-          code: this.code,
-          message: this.transportMessage,
-          retryable: this.retryable,
-          context: this.context,
-        };
-  }
-
-  private get transportMessage(): string {
-    const raw = this.message.slice(IPC_ERROR_PREFIX.length);
-    const parsed = JSON.parse(raw) as { message?: unknown };
-    return typeof parsed.message === 'string' ? parsed.message : 'IPC request failed';
   }
 }
 
@@ -119,9 +104,14 @@ export interface IpcServices {
   research?: ResearchIpcHandlers;
 }
 
-export interface IpcRouterOptions {
-  /** Extra trusted renderer origins (usually the Vite dev server URL). */
+export interface IpcSenderPolicy {
+  /** Trusted HTTP(S) origins, usually the pinned Vite dev server origin. */
   allowedOrigins?: readonly string[];
+  /** Root of the built renderer; `file:` senders must resolve inside it. */
+  rendererRoot?: string;
+}
+
+export interface IpcRouterOptions extends IpcSenderPolicy {
   /** Full override used by tests or non-standard shells. */
   isTrustedSender?: (event: IpcInvokeEvent) => boolean;
 }
@@ -267,7 +257,9 @@ function notImplemented(channel: IpcChannel): IpcHandler {
 }
 
 function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
-  const handlers = {} as Record<IpcChannel, IpcHandler>;
+  // Null-prototype map: `in`, property lookup and accidental prototype names
+  // such as `toString`/`constructor` must never resolve to a handler.
+  const handlers = Object.create(null) as Record<IpcChannel, IpcHandler>;
   for (const channel of Object.keys(IpcMap) as IpcChannel[]) {
     handlers[channel] = notImplemented(channel);
   }
@@ -316,13 +308,31 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   return handlers;
 }
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+function defaultRendererRoot(): string | undefined {
+  try {
+    return getRendererRoot();
+  } catch {
+    // Keep the IPC boundary fail-closed if the bundled path cannot be resolved.
+    return undefined;
+  }
+}
 
-/** True when the frame URL belongs to the main renderer or a local dev server. */
-export function isTrustedIpcSender(
-  event: IpcInvokeEvent,
-  allowedOrigins: readonly string[] = [],
-): boolean {
+function isAllowedHttpOrigin(url: URL, allowedOrigins: readonly string[]): boolean {
+  return allowedOrigins.some((origin) => {
+    try {
+      return url.origin === new URL(origin).origin;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * True only for the bundled renderer (`file:` inside `rendererRoot`) or one of
+ * the explicitly configured dev-server origins. There is no implicit loopback
+ * trust: an unconfigured origin fails closed.
+ */
+export function isTrustedIpcSender(event: IpcInvokeEvent, policy: IpcSenderPolicy = {}): boolean {
   const frameUrl = event.senderFrame?.url;
   if (frameUrl === undefined || frameUrl === '') {
     return false;
@@ -336,11 +346,12 @@ export function isTrustedIpcSender(
   }
 
   if (url.protocol === 'file:') {
-    return true;
+    const rendererRoot = policy.rendererRoot;
+    return rendererRoot !== undefined && isAllowedNavigation(frameUrl, undefined, rendererRoot);
   }
 
   if (url.protocol === 'http:' || url.protocol === 'https:') {
-    return LOOPBACK_HOSTS.has(url.hostname) || allowedOrigins.includes(url.origin);
+    return isAllowedHttpOrigin(url, policy.allowedOrigins ?? []);
   }
 
   return false;
@@ -349,14 +360,18 @@ export function isTrustedIpcSender(
 export function createIpcRouter(services: IpcServices, options: IpcRouterOptions = {}): IpcRouter {
   const handlers = buildHandlers(services);
   const channels = Object.keys(IpcMap) as IpcChannel[];
+  const rendererRoot = options.rendererRoot ?? defaultRendererRoot();
+  const senderPolicy: IpcSenderPolicy = {
+    allowedOrigins: options.allowedOrigins ?? [],
+    ...(rendererRoot === undefined ? {} : { rendererRoot }),
+  };
   const trusted =
-    options.isTrustedSender ??
-    ((event: IpcInvokeEvent) => isTrustedIpcSender(event, options.allowedOrigins));
+    options.isTrustedSender ?? ((event: IpcInvokeEvent) => isTrustedIpcSender(event, senderPolicy));
 
   return {
     channels,
     async invoke(channel, event, input) {
-      if (!(channel in handlers)) {
+      if (!Object.hasOwn(handlers, channel)) {
         throw new IpcError({
           code: 'INVALID_INPUT',
           message: `Unknown IPC channel "${channel}"`,
@@ -377,18 +392,38 @@ export function createIpcRouter(services: IpcServices, options: IpcRouterOptions
   };
 }
 
+const registeredChannels = new WeakMap<IpcMainLike, Set<string>>();
+
 /**
  * Registers one `ipcMain.handle` per contract channel. Channels without a
  * wired service still resolve to a structured `NOT_IMPLEMENTED` error, so the
  * renderer never hits Electron's opaque "no handler registered" failure.
+ *
+ * Re-registration (for example a second bootstrap in tests or a reload path)
+ * removes the previous handlers first; without `removeHandler` the existing
+ * registration is kept rather than failing halfway through.
  */
 export function registerIpcHandlers(
   ipcMain: IpcMainLike,
   services: IpcServices,
   options: IpcRouterOptions = {},
 ): void {
+  const previous = registeredChannels.get(ipcMain);
+  if (previous !== undefined) {
+    if (ipcMain.removeHandler === undefined) {
+      return;
+    }
+    for (const channel of previous) {
+      ipcMain.removeHandler(channel);
+    }
+    previous.clear();
+  }
+
   const router = createIpcRouter(services, options);
+  const channels = new Set<string>();
   for (const channel of router.channels) {
     ipcMain.handle(channel, (event, input) => router.invoke(channel, event, input));
+    channels.add(channel);
   }
+  registeredChannels.set(ipcMain, channels);
 }

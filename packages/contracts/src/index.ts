@@ -22,4 +22,5 @@ export * from './messaging/events.ts';
 export * from './messaging/native-host.ts';
 
 export * from './ipc/api.ts';
+export * from './ipc/errors.ts';
 export * from './ipc/events.ts';
