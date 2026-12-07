@@ -1,0 +1,251 @@
+import { createHash } from 'node:crypto';
+
+import { and, asc, eq } from 'drizzle-orm';
+
+import type { JsonObject, SellerObservation } from '@product-intelligence/contracts';
+import { newId } from '@product-intelligence/shared';
+
+import type { DatabaseClient } from '../client.ts';
+import { sellers, sellerObservations } from '../schema/index.ts';
+import { nowIso, parseJson, stringifyJson } from './json.ts';
+
+export interface UpsertSellerInput {
+  id?: string | undefined;
+  platform: string;
+  externalId: string;
+  name?: string | undefined;
+  country?: string | undefined;
+  shopUrl?: string | undefined;
+  metadata?: JsonObject | undefined;
+  createdAt?: string | undefined;
+  updatedAt?: string | undefined;
+}
+
+export interface SellerRecord {
+  id: string;
+  platform: string;
+  externalId: string;
+  name?: string | undefined;
+  country?: string | undefined;
+  shopUrl?: string | undefined;
+  metadata: JsonObject;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppendSellerObservationInput {
+  id?: string | undefined;
+  sellerId: string;
+  observedAt: string;
+  listingCount: number;
+  totalReviewCount: number;
+  averageRating: number;
+  sourceId: string;
+  evidenceId?: string | undefined;
+  createdAt?: string | undefined;
+}
+
+type SellerRow = typeof sellers.$inferSelect;
+type SellerObservationRow = typeof sellerObservations.$inferSelect;
+
+/**
+ * Sellers are deduplicated by `(platform, external_id)`: the surrogate id is
+ * stable for the lifetime of the seller even when its display name changes.
+ * `seller_observations` is append-only history keyed by second.
+ */
+export class SellerRepository {
+  constructor(private readonly db: DatabaseClient) {}
+
+  upsert(input: UpsertSellerInput): SellerRecord {
+    const platform = input.platform.trim();
+    const externalId = input.externalId.trim();
+
+    if (platform.length === 0) {
+      throw new Error('seller platform is required');
+    }
+    if (externalId.length === 0) {
+      throw new Error('seller externalId is required');
+    }
+
+    const existing = this.findByPlatformExternalId(platform, externalId);
+    const timestamp = input.updatedAt ?? nowIso();
+    const values = {
+      id: existing?.id ?? input.id ?? newId(),
+      platform,
+      externalId,
+      name: input.name ?? existing?.name ?? null,
+      country: input.country ?? existing?.country ?? null,
+      shopUrl: input.shopUrl ?? existing?.shopUrl ?? null,
+      metadataJson: stringifyJson(input.metadata ?? existing?.metadata ?? {}),
+      createdAt: existing?.createdAt ?? input.createdAt ?? timestamp,
+      updatedAt: timestamp,
+    };
+
+    const row = this.db
+      .insert(sellers)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [sellers.platform, sellers.externalId],
+        set: {
+          name: values.name,
+          country: values.country,
+          shopUrl: values.shopUrl,
+          metadataJson: values.metadataJson,
+          updatedAt: values.updatedAt,
+        },
+      })
+      .returning()
+      .get();
+
+    return toSeller(row);
+  }
+
+  findById(id: string): SellerRecord | undefined {
+    const row = this.db.select().from(sellers).where(eq(sellers.id, id)).get();
+    return row ? toSeller(row) : undefined;
+  }
+
+  findByPlatformExternalId(platform: string, externalId: string): SellerRecord | undefined {
+    const row = this.db
+      .select()
+      .from(sellers)
+      .where(and(eq(sellers.platform, platform), eq(sellers.externalId, externalId)))
+      .get();
+    return row ? toSeller(row) : undefined;
+  }
+
+  findByName(name: string): SellerRecord[] {
+    return this.db
+      .select()
+      .from(sellers)
+      .where(eq(sellers.name, name))
+      .orderBy(asc(sellers.id))
+      .all()
+      .map(toSeller);
+  }
+
+  list(): SellerRecord[] {
+    return this.db
+      .select()
+      .from(sellers)
+      .orderBy(asc(sellers.platform), asc(sellers.id))
+      .all()
+      .map(toSeller);
+  }
+
+  /** Appends one seller observation; the same seller and second is a no-op. */
+  observe(input: AppendSellerObservationInput): SellerObservation {
+    assertSellerObservation(input);
+
+    const sellerId = input.sellerId.trim();
+    const observedAt = truncateToSecond(input.observedAt);
+    const existing = this.db
+      .select()
+      .from(sellerObservations)
+      .where(
+        and(
+          eq(sellerObservations.sellerId, sellerId),
+          eq(sellerObservations.observedAt, observedAt),
+        ),
+      )
+      .get();
+
+    if (existing !== undefined) {
+      return toSellerObservation(existing);
+    }
+
+    const id =
+      input.id?.trim() ||
+      `seller-observation-${sha256(`${sellerId}\u0000${observedAt}`).slice(0, 32)}`;
+
+    const row = this.db
+      .insert(sellerObservations)
+      .values({
+        id,
+        sellerId,
+        observedAt,
+        listingCount: input.listingCount,
+        totalReviewCount: input.totalReviewCount,
+        averageRating: input.averageRating,
+        sourceId: input.sourceId.trim(),
+        evidenceId: input.evidenceId ?? null,
+        createdAt: input.createdAt ?? nowIso(),
+      })
+      .returning()
+      .get();
+
+    return toSellerObservation(row);
+  }
+
+  listObservations(sellerId: string): SellerObservation[] {
+    return this.db
+      .select()
+      .from(sellerObservations)
+      .where(eq(sellerObservations.sellerId, sellerId))
+      .orderBy(asc(sellerObservations.observedAt), asc(sellerObservations.id))
+      .all()
+      .map(toSellerObservation);
+  }
+}
+
+function assertSellerObservation(input: AppendSellerObservationInput): void {
+  const field = (name: string): Error => new Error(`seller observation ${name} is invalid`);
+
+  if (input.sellerId.trim().length === 0) {
+    throw field('sellerId');
+  }
+  if (input.sourceId.trim().length === 0) {
+    throw field('sourceId');
+  }
+  if (truncateToSecond(input.observedAt).length === 0) {
+    throw field('observedAt');
+  }
+  if (!Number.isInteger(input.listingCount) || input.listingCount < 0) {
+    throw field('listingCount');
+  }
+  if (!Number.isInteger(input.totalReviewCount) || input.totalReviewCount < 0) {
+    throw field('totalReviewCount');
+  }
+  if (!Number.isFinite(input.averageRating) || input.averageRating < 0 || input.averageRating > 5) {
+    throw field('averageRating');
+  }
+}
+
+function truncateToSecond(value: string): string {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) {
+    return '';
+  }
+  return new Date(Math.floor(timestamp / 1000) * 1000).toISOString();
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function toSeller(row: SellerRow): SellerRecord {
+  return {
+    id: row.id,
+    platform: row.platform,
+    externalId: row.externalId,
+    name: row.name ?? undefined,
+    country: row.country ?? undefined,
+    shopUrl: row.shopUrl ?? undefined,
+    metadata: parseJson<JsonObject>(row.metadataJson, {}),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSellerObservation(row: SellerObservationRow): SellerObservation {
+  return {
+    id: row.id,
+    sellerId: row.sellerId,
+    observedAt: row.observedAt,
+    listingCount: row.listingCount,
+    totalReviewCount: row.totalReviewCount,
+    averageRating: row.averageRating,
+    sourceId: row.sourceId,
+    evidenceId: row.evidenceId ?? undefined,
+  };
+}

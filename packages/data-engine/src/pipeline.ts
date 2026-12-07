@@ -5,18 +5,30 @@ import type {
   Evidence,
   EvidenceSourceType,
   JsonObject,
+  ListingObservation,
   NormalizedListing,
   NormalizedReview,
+  ProductMatch,
+  SellerObservation,
 } from '@product-intelligence/contracts';
 import { newId } from '@product-intelligence/shared';
 
 import { deduplicateListings, deduplicateReviews } from './deduplication/deduplicator.ts';
+import {
+  ProductMatcher,
+  type MatchCandidate,
+  type ProductMatcherOptions,
+} from './entity-resolution/product-matcher.ts';
 import { generateEvidence } from './evidence/evidence-generator.ts';
 import {
   normalizeListing,
   syntheticExternalId,
   type AdapterListing,
 } from './normalization/listing-normalizer.ts';
+import {
+  tryBuildListingObservation,
+  tryBuildSellerObservation,
+} from './observations/observation-builder.ts';
 import { assessQuality } from './quality/quality-assessor.ts';
 
 /**
@@ -59,6 +71,7 @@ export interface PipelineListingUpsert {
   description?: string;
   price?: number;
   currency?: string;
+  sellerId?: string;
   category?: string;
   imageUrls: string[];
   attributes: JsonObject;
@@ -70,12 +83,16 @@ export interface PipelineObservationInsert {
   id: string;
   listingId: string;
   observedAt: string;
-  price?: number;
-  currency?: string;
-  reviewCount?: number;
-  rating?: number;
+  price?: number | undefined;
+  currency?: string | undefined;
+  reviewCount?: number | undefined;
+  rating?: number | undefined;
+  salesEstimate?: number | undefined;
+  revenueEstimate?: number | undefined;
+  rank?: number | undefined;
+  stockStatus?: string | undefined;
   sourceId: string;
-  evidenceId?: string;
+  evidenceId?: string | undefined;
 }
 
 export interface PipelineReviewInsert {
@@ -97,6 +114,25 @@ export interface PipelineListingPort {
 
 export interface PipelineObservationPort {
   insert(input: PipelineObservationInsert): unknown;
+  /** Optional replay-safe write; used when the database supports it. */
+  insertOrIgnore?(input: PipelineObservationInsert): unknown;
+}
+
+export interface PipelineSellerUpsert {
+  id: string;
+  platform: string;
+  externalId: string;
+  name?: string;
+}
+
+export interface PipelineSellerPort {
+  upsert(input: PipelineSellerUpsert): { id: string };
+  /** Optional append-only seller history. */
+  observe?(observation: SellerObservation): unknown;
+}
+
+export interface PipelineMatchPort {
+  insertMany(matches: ProductMatch[]): unknown;
 }
 
 export interface PipelineReviewPort {
@@ -117,10 +153,14 @@ export interface PipelineDeps {
   observations?: PipelineObservationPort;
   reviews?: PipelineReviewPort;
   evidence?: PipelineEvidencePort;
+  sellers?: PipelineSellerPort;
+  matches?: PipelineMatchPort;
   /** Optional audit log of raw collection chunks; replaying a chunk is a no-op. */
   chunks?: PipelineChunkPort;
   sourceId?: string;
   sourceType?: EvidenceSourceType;
+  /** Tuning for entity-resolution proposals; defaults live in ProductMatcher. */
+  matcherOptions?: ProductMatcherOptions;
   now?: string;
 }
 
@@ -137,12 +177,14 @@ export interface PipelineResult {
   reviews: NormalizedReview[];
   evidence: Evidence[];
   quality: PipelineQuality[];
+  matches: ProductMatch[];
   warnings: string[];
   counts: {
     listings: number;
     observations: number;
     reviews: number;
     evidence: number;
+    matches: number;
   };
 }
 
@@ -158,6 +200,126 @@ function rawKey(raw: AdapterListing): string {
 
 function listingKey(listing: NormalizedListing): string {
   return `${listing.platform}\u0000${listing.externalId.trim()}`;
+}
+
+type SellerResolution =
+  | { kind: 'none' }
+  | { kind: 'missing_external_id' }
+  | { kind: 'persisted'; id: string };
+
+interface SellerAggregate {
+  sellerId: string;
+  platform: string;
+  externalId: string;
+  listingCount: number;
+  totalReviewCount: number;
+  ratingSum: number;
+  ratingCount: number;
+  evidenceId?: string;
+}
+
+function resolveSeller(
+  listing: NormalizedListing,
+  port: PipelineSellerPort | undefined,
+): SellerResolution {
+  if (listing.seller === undefined || port === undefined) {
+    return { kind: 'none' };
+  }
+  if (listing.seller.externalId.trim().length === 0) {
+    return { kind: 'missing_external_id' };
+  }
+
+  const seller = port.upsert({
+    id: newId(),
+    platform: listing.platform,
+    externalId: listing.seller.externalId.trim(),
+    ...(listing.seller.name === undefined ? {} : { name: listing.seller.name }),
+  });
+  return { kind: 'persisted', id: seller.id };
+}
+
+function accumulateSeller(
+  aggregates: Map<string, SellerAggregate>,
+  listing: NormalizedListing,
+  sellerId: string,
+  evidenceId: string | undefined,
+): void {
+  if (listing.seller === undefined) {
+    return;
+  }
+
+  const key = `${listing.platform}\u0000${listing.seller.externalId.trim()}`;
+  const aggregate = aggregates.get(key) ?? {
+    sellerId,
+    platform: listing.platform,
+    externalId: listing.seller.externalId.trim(),
+    listingCount: 0,
+    totalReviewCount: 0,
+    ratingSum: 0,
+    ratingCount: 0,
+  };
+
+  aggregate.listingCount += 1;
+  aggregate.totalReviewCount += listing.reviewCount ?? 0;
+  if (listing.rating !== undefined) {
+    aggregate.ratingSum += listing.rating;
+    aggregate.ratingCount += 1;
+  }
+  if (aggregate.evidenceId === undefined && evidenceId !== undefined) {
+    aggregate.evidenceId = evidenceId;
+  }
+
+  aggregates.set(key, aggregate);
+}
+
+function persistSellerHistory(
+  aggregates: Map<string, SellerAggregate>,
+  port: PipelineSellerPort | undefined,
+  collectedAt: string,
+  sourceId: string | undefined,
+  warnings: string[],
+): void {
+  if (port?.observe === undefined) {
+    return;
+  }
+
+  for (const aggregate of aggregates.values()) {
+    if (aggregate.ratingCount === 0) {
+      warnings.push(
+        `seller observation skipped: no rating (${aggregate.platform}:${aggregate.externalId})`,
+      );
+      continue;
+    }
+
+    const built = tryBuildSellerObservation({
+      sellerId: aggregate.sellerId,
+      observedAt: collectedAt,
+      listingCount: aggregate.listingCount,
+      totalReviewCount: aggregate.totalReviewCount,
+      averageRating: aggregate.ratingSum / aggregate.ratingCount,
+      sourceId: sourceId ?? aggregate.platform,
+      ...(aggregate.evidenceId === undefined ? {} : { evidenceId: aggregate.evidenceId }),
+    });
+
+    if (built.observation === undefined) {
+      warnings.push(
+        `seller observation skipped: ${built.issues.map((issue) => issue.field).join(', ')} (${aggregate.platform}:${aggregate.externalId})`,
+      );
+    } else {
+      port.observe(built.observation);
+    }
+  }
+}
+
+function toMatchCandidate(entry: { listing: NormalizedListing; id: string }): MatchCandidate {
+  return {
+    listingId: entry.id,
+    platform: entry.listing.platform,
+    externalId: entry.listing.externalId,
+    title: entry.listing.title,
+    ...(entry.listing.category === undefined ? {} : { category: entry.listing.category }),
+    attributes: entry.listing.attributes,
+  };
 }
 
 export async function runDataPipeline(
@@ -176,8 +338,9 @@ export async function runDataPipeline(
       reviews: [],
       evidence: [],
       quality: [],
+      matches: [],
       warnings: [],
-      counts: { listings: 0, observations: 0, reviews: 0, evidence: 0 },
+      counts: { listings: 0, observations: 0, reviews: 0, evidence: 0, matches: 0 },
     };
   }
 
@@ -197,11 +360,32 @@ export async function runDataPipeline(
   const persisted: Array<{ listing: NormalizedListing; id: string; raw?: AdapterListing }> = [];
   const allEvidence: Evidence[] = [];
   const allReviews: NormalizedReview[] = [];
+  const allMatches: ProductMatch[] = [];
   const quality: PipelineQuality[] = [];
+  const sellerStats = new Map<string, SellerAggregate>();
   let observationCount = 0;
 
   for (const listing of deduplicated) {
     const adapterRaw = rawByKey.get(listingKey(listing));
+    const listingEvidence = generateEvidence({
+      listing,
+      ...(adapterRaw === undefined ? {} : { raw: adapterRaw }),
+      ...(sourceId === undefined ? {} : { sourceId }),
+      ...(deps.sourceType === undefined ? {} : { sourceType: deps.sourceType }),
+      observedAt: collectedAt,
+      collectedAt,
+    });
+
+    const seller = resolveSeller(listing, deps.sellers);
+    if (seller.kind === 'missing_external_id') {
+      warnings.push(
+        `seller skipped: missing external id (${listing.platform}:${listing.externalId})`,
+      );
+    }
+    if (seller.kind === 'persisted') {
+      accumulateSeller(sellerStats, listing, seller.id, listingEvidence[0]?.id);
+    }
+
     const existing = deps.listings.findByPlatformExternalId?.(listing.platform, listing.externalId);
     const record = deps.listings.upsert({
       id: existing?.id ?? newId(),
@@ -213,6 +397,7 @@ export async function runDataPipeline(
       ...(listing.price === undefined
         ? {}
         : { price: listing.price.amount, currency: listing.price.currency }),
+      ...(seller.kind === 'persisted' ? { sellerId: seller.id } : {}),
       ...(listing.category === undefined ? {} : { category: listing.category }),
       imageUrls: listing.images,
       attributes: listing.attributes,
@@ -224,14 +409,6 @@ export async function runDataPipeline(
       listing,
       id: record.id,
       ...(adapterRaw === undefined ? {} : { raw: adapterRaw }),
-    });
-    const listingEvidence = generateEvidence({
-      listing,
-      ...(adapterRaw === undefined ? {} : { raw: adapterRaw }),
-      ...(sourceId === undefined ? {} : { sourceId }),
-      ...(deps.sourceType === undefined ? {} : { sourceType: deps.sourceType }),
-      observedAt: collectedAt,
-      collectedAt,
     });
     allEvidence.push(...listingEvidence);
 
@@ -280,22 +457,50 @@ export async function runDataPipeline(
 
     if (deps.observations !== undefined) {
       const priceEvidence = listingEvidence.find((entry) => entry.fieldPath === 'price');
-      const observationId = stableHash(
-        `${chunkId}\u0000${listing.platform}\u0000${listing.externalId}`,
-      );
-      deps.observations.insert({
-        id: observationId,
+      const built = tryBuildListingObservation({
         listingId: record.id,
         observedAt: collectedAt,
+        sourceId: sourceId ?? listing.platform,
         ...(listing.price === undefined
           ? {}
           : { price: listing.price.amount, currency: listing.price.currency }),
         ...(listing.reviewCount === undefined ? {} : { reviewCount: listing.reviewCount }),
         ...(listing.rating === undefined ? {} : { rating: listing.rating }),
-        sourceId: sourceId ?? listing.platform,
         ...(priceEvidence === undefined ? {} : { evidenceId: priceEvidence.id }),
       });
-      observationCount += 1;
+
+      if (built.observation === undefined) {
+        warnings.push(
+          `observation skipped: ${built.issues.map((issue) => issue.field).join(', ')} (${listing.platform}:${listing.externalId})`,
+        );
+      } else {
+        for (const issue of built.issues) {
+          warnings.push(`observation ${issue.field} dropped (${issue.message})`);
+        }
+        if (deps.observations.insertOrIgnore !== undefined) {
+          deps.observations.insertOrIgnore(built.observation);
+        } else {
+          deps.observations.insert(built.observation);
+        }
+        observationCount += 1;
+      }
+    }
+  }
+
+  persistSellerHistory(sellerStats, deps.sellers, collectedAt, sourceId, warnings);
+
+  if (deps.matches !== undefined && persisted.length > 1) {
+    const matcher = new ProductMatcher(deps.matcherOptions ?? {});
+    const candidates = persisted.map(toMatchCandidate);
+    for (let index = 0; index < candidates.length - 1; index += 1) {
+      const source = candidates[index];
+      if (source === undefined) {
+        continue;
+      }
+      allMatches.push(...matcher.match(source, candidates.slice(index + 1)));
+    }
+    if (allMatches.length > 0) {
+      deps.matches.insertMany(allMatches);
     }
   }
 
@@ -365,12 +570,14 @@ export async function runDataPipeline(
     reviews: uniqueReviews,
     evidence: allEvidence,
     quality,
+    matches: allMatches,
     warnings,
     counts: {
       listings: persisted.length,
       observations: observationCount,
       reviews: uniqueReviews.length,
       evidence: allEvidence.length,
+      matches: allMatches.length,
     },
   };
 }
