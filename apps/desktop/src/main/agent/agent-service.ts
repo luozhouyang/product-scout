@@ -21,7 +21,7 @@ import type {
 } from 'ai';
 import { createAgentUIStream, createUIMessageStream, generateId } from 'ai';
 
-import { AgentStreamRegistry } from './stream-registry.ts';
+import type { AgentStreamRegistry } from './stream-registry.ts';
 
 /**
  * Desktop agent service: the bridge between the AI SDK native agent loop and
@@ -116,9 +116,6 @@ export function redactStreamError(error: unknown): string {
 }
 
 export class AgentService {
-  readonly maxSteps: number | undefined;
-  readonly maxTokens: number | undefined;
-
   private readonly createModel: () => LanguageModel;
   private readonly createAgent: (model: LanguageModel) => ToolLoopAgent<never, ToolSet>;
   private readonly repository: AgentRepositoryPort;
@@ -138,8 +135,9 @@ export class AgentService {
     this.streams = options.streams;
     this.now = options.now ?? (() => new Date().toISOString());
     this.createId = options.createId ?? (() => generateId());
-    this.maxSteps = options.maxSteps;
-    this.maxTokens = options.maxTokens;
+    // `maxSteps` / `maxTokens` stay on the options object for the composition
+    // root; the injected `createAgent` owns them (the service never reaches
+    // inside a `ToolLoopAgent`).
   }
 
   /**
@@ -153,6 +151,13 @@ export class AgentService {
     }
 
     const runId = input.runId ?? this.createId();
+    // A renderer-supplied run id must never alias an in-flight run: `open`
+    // would reset that run's buffer and the map writes would clobber its
+    // controller.
+    if (this.controllers.has(runId)) {
+      throw new AppError('INVALID_INPUT', 'A research run with this id is already active');
+    }
+
     const controller = new AbortController();
 
     this.controllers.set(runId, controller);
@@ -170,12 +175,24 @@ export class AgentService {
     }
 
     // Deliberately not awaited: the IPC handler must return the run id while
-    // the model stream is still open. `runChat` owns its own failure handling;
-    // this catch is a last-resort guard so a bug cannot swallow the error.
-    void this.runChat(runId, input, controller.signal).catch((error: unknown) => {
-      this.streams.push(runId, { type: 'error', errorText: redactStreamError(error) });
-      this.saveSessionStatus(input.sessionId, controller.signal.aborted ? 'cancelled' : 'failed');
-      this.releaseRun(runId, input.sessionId);
+    // the model stream is still open, so agent/model construction is deferred
+    // to a microtask and does not tax the `startChat` round trip. `runChat`
+    // owns its own failure handling; this catch is a last-resort guard so a
+    // bug cannot swallow the error.
+    queueMicrotask(() => {
+      void this.runChat(runId, input, controller.signal).catch((error: unknown) => {
+        try {
+          this.streams.push(runId, { type: 'error', errorText: redactStreamError(error) });
+          this.saveSessionStatus(
+            input.sessionId,
+            controller.signal.aborted ? 'cancelled' : 'failed',
+          );
+        } catch {
+          // A persistence failure here must not become an unhandled rejection.
+        } finally {
+          this.releaseRun(runId, input.sessionId);
+        }
+      });
     });
 
     return { runId };
@@ -232,16 +249,16 @@ export class AgentService {
     signal: AbortSignal,
   ): Promise<void> {
     const sessionId = input.sessionId;
+    const knownToolCalls = new Map<string, KnownToolCall>();
     try {
       const model = this.createModel();
       const agent = this.createAgent(model);
-      const knownToolCalls = new Map<string, KnownToolCall>();
 
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: toUiMessages(input.messages),
         onError: redactStreamError,
         onEnd: ({ responseMessage, outcome, isAborted, isCancelled }) => {
-          this.finishRun(sessionId, responseMessage, outcome, {
+          this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, {
             signal,
             isAborted,
             isCancelled: isCancelled === true,
@@ -268,7 +285,9 @@ export class AgentService {
       }
     } catch (error) {
       this.streams.push(runId, { type: 'error', errorText: redactStreamError(error) });
-      this.saveSessionStatus(sessionId, signal.aborted ? 'cancelled' : 'failed');
+      const status = signal.aborted ? 'cancelled' : 'failed';
+      this.settleRemainingToolCalls(sessionId, knownToolCalls, status);
+      this.saveSessionStatus(sessionId, status);
     } finally {
       this.releaseRun(runId, sessionId);
     }
@@ -278,6 +297,7 @@ export class AgentService {
     sessionId: string,
     responseMessage: UIMessage,
     outcome: UIMessageStreamOutcome,
+    knownToolCalls: Map<string, KnownToolCall>,
     flags: { signal: AbortSignal; isAborted: boolean; isCancelled: boolean },
   ): void {
     const parts = responseMessage.parts;
@@ -296,7 +316,44 @@ export class AgentService {
 
     const status = resolveSessionStatus(outcome, flags);
     // An empty "completed" response is not a successful research answer.
-    this.saveSessionStatus(sessionId, status === 'completed' && !hasContent ? 'failed' : status);
+    const sessionStatus = status === 'completed' && !hasContent ? 'failed' : status;
+    // A run that did not complete must not leave tool rows running/pending.
+    if (sessionStatus !== 'completed') {
+      this.settleRemainingToolCalls(sessionId, knownToolCalls, sessionStatus);
+    }
+    this.saveSessionStatus(sessionId, sessionStatus);
+  }
+
+  /**
+   * Forces every still-known tool call to a terminal state. Used when the run
+   * ends (cancelled/failed) before the call produced a final output.
+   */
+  private settleRemainingToolCalls(
+    sessionId: string,
+    known: Map<string, KnownToolCall>,
+    status: 'cancelled' | 'failed',
+  ): void {
+    if (known.size === 0) return;
+
+    const error =
+      status === 'cancelled'
+        ? 'The research run ended before the tool call finished (cancelled)'
+        : 'The research run failed before the tool call finished';
+    const completedAt = this.now();
+
+    for (const [id, call] of known) {
+      this.repository.saveToolCall({
+        id,
+        sessionId,
+        tool: call.tool,
+        input: call.input,
+        status,
+        completedAt,
+        error: redactStreamError(error),
+        evidenceIds: [],
+      });
+    }
+    known.clear();
   }
 
   /**
@@ -353,6 +410,9 @@ export class AgentService {
       }
 
       case 'tool-output-available': {
+        // A preliminary result is an intermediate preview, not the outcome:
+        // keep the call running and in the known map until the final chunk.
+        if (chunk.preliminary === true) return;
         const call = known.get(chunk.toolCallId);
         this.repository.saveToolCall({
           id: chunk.toolCallId,
@@ -384,13 +444,34 @@ export class AgentService {
         return;
       }
 
+      case 'tool-output-denied': {
+        const call = known.get(chunk.toolCallId);
+        this.repository.saveToolCall({
+          id: chunk.toolCallId,
+          sessionId,
+          tool: call?.tool ?? UNKNOWN_TOOL,
+          input: call?.input ?? null,
+          status: 'cancelled',
+          completedAt: this.now(),
+          error: 'tool call denied',
+          evidenceIds: [],
+        });
+        known.delete(chunk.toolCallId);
+        return;
+      }
+
       default:
         return;
     }
   }
 
   private ensureSession(sessionId: string, messages: readonly Record<string, unknown>[]): void {
-    if (this.repository.getSession(sessionId) !== undefined) return;
+    const existing = this.repository.getSession(sessionId);
+    if (existing !== undefined) {
+      // A new run reopens the session; goal/metadata/createdAt are preserved.
+      this.repository.saveSession({ ...existing, status: 'active', updatedAt: this.now() });
+      return;
+    }
     this.repository.saveSession({
       id: sessionId,
       goal: goalFromMessages(messages),
@@ -460,7 +541,7 @@ export class AgentService {
 function resolveSessionStatus(
   outcome: UIMessageStreamOutcome,
   flags: { signal: AbortSignal; isAborted: boolean; isCancelled: boolean },
-): AgentSessionStatus {
+): Exclude<AgentSessionStatus, 'active'> {
   // Cancellation surfaces as either `aborted` or an `AbortError` failure.
   if (flags.signal.aborted) return 'cancelled';
 
