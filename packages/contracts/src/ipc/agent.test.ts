@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { AgentChatStartInputSchema, AgentStreamEventSchema, IpcMap } from './api.ts';
+import {
+  AgentChatReconnectInputSchema,
+  AgentChatReconnectOutputSchema,
+  AgentChatStartInputSchema,
+  AgentGetSessionOutputSchema,
+  AgentStreamEventSchema,
+  IpcMap,
+} from './api.ts';
+import { IpcEventMap } from './events.ts';
 
 describe('agent chat contracts', () => {
   it('accepts UI messages and a trigger', () => {
@@ -32,9 +40,47 @@ describe('agent chat contracts', () => {
     ).toMatchObject({ runId: 'r1', seq: 0 });
   });
 
+  it('accepts a reconnect request and response', () => {
+    expect(AgentChatReconnectInputSchema.parse({ sessionId: 's1' })).toEqual({ sessionId: 's1' });
+    expect(
+      AgentChatReconnectOutputSchema.parse({
+        runId: 'r1',
+        chunks: [{ id: 'm1', role: 'assistant', parts: [] }],
+      }),
+    ).toEqual({ runId: 'r1', chunks: [{ id: 'm1', role: 'assistant', parts: [] }] });
+    expect(AgentChatReconnectOutputSchema.parse({ chunks: [] })).toEqual({ chunks: [] });
+  });
+
+  it('validates a getSession response', () => {
+    expect(
+      AgentGetSessionOutputSchema.parse({
+        session: {
+          id: 's1',
+          goal: 'find niches',
+          status: 'active',
+          metadata: {},
+          createdAt: '2026-12-07T00:00:00.000Z',
+        },
+        messages: [
+          {
+            id: 'm1',
+            sessionId: 's1',
+            role: 'assistant',
+            content: 'hello',
+            parts: [{ type: 'text', text: 'hello' }],
+            createdAt: '2026-12-07T00:00:01.000Z',
+          },
+        ],
+      }).messages,
+    ).toHaveLength(1);
+  });
+
   it('no longer exposes the legacy agent.* channels', () => {
+    expect('agent.createSession' in IpcMap).toBe(false);
+    expect('agent.plan' in IpcMap).toBe(false);
     expect('agent.start' in IpcMap).toBe(false);
     expect('agent.cancel' in IpcMap).toBe(false);
-    expect('agent.events' in IpcMap).toBe(false);
+    expect('agent.confirmTool' in IpcMap).toBe(false);
+    expect('agent.events' in IpcEventMap).toBe(false);
   });
 });

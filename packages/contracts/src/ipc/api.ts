@@ -468,7 +468,7 @@ export type AgentChatReconnectInput = z.infer<typeof AgentChatReconnectInputSche
 
 export const AgentStreamEventSchema = z.object({
   runId: IdSchema,
-  seq: z.number().int().nonnegative(),
+  seq: NonNegativeIntSchema,
   chunk: z.record(z.string(), z.unknown()),
 });
 

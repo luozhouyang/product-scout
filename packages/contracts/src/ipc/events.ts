@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-import { AgentEventSchema } from '../domain/agent.ts';
 import { ResearchTaskSchema, TaskStatusSchema } from '../domain/research.ts';
 import { IdSchema } from '../schemas/primitives.ts';
 import { AgentStreamEventSchema } from './api.ts';
@@ -18,7 +17,6 @@ export type ResearchTaskProgressEvent = z.infer<typeof ResearchTaskProgressEvent
 export const IpcEventMap = {
   'research.task.updated': ResearchTaskSchema,
   'research.task.progress': ResearchTaskProgressEventSchema,
-  'agent.events': AgentEventSchema,
   'agent.stream': AgentStreamEventSchema,
 } as const;
 

@@ -28,13 +28,14 @@ function toSession(row: AgentSessionRow): AgentSession {
 }
 
 function toMessage(row: AgentMessageRow): AgentMessage {
+  const parts = row.partsJson === null ? undefined : parseJson<unknown>(row.partsJson, undefined);
   return {
     id: row.id,
     sessionId: row.sessionId,
     role: row.role as AgentMessage['role'],
     content: row.content,
     ...(row.toolCallId === null ? {} : { toolCallId: row.toolCallId }),
-    ...(row.partsJson === null ? {} : { parts: parseJson<unknown[]>(row.partsJson, []) }),
+    ...(Array.isArray(parts) ? { parts } : {}),
     createdAt: row.createdAt,
   };
 }
@@ -96,7 +97,6 @@ export class AgentRepository {
   }
 
   saveMessage(message: AgentMessage): void {
-    const partsJson = message.parts === undefined ? null : stringifyJson(message.parts);
     this.db
       .insert(agentMessages)
       .values({
@@ -105,14 +105,14 @@ export class AgentRepository {
         role: message.role,
         content: message.content,
         toolCallId: message.toolCallId ?? null,
-        partsJson,
+        partsJson: message.parts === undefined ? null : stringifyJson(message.parts),
         createdAt: message.createdAt,
       })
       .onConflictDoUpdate({
         target: agentMessages.id,
         set: {
           content: message.content,
-          partsJson,
+          ...(message.parts === undefined ? {} : { partsJson: stringifyJson(message.parts) }),
         },
       })
       .run();
@@ -123,7 +123,7 @@ export class AgentRepository {
       .select()
       .from(agentMessages)
       .where(eq(agentMessages.sessionId, sessionId))
-      .orderBy(asc(agentMessages.createdAt))
+      .orderBy(asc(agentMessages.createdAt), asc(agentMessages.id))
       .all()
       .map(toMessage);
   }
