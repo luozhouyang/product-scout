@@ -211,6 +211,27 @@ describe('ResearchPlanner (AI SDK)', () => {
     });
   });
 
+  it('wraps an empty generation that ran out of tokens as a model error', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [],
+        finishReason: { unified: 'length', raw: undefined },
+        usage,
+        warnings: [],
+      }),
+    });
+    const planner = new ResearchPlanner({
+      model,
+      allowedTools: ['search_marketplace_products'],
+    });
+
+    await expect(planner.createPlan('empty output', {})).rejects.toMatchObject({
+      code: 'MODEL_ERROR',
+      retryable: true,
+      context: expect.objectContaining({ provider: 'research planner' }),
+    });
+  });
+
   it('wraps model failures as model errors', async () => {
     const planner = new ResearchPlanner({
       model: failingModel(new Error('network down')),

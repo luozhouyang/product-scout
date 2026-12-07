@@ -18,13 +18,7 @@ import { z } from 'zod';
 
 import { normalizeModelError } from '../model-providers/provider.ts';
 import { toModelUsage, type ModelUsage } from '../model/usage.ts';
-import {
-  effectiveStepLimit,
-  normalizePlan,
-  planError,
-  sanitizeInteger,
-  type PlanInput,
-} from '../planner/plan.ts';
+import { effectiveStepLimit, normalizePlan, planError, sanitizeInteger } from '../planner/plan.ts';
 import { buildPlannerSystemPrompt } from '../prompts/system.ts';
 import {
   cancellationError,
@@ -36,16 +30,20 @@ import {
 
 export const DEFAULT_PLANNER_TIMEOUT_MS = 120_000;
 
-/** Shape the model must produce. Normalization fills ids, names and deps after. */
+/**
+ * Shape the model must produce. It mirrors `RawPlanStepSchema` in `plan.ts`
+ * (plus the required `name`/`input` the model always has to emit); normalization
+ * fills ids, names and deps after validation.
+ */
 const PlannerOutputSchema = z.object({
   steps: z.array(
     z.object({
-      id: z.string().optional(),
+      id: z.string().min(1).optional(),
       name: z.string().min(1),
       tool: z.string().min(1),
       input: z.unknown(),
-      dependsOn: z.array(z.string()).optional(),
-      estimatedStage: z.string().optional(),
+      dependsOn: z.array(z.string().min(1)).optional(),
+      estimatedStage: z.string().min(1).optional(),
     }),
   ),
 });
@@ -164,16 +162,28 @@ export class ResearchPlanner implements ResearchPlannerPort {
         throw cancellationError('research planning cancelled');
       }
 
-      const plan = normalizePlan(
-        { steps: output.output.steps, goal },
-        {
-          allowedTools: this.allowedTools,
-          maxSteps: this.maxSteps,
-          planId: this.generateId(),
-          generateId: this.generateId,
-          now: this.now,
-        },
-      );
+      // `generateText`'s `output` getter throws `NoOutputGeneratedError` when the
+      // model returned nothing parsable (for example an empty completion cut off
+      // by the token budget), so the read happens inside this guard: validation
+      // errors stay `AGENT_ERROR`, everything else becomes a model error.
+      let plan: AgentPlan;
+      try {
+        plan = normalizePlan(
+          { steps: output.output.steps, goal },
+          {
+            allowedTools: this.allowedTools,
+            maxSteps: this.maxSteps,
+            planId: this.generateId(),
+            generateId: this.generateId,
+            now: this.now,
+          },
+        );
+      } catch (error) {
+        if (isAppError(error)) {
+          throw error;
+        }
+        throw normalizeModelError(error, 'research planner');
+      }
       const usage = toModelUsage(output.usage);
       this.lastUsageValue = usage;
       return { plan, usage };
