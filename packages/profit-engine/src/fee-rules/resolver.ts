@@ -1,6 +1,11 @@
 import type { PlatformFeeRule } from '@product-intelligence/contracts';
 
-import type { TemuFeeProfile } from './fee-rule.ts';
+import {
+  type FeeRuleConfidence,
+  type TemuFeeProfile,
+  feeRuleConfidence,
+  feeRuleRequiresConfiguration,
+} from './fee-rule.ts';
 import { ETSY_FEE_RULES } from './rules/etsy.ts';
 import { TEMU_FEE_RULES } from './rules/temu.ts';
 
@@ -19,6 +24,17 @@ export interface ResolveFeeRuleOptions {
   profile?: TemuFeeProfile;
   /** Replace the built-in catalog, e.g. with verified rows from the database. */
   rules?: readonly PlatformFeeRule[];
+}
+
+/**
+ * Resolution result that keeps the rule's provenance visible. `resolveFeeRule`
+ * returns only the rule for API compatibility; use this helper when the caller
+ * needs to know whether the rates are placeholders.
+ */
+export interface ResolvedFeeRule {
+  rule: PlatformFeeRule;
+  requiresConfiguration: boolean;
+  confidence: FeeRuleConfidence | undefined;
 }
 
 const BUILT_IN_FEE_RULES: readonly PlatformFeeRule[] = [...ETSY_FEE_RULES, ...TEMU_FEE_RULES];
@@ -45,25 +61,27 @@ function isEffective(rule: PlatformFeeRule, atMs: number): boolean {
   return Number.isFinite(to) && atMs < to;
 }
 
+/**
+ * A configured DB row is typed as `PlatformFeeRule` and carries no `profile`.
+ * Such rules are usable for any requested Temu profile; only rules that
+ * explicitly declare a profile are filtered by it.
+ */
 function matchesProfile(rule: PlatformFeeRule, platform: string, profile: TemuFeeProfile): boolean {
   if (platform !== 'temu') {
     return true;
   }
+  if (!('profile' in rule)) {
+    return true;
+  }
 
-  return 'profile' in rule && rule.profile === profile;
+  return rule.profile === profile;
 }
 
-/**
- * Picks the latest fee rule that applies to `platform`/`market` at `at`.
- * Intervals are half-open: `effectiveFrom <= at < effectiveTo`.
- *
- * Platform matching is exact, so an Etsy rule can never be returned for Temu.
- */
-export function resolveFeeRule(
+function selectFeeRule(
   platform: string,
   market: string,
   at: string,
-  options: ResolveFeeRuleOptions = {},
+  options: ResolveFeeRuleOptions,
 ): PlatformFeeRule {
   const normalizedPlatform = normalizePlatform(platform);
   const normalizedMarket = normalizeMarket(market);
@@ -124,4 +142,41 @@ export function resolveFeeRule(
   });
 
   return candidates[0] as PlatformFeeRule;
+}
+
+/**
+ * Picks the latest fee rule that applies to `platform`/`market` at `at` and
+ * surfaces provenance flags (placeholder rates, confidence).
+ *
+ * Intervals are half-open: `effectiveFrom <= at < effectiveTo`.
+ * Platform matching is exact, so an Etsy rule can never be returned for Temu.
+ */
+export function resolveFeeRuleWithDetails(
+  platform: string,
+  market: string,
+  at: string,
+  options: ResolveFeeRuleOptions = {},
+): ResolvedFeeRule {
+  const rule = selectFeeRule(platform, market, at, options);
+  return {
+    rule,
+    requiresConfiguration: feeRuleRequiresConfiguration(rule),
+    confidence: feeRuleConfidence(rule),
+  };
+}
+
+/**
+ * Picks the latest fee rule that applies to `platform`/`market` at `at`.
+ * Intervals are half-open: `effectiveFrom <= at < effectiveTo`.
+ *
+ * Platform matching is exact, so an Etsy rule can never be returned for Temu.
+ * Use `resolveFeeRuleWithDetails` when the `requiresConfiguration` flag matters.
+ */
+export function resolveFeeRule(
+  platform: string,
+  market: string,
+  at: string,
+  options: ResolveFeeRuleOptions = {},
+): PlatformFeeRule {
+  return resolveFeeRuleWithDetails(platform, market, at, options).rule;
 }

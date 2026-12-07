@@ -21,7 +21,9 @@ const DEFAULT_ETSY_RATES = {
 
 const DEFAULT_ETSY_NOTES =
   'Default estimate from the architecture example, not an independently verified ' +
-  'Etsy rate card for this market. Replace with a verified rule from the fee_profiles table.';
+  'Etsy rate card for this market. `verifiedAt` records when the estimate was ' +
+  'recorded, not independent verification. Replace with a verified rule from the ' +
+  'fee_profiles table.';
 
 interface EtsyRuleDates {
   effectiveFrom: string;

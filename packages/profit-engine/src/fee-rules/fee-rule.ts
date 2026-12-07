@@ -35,6 +35,44 @@ export interface TemuFeeRule extends VersionedFeeRule {
 export type FeeOverrideCosts = Pick<ProductCostProfile, 'platformFees' | 'paymentFees'>;
 
 /**
+ * Raised when a caller tries to calculate with a rule that explicitly declares
+ * its rates are placeholders. Callers may opt in with
+ * `allowPlaceholderFeeRules`, in which case the result is marked instead.
+ */
+export class FeeRuleRequiresConfigurationError extends Error {
+  readonly platform: string;
+  readonly market: string;
+
+  constructor(rule: Pick<PlatformFeeRule, 'platform' | 'market'>) {
+    super(
+      `Fee rule for platform "${rule.platform}", market "${rule.market}" requires ` +
+        'configuration; its rates are placeholders and must not be treated as final.',
+    );
+    this.name = 'FeeRuleRequiresConfigurationError';
+    this.platform = rule.platform;
+    this.market = rule.market;
+  }
+}
+
+/** Reads the `requiresConfiguration` flag without narrowing to a specific platform rule. */
+export function feeRuleRequiresConfiguration(rule: PlatformFeeRule): boolean {
+  return 'requiresConfiguration' in rule && rule.requiresConfiguration === true;
+}
+
+/** Confidence/provenance marker when the caller supplied a versioned rule. */
+export function feeRuleConfidence(rule: PlatformFeeRule): FeeRuleConfidence | undefined {
+  if (!('confidence' in rule)) {
+    return undefined;
+  }
+
+  const confidence = rule.confidence;
+  if (confidence === 'default-estimate' || confidence === 'verified') {
+    return confidence;
+  }
+  return undefined;
+}
+
+/**
  * Normalized fee model used by both the calculator and the break-even helper.
  * Keeping the precedence decision here guarantees there is exactly one place
  * where explicit per-unit fees override rule rates.

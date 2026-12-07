@@ -6,14 +6,39 @@ import type {
 } from '@product-intelligence/contracts';
 import { fromMinorUnits, toMinorUnits } from '@product-intelligence/shared';
 
-import { resolveEffectiveFeeModel } from '../fee-rules/fee-rule.ts';
 import {
-  calculateBreakEvenPrice,
+  FeeRuleRequiresConfigurationError,
+  feeRuleRequiresConfiguration,
+  resolveEffectiveFeeModel,
+} from '../fee-rules/fee-rule.ts';
+import { calculateBreakEvenPrice } from './break-even.ts';
+import {
   normalizeQuantity,
   perUnitMoney,
   sumPerUnitGrossCost,
   sumPerUnitNonFeeCost,
-} from './break-even.ts';
+} from './money.ts';
+
+export interface CalculateProfitOptions {
+  /**
+   * Opt in to calculating with rules whose rates are placeholders. Without it,
+   * a rule that declares `requiresConfiguration` throws instead of producing a
+   * result that looks authoritative.
+   */
+  allowPlaceholderFeeRules?: boolean;
+}
+
+export interface ProfitCalculationWarning {
+  code: 'fee-rule-requires-configuration';
+  message: string;
+  platform: string;
+  market: string;
+}
+
+export interface ProfitCalculationResultWithDiagnostics extends ProfitCalculationResult {
+  requiresConfiguration: boolean;
+  warnings: ProfitCalculationWarning[];
+}
 
 /** Converts minor units back to a major amount, normalizing negative zero. */
 function toMajor(amountMinor: number): number {
@@ -35,7 +60,15 @@ function toMajor(amountMinor: number): number {
  *   fee with a per-unit fixed amount;
  * - otherwise the resolved fee rule applies.
  */
-export function calculateProfit(input: ProfitCalculationInput): ProfitCalculationResult {
+export function calculateProfit(
+  input: ProfitCalculationInput,
+  options: CalculateProfitOptions = {},
+): ProfitCalculationResultWithDiagnostics {
+  const requiresConfiguration = feeRuleRequiresConfiguration(input.feeRule);
+  if (requiresConfiguration && options.allowPlaceholderFeeRules !== true) {
+    throw new FeeRuleRequiresConfigurationError(input.feeRule);
+  }
+
   const quantity = normalizeQuantity(input.quantity);
   const sellingPrice = perUnitMoney(input.sellingPrice);
   const costs: ProductCostProfile = input.costs;
@@ -46,6 +79,9 @@ export function calculateProfit(input: ProfitCalculationInput): ProfitCalculatio
 
   const nonFeeCostMinor = toMinorUnits(sumPerUnitNonFeeCost(costs)) * quantity;
 
+  // Percentage, fixed and listing components are rounded separately so each
+  // fee line is traceable. The total can differ from a single aggregate
+  // rounding by at most one cent.
   const platformFeeMinor = model.usesRulePlatformFees
     ? toMinorUnits(sellingPrice * quantity * (model.transactionFeeRate + model.referralFeeRate)) +
       toMinorUnits(model.listingFee)
@@ -74,5 +110,18 @@ export function calculateProfit(input: ProfitCalculationInput): ProfitCalculatio
     grossMargin: revenue > 0 ? grossProfit / revenue : 0,
     netMargin: revenue > 0 ? netProfit / revenue : 0,
     breakEvenPrice: calculateBreakEvenPrice({ costs, feeRule, quantity }),
+    requiresConfiguration,
+    warnings: requiresConfiguration
+      ? [
+          {
+            code: 'fee-rule-requires-configuration',
+            message:
+              `Fee rule for platform "${feeRule.platform}", market "${feeRule.market}" ` +
+              'requires configuration; results are based on placeholder rates.',
+            platform: feeRule.platform,
+            market: feeRule.market,
+          },
+        ]
+      : [],
   };
 }
