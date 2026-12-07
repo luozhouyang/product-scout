@@ -11,6 +11,16 @@ import { productSimilarityScore, tokenizeTitle } from './similarity.ts';
  * share — review counts are engagement, not transactions — so concentration is
  * explicitly labeled `review_concentration`.
  *
+ * Review volume comes from exactly one basis at a time:
+ * - declared per-listing `reviewCount` values (a lifetime total), preferred; or
+ * - supplied review rows (a sample), used only when no listing declares a
+ *   count.
+ *
+ * The two scales are never mixed. When declared counts exist, row-only listings
+ * are excluded from rankings and concentration and a `mixed-review-basis`
+ * warning is emitted. Listings without an observation are never ranked as if
+ * their volume were zero.
+ *
  * All rankings and outputs are deterministic: ties fall back to textual keys
  * and no locale-sensitive comparison is used.
  */
@@ -34,14 +44,20 @@ export interface CompetitionListing {
   externalId?: string | undefined;
   title: string;
   price?: { amount: number; currency?: string | undefined } | undefined;
-  /** Observably reported review count for the listing. */
+  /** Observably reported lifetime review count for the listing. */
   reviewCount?: number | undefined;
   seller?: { externalId: string; name?: string | undefined } | undefined;
   attributes?: Record<string, unknown> | undefined;
 }
 
 export interface CompetitionReview {
+  /** Used to de-duplicate repeated rows; rows without an id are counted once. */
   id?: string | undefined;
+  /**
+   * Listing reference. Matched against the listing `id`, `externalId`,
+   * `platform:externalId`, or the generated stable listing key. This makes the
+   * canonical `NormalizedListing` shape (no `id`) work with review rows.
+   */
   listingId: string;
   content?: string | undefined;
 }
@@ -58,22 +74,34 @@ export interface CompetitionWarning {
   message: string;
 }
 
+/** Basis used for review volume across every ranking and concentration value. */
+export type ReviewVolumeBasis = 'declared_review_count' | 'supplied_review_rows';
+
 export interface ConcentrationMetrics {
   /**
    * The observable volume behind the shares. Always review concentration.
    * Never rename this to "sales share" without transaction data.
    */
   basis: 'review_concentration';
+  /**
+   * Which single review-volume basis was used. Declared counts and sampled
+   * review rows are never mixed in one measurement.
+   */
+  volumeBasis: ReviewVolumeBasis;
   /** HHI on the 0–10,000 scale. */
   hhi: number;
-  /** Number of listings included in the top-N share. */
+  /** Number of observed listings included in the top-N share. */
   topN: number;
-  /** Share of observable reviews held by the top N listings (0–1). */
+  /** Share of observable reviews held by the top N observed listings (0–1). */
   topShare: number;
-  /** Total observable reviews across the analyzed listings. */
+  /** Total observable reviews across the observed listings. */
   reviewCount: number;
-  /** Listings included in the concentration measurement. */
+  /** Total listings supplied for the niche. */
   listingCount: number;
+  /** Listings with an observable review volume on the selected basis. */
+  observedListingCount: number;
+  /** `observedListingCount / listingCount` (0–1). */
+  reviewCoverage: number;
   /** Whether the shares were rescaled because they did not sum to 1. */
   normalized: boolean;
   warnings: string[];
@@ -91,19 +119,38 @@ export interface CompetitionResult {
   differentiationOpportunities: string[];
   confidence: number;
   evidenceIds: string[];
-  /** Additive diagnostics; not part of the §11.4 shape. */
-  warnings: CompetitionWarning[];
+  /** Additive diagnostics; optional so the §11.4 shape is not required to grow. */
+  warnings?: CompetitionWarning[] | undefined;
 }
 
 interface PriceObservation {
   amount: number;
-  currency: string;
-  listingKey: string;
+  /** Normalized ISO-4217 code, or undefined when the listing omits one. */
+  currency: string | undefined;
 }
 
 interface ListingVolume {
   count: number;
+  /** Whether this listing has a volume on the selected basis (0 is observed). */
   observed: boolean;
+}
+
+interface RawVolume {
+  declared: number | undefined;
+  rows: number;
+}
+
+interface ReviewRows {
+  /** Review-row counts per listing index. */
+  counts: number[];
+  /** Rows that resolved to a supplied listing. */
+  linked: CompetitionReview[];
+  unmatched: number;
+}
+
+interface ReviewAliases {
+  byAlias: Map<string, number>;
+  ambiguous: string[];
 }
 
 const REVIEW_STOPWORDS = new Set([
@@ -268,58 +315,194 @@ function listingKey(listing: CompetitionListing, index: number): string {
   return `listing#${index + 1}`;
 }
 
+/**
+ * Seller identity includes the platform when known so the same external seller
+ * id on two marketplaces does not collapse into one seller.
+ */
+function sellerIdentity(listing: CompetitionListing): string {
+  const externalId = listing.seller?.externalId ?? '';
+  const platform = listing.platform?.trim();
+  return platform !== undefined && platform.length > 0 ? `${platform}:${externalId}` : externalId;
+}
+
 function formatAmount(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  return String(Number(value.toFixed(2)));
 }
 
-function collectReviewRows(reviews: readonly CompetitionReview[]): Map<string, number> {
-  const rows = new Map<string, number>();
+function currencyPrefix(currency: string | undefined): string {
+  return currency === undefined ? '' : `${currency} `;
+}
+
+/**
+ * Removes duplicate review rows by id. Rows without an id cannot be proven
+ * unique and are kept as supplied.
+ */
+function dedupeReviews(reviews: readonly CompetitionReview[]): {
+  reviews: CompetitionReview[];
+  duplicateCount: number;
+} {
+  const seen = new Set<string>();
+  const unique: CompetitionReview[] = [];
+  let duplicateCount = 0;
+
   for (const review of reviews) {
-    rows.set(review.listingId, (rows.get(review.listingId) ?? 0) + 1);
+    if (review.id !== undefined && review.id.length > 0) {
+      if (seen.has(review.id)) {
+        duplicateCount += 1;
+        continue;
+      }
+      seen.add(review.id);
+    }
+    unique.push(review);
   }
-  return rows;
+
+  return { reviews: unique, duplicateCount };
 }
 
-function computeListingVolumes(
-  listings: readonly CompetitionListing[],
-  reviewRows: ReadonlyMap<string, number>,
-): ListingVolume[] {
-  return listings.map((listing) => {
-    const declared = listing.reviewCount;
-    if (declared !== undefined && Number.isFinite(declared) && declared >= 0) {
-      return { count: Math.floor(declared), observed: true };
-    }
-    if (listing.id !== undefined) {
-      const rows = reviewRows.get(listing.id) ?? 0;
-      return { count: rows, observed: rows > 0 };
-    }
-    return { count: 0, observed: false };
-  });
-}
-
-function collectPriceObservations(
+/**
+ * Resolves review `listingId` values to listing indexes. A normalized listing
+ * has no `id`, so review rows commonly reference `platform:externalId` or just
+ * the external id; all stable aliases are accepted. Identifiers that match more
+ * than one listing are ambiguous and deliberately left unmatched.
+ */
+function buildReviewAliases(
   listings: readonly CompetitionListing[],
   keys: readonly string[],
-): PriceObservation[] {
-  const observations: PriceObservation[] = [];
+): ReviewAliases {
+  const byAlias = new Map<string, number>();
+  const ambiguous = new Set<string>();
+
   listings.forEach((listing, index) => {
+    const candidates = new Set<string>();
+    if (listing.id !== undefined && listing.id.length > 0) {
+      candidates.add(listing.id);
+    }
+    if (listing.externalId !== undefined && listing.externalId.length > 0) {
+      candidates.add(listing.externalId);
+      if (listing.platform !== undefined && listing.platform.length > 0) {
+        candidates.add(`${listing.platform}:${listing.externalId}`);
+      }
+    }
+    const key = keys[index];
+    if (key !== undefined) {
+      candidates.add(key);
+    }
+
+    for (const alias of candidates) {
+      const existing = byAlias.get(alias);
+      if (existing === undefined) {
+        byAlias.set(alias, index);
+      } else if (existing !== index) {
+        ambiguous.add(alias);
+      }
+    }
+  });
+
+  for (const alias of ambiguous) {
+    byAlias.delete(alias);
+  }
+
+  return { byAlias, ambiguous: [...ambiguous].sort(compareText) };
+}
+
+function collectReviewRows(
+  reviews: readonly CompetitionReview[],
+  aliases: ReadonlyMap<string, number>,
+  listingCount: number,
+): ReviewRows {
+  const counts = Array.from({ length: listingCount }, () => 0);
+  const linked: CompetitionReview[] = [];
+  let unmatched = 0;
+
+  for (const review of reviews) {
+    const index = aliases.get(review.listingId);
+    if (index === undefined) {
+      unmatched += 1;
+      continue;
+    }
+    counts[index] = (counts[index] ?? 0) + 1;
+    linked.push(review);
+  }
+
+  return { counts, linked, unmatched };
+}
+
+function declaredReviewCount(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.floor(value);
+}
+
+function resolveVolumes(
+  rawVolumes: readonly RawVolume[],
+  warnings: CompetitionWarning[],
+): {
+  volumes: ListingVolume[];
+  basis: ReviewVolumeBasis | undefined;
+} {
+  const hasDeclared = rawVolumes.some((volume) => volume.declared !== undefined);
+  const rowOnlyWithRows = rawVolumes.filter(
+    (volume) => volume.declared === undefined && volume.rows > 0,
+  ).length;
+  const hasRows = rawVolumes.some((volume) => volume.rows > 0);
+
+  if (hasDeclared) {
+    if (rowOnlyWithRows > 0) {
+      warnings.push({
+        code: 'mixed-review-basis',
+        message:
+          `${rowOnlyWithRows} listing(s) report only supplied review rows while declared review ` +
+          'counts are available; concentration uses declared counts and excludes row-only listings',
+      });
+    }
+    return {
+      basis: 'declared_review_count',
+      volumes: rawVolumes.map((volume) =>
+        volume.declared === undefined
+          ? { count: 0, observed: false }
+          : { count: volume.declared, observed: true },
+      ),
+    };
+  }
+
+  if (hasRows) {
+    return {
+      basis: 'supplied_review_rows',
+      volumes: rawVolumes.map((volume) =>
+        volume.rows > 0 ? { count: volume.rows, observed: true } : { count: 0, observed: false },
+      ),
+    };
+  }
+
+  return {
+    basis: undefined,
+    volumes: rawVolumes.map(() => ({ count: 0, observed: false })),
+  };
+}
+
+function collectPriceObservations(listings: readonly CompetitionListing[]): PriceObservation[] {
+  const observations: PriceObservation[] = [];
+  for (const listing of listings) {
     const amount = listing.price?.amount;
     if (amount === undefined || !Number.isFinite(amount) || amount < 0) {
-      return;
+      continue;
     }
-    const currency = listing.price?.currency?.toUpperCase() ?? 'UNKNOWN';
+    const rawCurrency = listing.price?.currency?.trim().toUpperCase();
     observations.push({
       amount,
-      currency,
-      listingKey: keys[index] ?? `listing#${index + 1}`,
+      currency: rawCurrency !== undefined && rawCurrency.length > 0 ? rawCurrency : undefined,
     });
-  });
+  }
   return observations;
 }
 
 function dominantCurrency(observations: readonly PriceObservation[]): string | undefined {
   const counts = new Map<string, number>();
   for (const observation of observations) {
+    if (observation.currency === undefined) {
+      continue;
+    }
     counts.set(observation.currency, (counts.get(observation.currency) ?? 0) + 1);
   }
 
@@ -356,7 +539,7 @@ function topKeys(
 
 function priceBandGapOpportunities(
   observations: readonly PriceObservation[],
-  currency: string,
+  currency: string | undefined,
 ): string[] {
   if (observations.length < 2) {
     return [];
@@ -378,6 +561,7 @@ function priceBandGapOpportunities(
     counts[index] = (counts[index] ?? 0) + 1;
   }
 
+  const prefix = currencyPrefix(currency);
   const opportunities: string[] = [];
   for (let band = 0; band < PRICE_BAND_COUNT; band += 1) {
     if ((counts[band] ?? 0) > 0) {
@@ -389,9 +573,9 @@ function priceBandGapOpportunities(
       continue;
     }
     opportunities.push(
-      `Price band ${currency} ${formatAmount(low)}-${formatAmount(high)} has no listings across ` +
+      `Price band ${prefix}${formatAmount(low)}-${formatAmount(high)} has no listings across ` +
         `${observations.length} priced listings (evidence: price observations; observed range ` +
-        `${currency} ${formatAmount(min)}-${formatAmount(max)})`,
+        `${prefix}${formatAmount(min)}-${formatAmount(max)})`,
     );
     if (opportunities.length >= MAX_PRICE_GAP_OPPORTUNITIES) {
       break;
@@ -562,19 +746,46 @@ function reviewThemeGapOpportunities(
 /**
  * Deterministic competition analysis for one niche.
  *
- * `concentration` is only produced when observable review volume exists; an
- * absent value means the concentration question cannot be answered from the
- * supplied data, not that the market is unconcentrated.
+ * `concentration` is produced only when observable review volume exists. Its
+ * `observedListingCount` and `reviewCoverage` state how much of the listing set
+ * the measurement covers; an absent value means the concentration question
+ * cannot be answered from the supplied data, not that the market is
+ * unconcentrated.
  */
 export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
   const { nicheId, listings } = input;
-  const reviews = input.reviews ?? [];
   const evidenceIds = [...new Set(input.evidenceIds ?? [])];
   const warnings: CompetitionWarning[] = [];
 
+  const deduped = dedupeReviews(input.reviews ?? []);
+  const reviews = deduped.reviews;
+  if (deduped.duplicateCount > 0) {
+    warnings.push({
+      code: 'duplicate-review-rows',
+      message: `${deduped.duplicateCount} duplicate review row(s) removed by review id`,
+    });
+  }
+
   const keys = listings.map((listing, index) => listingKey(listing, index));
-  const reviewRows = collectReviewRows(reviews);
-  const volumes = computeListingVolumes(listings, reviewRows);
+  const aliases = buildReviewAliases(listings, keys);
+  if (aliases.ambiguous.length > 0) {
+    warnings.push({
+      code: 'ambiguous-review-links',
+      message:
+        `review rows reference ambiguous listing identifiers (${aliases.ambiguous.join(', ')}); ` +
+        'those rows are ignored',
+    });
+  }
+
+  const reviewRows = collectReviewRows(reviews, aliases.byAlias, listings.length);
+  if (reviewRows.unmatched > 0) {
+    warnings.push({
+      code: 'unlinked-review-rows',
+      message:
+        `${reviewRows.unmatched} of ${reviews.length} review rows reference unknown listings ` +
+        'and were ignored',
+    });
+  }
 
   if (listings.length === 0) {
     warnings.push({
@@ -583,26 +794,43 @@ export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
     });
   }
 
-  const volumeItems = listings.map((listing, index) => ({
-    key: keys[index] ?? `listing#${index + 1}`,
-    volume: volumes[index]?.count ?? 0,
-    title: listing.title,
+  const rawVolumes: RawVolume[] = listings.map((listing, index) => ({
+    declared: declaredReviewCount(listing.reviewCount),
+    rows: reviewRows.counts[index] ?? 0,
   }));
+  const resolved = resolveVolumes(rawVolumes, warnings);
+  const volumes = resolved.volumes;
+  const volumeBasis = resolved.basis;
+  const observedVolumes = volumes.filter((volume) => volume.observed);
+  const observedListingCount = observedVolumes.length;
+  const reviewCount = observedVolumes.reduce((sum, volume) => sum + volume.count, 0);
+
+  const volumeItems = listings
+    .map((listing, index) => ({
+      key: keys[index] ?? `listing#${index + 1}`,
+      volume: volumes[index]?.count ?? 0,
+      title: listing.title,
+      observed: volumes[index]?.observed ?? false,
+    }))
+    .filter((item) => item.observed);
 
   const topProducts = topKeys(volumeItems, TOP_N);
 
+  const allSellerIds = new Set<string>();
   const sellerTotals = new Map<string, number>();
   let listingsWithSeller = 0;
   listings.forEach((listing, index) => {
-    const seller = listing.seller;
-    if (seller === undefined) {
+    if (listing.seller === undefined) {
       return;
     }
     listingsWithSeller += 1;
-    sellerTotals.set(
-      seller.externalId,
-      (sellerTotals.get(seller.externalId) ?? 0) + (volumes[index]?.count ?? 0),
-    );
+    allSellerIds.add(sellerIdentity(listing));
+
+    if (volumes[index]?.observed !== true) {
+      return;
+    }
+    const identity = sellerIdentity(listing);
+    sellerTotals.set(identity, (sellerTotals.get(identity) ?? 0) + (volumes[index]?.count ?? 0));
   });
 
   const topSellers = [...sellerTotals.entries()]
@@ -613,8 +841,52 @@ export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
     .slice(0, TOP_N)
     .map(([sellerId]) => sellerId);
 
-  const priceObservations = collectPriceObservations(listings, keys);
-  const currency = dominantCurrency(priceObservations);
+  const priceObservations = collectPriceObservations(listings);
+  const knownCurrencies = [
+    ...new Set(
+      priceObservations
+        .map((observation) => observation.currency)
+        .filter((currency): currency is string => currency !== undefined),
+    ),
+  ].sort(compareText);
+
+  let analysisCurrency: string | undefined;
+  let analysisPrices: PriceObservation[];
+  if (knownCurrencies.length === 0) {
+    analysisCurrency = undefined;
+    analysisPrices = priceObservations;
+    if (priceObservations.length > 0) {
+      warnings.push({
+        code: 'missing-currency',
+        message:
+          'no listing prices declare a currency; amounts are compared without a currency label',
+      });
+    }
+  } else {
+    analysisCurrency = dominantCurrency(priceObservations);
+    analysisPrices = priceObservations.filter(
+      (observation) => observation.currency === analysisCurrency,
+    );
+
+    const withoutCurrency = priceObservations.filter(
+      (observation) => observation.currency === undefined,
+    ).length;
+    if (withoutCurrency > 0) {
+      warnings.push({
+        code: 'missing-currency',
+        message: `${withoutCurrency} price(s) without a currency were excluded from price analysis`,
+      });
+    }
+
+    if (knownCurrencies.length > 1) {
+      warnings.push({
+        code: 'mixed-currencies',
+        message:
+          `listings price in multiple currencies (${knownCurrencies.join(', ')}); ` +
+          `price analysis uses ${analysisCurrency ?? 'none'}`,
+      });
+    }
+  }
 
   if (listings.length > 0 && priceObservations.length === 0) {
     warnings.push({
@@ -623,45 +895,31 @@ export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
     });
   }
 
-  if (currency !== undefined) {
-    const currencies = [
-      ...new Set(priceObservations.map((observation) => observation.currency)),
-    ].sort(compareText);
-    if (currencies.length > 1) {
-      warnings.push({
-        code: 'mixed-currencies',
-        message: `listings price in multiple currencies (${currencies.join(', ')}); price analysis uses ${currency}`,
-      });
-    }
-  }
-
   const priceDistributionResult: PriceDistribution = {
-    ...priceDistribution(
-      priceObservations
-        .filter((observation) => observation.currency === currency)
-        .map((observation) => observation.amount),
-    ),
-    currency,
+    ...priceDistribution(analysisPrices.map((observation) => observation.amount)),
+    currency: analysisCurrency,
   };
 
-  const reviewCount = volumes.reduce((sum, volume) => sum + volume.count, 0);
   let concentration: ConcentrationMetrics | undefined;
-  if (listings.length > 0 && reviewCount > 0) {
-    const breakdown = computeHhiBreakdown(volumes.map((volume) => volume.count / reviewCount));
-    const topN = Math.min(TOP_N, listings.length);
-    const topVolume = volumes
-      .map((volume) => volume.count)
+  if (listings.length > 0 && reviewCount > 0 && volumeBasis !== undefined) {
+    const counts = observedVolumes.map((volume) => volume.count);
+    const breakdown = computeHhiBreakdown(counts.map((count) => count / reviewCount));
+    const topN = Math.min(TOP_N, observedListingCount);
+    const topVolume = [...counts]
       .sort((left, right) => right - left)
       .slice(0, topN)
       .reduce((sum, count) => sum + count, 0);
 
     concentration = {
       basis: 'review_concentration',
+      volumeBasis,
       hhi: round(breakdown.hhi, 4),
       topN,
       topShare: round(topVolume / reviewCount, 6),
       reviewCount,
       listingCount: listings.length,
+      observedListingCount,
+      reviewCoverage: round(observedListingCount / listings.length, 6),
       normalized: breakdown.normalized,
       warnings: breakdown.warnings,
     };
@@ -672,26 +930,31 @@ export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
         message: breakdown.warnings.join('; '),
       });
     }
+
+    if (observedListingCount < listings.length) {
+      warnings.push({
+        code: 'partial-review-data',
+        message:
+          `review volume observed for ${observedListingCount} of ${listings.length} listings; ` +
+          'concentration covers only the observed listings',
+      });
+    }
   } else if (listings.length > 0) {
     warnings.push({
       code: 'no-review-data',
-      message: 'no observable review volume; concentration is unavailable',
+      message: 'no observable review volume; concentration and top lists are unavailable',
     });
   }
 
   const differentiationOpportunities = [
-    ...priceBandGapOpportunities(
-      priceObservations.filter((observation) => observation.currency === currency),
-      currency ?? 'UNKNOWN',
-    ),
+    ...priceBandGapOpportunities(analysisPrices, analysisCurrency),
     ...attributeGapOpportunities(listings),
-    ...reviewThemeGapOpportunities(reviews, listings),
+    ...reviewThemeGapOpportunities(reviewRows.linked, listings),
   ];
 
   const listingCount = listings.length;
   const priceCoverage = listingCount === 0 ? 0 : priceObservations.length / listingCount;
-  const reviewCoverage =
-    listingCount === 0 ? 0 : volumes.filter((volume) => volume.observed).length / listingCount;
+  const reviewCoverage = listingCount === 0 ? 0 : observedListingCount / listingCount;
   const sellerCoverage = listingCount === 0 ? 0 : listingsWithSeller / listingCount;
   const confidence =
     listingCount === 0
@@ -705,7 +968,7 @@ export function analyzeCompetition(input: CompetitionInput): CompetitionResult {
   return {
     nicheId,
     listingCount,
-    sellerCount: sellerTotals.size,
+    sellerCount: allSellerIds.size,
     priceDistribution: priceDistributionResult,
     topProducts,
     topSellers,

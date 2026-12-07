@@ -7,6 +7,12 @@
  *
  * Titles without any tokens (empty or punctuation-only) contribute a similarity
  * of 0 against anything else; the empty set is not treated as "identical".
+ *
+ * Limitation: tokenization is whitespace/punctuation based. Titles in scripts
+ * without word separators (e.g. Chinese) collapse to one token, so distinct
+ * titles may score 0 and repeated review text may surface as a whole-phrase
+ * theme. Similarity and theme detection must not be treated as meaningful for
+ * unsegmented scripts until a segmenter is added.
  */
 
 const TOKEN_SEPARATOR = /[^\p{L}\p{N}]+/u;

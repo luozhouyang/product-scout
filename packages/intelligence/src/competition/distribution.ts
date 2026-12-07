@@ -3,8 +3,9 @@
  *
  * Percentiles use linear interpolation between ordered observations, the same
  * convention as `PERCENTILE.INC` in spreadsheets. The distribution is purely
- * descriptive: it never invents a value when there are no observations, and
- * non-finite inputs (NaN, ±Infinity) are dropped rather than propagated.
+ * descriptive: it never invents a value when there are no observations.
+ * Non-finite inputs (NaN, ±Infinity) and negative prices are treated as data
+ * errors and dropped rather than propagated; zero is a valid price and kept.
  */
 export interface PriceDistribution {
   /** Observed values after filtering and ascending sort. */
@@ -67,7 +68,7 @@ export function percentile(sortedValues: readonly number[], p: number): number |
 
 /** Descriptive price statistics. Empty input yields an all-undefined shape. */
 export function priceDistribution(values: readonly number[]): PriceDistribution {
-  const finite = values.filter((value) => Number.isFinite(value));
+  const finite = values.filter((value) => Number.isFinite(value) && value >= 0);
   const sorted = [...finite].sort((a, b) => a - b);
 
   return {

@@ -45,6 +45,14 @@ describe('priceDistribution', () => {
     expect(distribution.median).toBe(20);
   });
 
+  it('drops negative prices as data errors but keeps zero', () => {
+    const distribution = priceDistribution([-10, 0, 20]);
+
+    expect(distribution.values).toEqual([0, 20]);
+    expect(distribution.min).toBe(0);
+    expect(distribution.median).toBe(10);
+  });
+
   it('handles an odd count using the exact middle value', () => {
     const distribution = priceDistribution([5, 1, 3]);
 

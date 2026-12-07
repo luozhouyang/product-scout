@@ -57,4 +57,10 @@ describe('productSimilarityScore', () => {
   it('ignores case and punctuation differences', () => {
     expect(productSimilarityScore(['RED, dog collar!', 'red dog collar'])).toBe(1);
   });
+
+  it('collapses unsegmented scripts to one token (documented CJK limitation)', () => {
+    // Chinese text has no whitespace, so each title becomes a single token.
+    expect(productSimilarityScore(['狗狗项圈', '猫咪项圈'])).toBe(0);
+    expect(productSimilarityScore(['狗狗项圈', '狗狗项圈'])).toBe(1);
+  });
 });

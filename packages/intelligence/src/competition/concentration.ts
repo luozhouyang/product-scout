@@ -81,6 +81,10 @@ export function computeHhiBreakdown(shares: readonly number[]): HhiBreakdown {
 /**
  * Herfindahl-Hirschman Index on the 0–10,000 scale.
  *
+ * This thin wrapper silently rescales shares whose total is not 1 (review
+ * counts, for example). Callers that need to know whether rescaling happened
+ * must use `computeHhiBreakdown`, which returns that warning.
+ *
  * @throws RangeError when a share is negative or not finite.
  */
 export function computeHhi(shares: readonly number[]): number {
