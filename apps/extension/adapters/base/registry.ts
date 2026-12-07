@@ -35,7 +35,12 @@ export class AdapterRegistry {
     return [...this.adapters.values()];
   }
 
-  /** Returns the adapter that recognizes `url`, ignoring unknown pages. */
+  /**
+   * Returns the adapter that recognizes `url`, ignoring unknown pages.
+   *
+   * Adapters are inspected in registration order, so when two platforms share
+   * a host the first registration wins deterministically.
+   */
   detect(
     url: string,
     document: Document,
@@ -47,6 +52,11 @@ export class AdapterRegistry {
       }
     }
     return undefined;
+  }
+
+  /** Resolves the adapter that can collect `url`, or `undefined` when none can. */
+  resolve(url: string, document: Document): PlatformAdapter | undefined {
+    return this.detect(url, document)?.adapter;
   }
 }
 
