@@ -1,4 +1,5 @@
 import type { CollectAction } from '@product-intelligence/contracts';
+import { canonicalizeUrl } from '@product-intelligence/shared';
 import { browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';
@@ -23,11 +24,12 @@ import {
   type OverlayState,
   type OverlayStatus,
 } from '../ui/content-overlay';
+import { OVERLAY_MESSAGE_TYPE, readOverlayEnvelope } from '../ui/overlay-events';
 
 import '../ui/overlay.css';
 
-/** Envelope forwarded from the background worker to the overlay. */
-export const OVERLAY_MESSAGE_TYPE = 'pi.overlay';
+export { OVERLAY_MESSAGE_TYPE };
+
 /** Command asking the content script to extract the current page. */
 export const COLLECT_MESSAGE_TYPE = 'pi.collect';
 /** Best-effort request for the background worker to focus the desktop app. */
@@ -77,18 +79,6 @@ function parseCollectRequest(message: Record<string, unknown>): CollectRequest |
   };
 }
 
-function readTaskId(
-  envelope: Record<string, unknown>,
-  payload: Record<string, unknown>,
-): string | undefined {
-  const payloadTaskId = payload['taskId'];
-  if (typeof payloadTaskId === 'string' && payloadTaskId.length > 0) {
-    return payloadTaskId;
-  }
-  const correlationId = envelope['correlationId'];
-  return typeof correlationId === 'string' && correlationId.length > 0 ? correlationId : undefined;
-}
-
 export default defineContentScript({
   matches: MATCHES,
   cssInjectionMode: 'ui',
@@ -97,6 +87,7 @@ export default defineContentScript({
     let activeTaskId: string | undefined;
     let activeController: AbortController | null = null;
     let detection: PageDetection | undefined;
+    let unsupportedUrl: string | undefined;
     let status: OverlayStatus = 'idle';
 
     const setOverlay = (patch: Partial<OverlayState>): void => {
@@ -130,6 +121,10 @@ export default defineContentScript({
           },
         }),
     });
+    if (!ctx.isValid) {
+      ui.remove();
+      return;
+    }
     ui.mount();
 
     overlay = ui.mounted;
@@ -143,8 +138,17 @@ export default defineContentScript({
         return;
       }
 
+      // Unsupported pages inside a matched host are re-detected only when the
+      // URL changes; the 250ms mutation observer must not re-run DOM heuristics
+      // for the lifetime of an unsupported tab.
+      const key = canonicalizeUrl(url);
+      if (!force && unsupportedUrl !== undefined && key === unsupportedUrl) {
+        return;
+      }
+
       const next = detectPage(adapterRegistry, url, document);
       detection = next;
+      unsupportedUrl = next === undefined ? key : undefined;
 
       if (next === undefined) {
         setOverlay({
@@ -209,42 +213,37 @@ export default defineContentScript({
         return;
       }
 
-      setOverlay({ status: 'collecting', message: '已继续，等待采集指令' });
+      setOverlay({ message: '已请求继续，等待下一次采集指令' });
     }
 
     function openDesktop(): void {
       void browser.runtime.sendMessage({ type: OPEN_DESKTOP_MESSAGE_TYPE }).catch(() => undefined);
+      // No background handler exists yet (Task 2.4 owns background.ts), so be
+      // explicit instead of leaving the button silently inert.
+      setOverlay({ message: 'Desktop 入口尚不可用，请直接在桌面应用查看结果' });
     }
 
     async function collect(request: CollectRequest): Promise<ExtractionOutcome> {
-      const url = request.url ?? window.location.href;
-      const current = detectPage(adapterRegistry, url, document);
-      if (current === undefined) {
-        const outcome: ExtractionOutcome = {
-          ok: false,
-          errorCode: 'CONNECTOR_UNSUPPORTED',
-          message: `No adapter recognizes ${url}`,
-          retryable: false,
-        };
-        setOverlay({
-          status: 'error',
-          errorCode: outcome.errorCode,
-          message: outcome.message,
-        });
-        return outcome;
-      }
-
+      // Classify the live document, not the requested URL: the background may
+      // have started a navigation whose document has not committed yet.
+      const liveUrl = window.location.href;
+      const current = detectPage(adapterRegistry, liveUrl, document);
       detection = current;
-      activeTaskId = request.taskId ?? activeTaskId;
+      unsupportedUrl = current === undefined ? canonicalizeUrl(liveUrl) : undefined;
+
+      // A later collect must never inherit the previous task's id.
+      activeTaskId = request.taskId;
       activeController?.abort();
       const controller = new AbortController();
       activeController = controller;
 
       setOverlay({
         status: 'collecting',
-        platform: current.page.platform,
-        pageType: current.page.pageType,
-        action: request.action ?? actionForPageType(current.page.pageType),
+        platform: current?.page.platform,
+        pageType: current?.page.pageType,
+        action:
+          request.action ??
+          (current === undefined ? undefined : actionForPageType(current.page.pageType)),
         collectedCount: 0,
         warningCount: 0,
         progress: undefined,
@@ -255,8 +254,8 @@ export default defineContentScript({
       const outcome = await runExtraction({
         registry: adapterRegistry,
         document,
-        url,
-        detection: current,
+        url: request.url ?? liveUrl,
+        ...(current === undefined ? {} : { detection: current }),
         ...(request.action === undefined ? {} : { action: request.action }),
         signal: controller.signal,
       });
@@ -284,60 +283,6 @@ export default defineContentScript({
       return outcome;
     }
 
-    function applyEnvelope(envelope: unknown): void {
-      if (!isRecord(envelope) || typeof envelope['type'] !== 'string') {
-        return;
-      }
-
-      const payload = isRecord(envelope['payload']) ? envelope['payload'] : {};
-      const taskId = readTaskId(envelope, payload);
-      if (taskId !== undefined) {
-        activeTaskId = taskId;
-      }
-
-      const recordsCollected =
-        typeof payload['recordsCollected'] === 'number' ? payload['recordsCollected'] : undefined;
-      const warningCount = Array.isArray(payload['warnings'])
-        ? payload['warnings'].length
-        : undefined;
-      const progress = typeof payload['progress'] === 'number' ? payload['progress'] : undefined;
-      const errorCode = typeof payload['errorCode'] === 'string' ? payload['errorCode'] : undefined;
-
-      switch (envelope['type']) {
-        case 'task.accepted':
-        case 'task.running':
-        case 'task.progress':
-        case 'collect.result':
-          setOverlay({
-            status: 'collecting',
-            ...(recordsCollected === undefined ? {} : { collectedCount: recordsCollected }),
-            ...(warningCount === undefined ? {} : { warningCount }),
-            ...(progress === undefined ? {} : { progress }),
-            ...(errorCode === undefined ? {} : { errorCode }),
-            message: '采集中…',
-          });
-          break;
-        case 'task.paused':
-          setOverlay({ status: 'paused', message: '已暂停' });
-          break;
-        case 'task.completed':
-          setOverlay({ status: 'completed', progress: 1, message: '采集完成' });
-          break;
-        case 'task.cancelled':
-          setOverlay({ status: 'idle', message: '任务已取消' });
-          break;
-        case 'task.failed':
-          setOverlay({
-            status: 'error',
-            ...(errorCode === undefined ? {} : { errorCode }),
-            message: typeof payload['error'] === 'string' ? payload['error'] : '采集失败，请重试',
-          });
-          break;
-        default:
-          break;
-      }
-    }
-
     const listener = async (message: unknown): Promise<ContentMessageResponse> => {
       if (!isRecord(message)) {
         return undefined;
@@ -347,8 +292,14 @@ export default defineContentScript({
         return { ready: true, url: window.location.href };
       }
 
-      if (message['type'] === OVERLAY_MESSAGE_TYPE) {
-        applyEnvelope(message['envelope']);
+      const overlayUpdate = readOverlayEnvelope(message);
+      if (overlayUpdate !== undefined) {
+        if (overlayUpdate.taskId !== undefined) {
+          activeTaskId = overlayUpdate.taskId;
+        }
+        if (Object.keys(overlayUpdate.patch).length > 0) {
+          setOverlay(overlayUpdate.patch);
+        }
         return undefined;
       }
 

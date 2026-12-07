@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { Badge } from '@product-intelligence/ui/components/badge';
@@ -90,14 +90,25 @@ interface ContentOverlayProps {
 
 function ContentOverlay({ state, actions }: ContentOverlayProps) {
   const [minimized, setMinimized] = useState(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const terminal = state.status === 'completed' || state.status === 'error';
 
   // Finished or failed work collapses to a compact row while keeping a way
-  // back to the details.
+  // back to the details. If focus is inside the panel, stay expanded so
+  // auto-collapse cannot drop focus to <body>.
   useEffect(() => {
-    if (terminal) {
-      setMinimized(true);
+    if (!terminal) {
+      return;
     }
+    const card = cardRef.current;
+    if (card !== null) {
+      const root = card.getRootNode();
+      const active = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+      if (active !== null && card.contains(active)) {
+        return;
+      }
+    }
+    setMinimized(true);
   }, [terminal]);
 
   // A new collection always re-opens the panel.
@@ -107,14 +118,30 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
     }
   }, [state.status]);
 
+  const liveSummary = [
+    STATUS_LABEL[state.status],
+    state.platform === undefined ? undefined : state.platform,
+    state.pageType === undefined ? undefined : state.pageType,
+    `已采集 ${state.collectedCount} 条`,
+    `警告 ${state.warningCount} 条`,
+    state.message,
+    state.errorCode === undefined ? undefined : `错误码 ${state.errorCode}`,
+  ]
+    .filter((part): part is string => part !== undefined)
+    .join('，');
+
   if (minimized) {
     return (
       <Card
+        ref={cardRef}
         size="sm"
-        role="status"
-        aria-live="polite"
+        role="region"
+        aria-label="Product Intelligence 采集状态"
         className="pointer-events-auto w-80 max-w-[calc(100vw-2rem)] border border-border bg-background/95 py-2 shadow-lg backdrop-blur"
       >
+        <p className="sr-only" aria-live="polite">
+          {liveSummary}
+        </p>
         <div className="flex items-center gap-2 px-3">
           <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[state.status])} />
           <span className="truncate text-xs font-medium">Product Intelligence</span>
@@ -148,10 +175,14 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
 
   return (
     <Card
-      role="status"
-      aria-live="polite"
+      ref={cardRef}
+      role="region"
+      aria-label="Product Intelligence 采集状态"
       className="pointer-events-auto w-80 max-w-[calc(100vw-2rem)] gap-3 border border-border bg-background/95 py-3 shadow-xl backdrop-blur"
     >
+      <p className="sr-only" aria-live="polite">
+        {liveSummary}
+      </p>
       <CardHeader className="flex flex-row items-center gap-2 px-3">
         <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[state.status])} />
         <CardTitle className="text-sm">Product Intelligence</CardTitle>

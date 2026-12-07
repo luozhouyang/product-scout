@@ -20,25 +20,76 @@ const ACTIONS_BY_PAGE_TYPE: Record<PageType, CollectAction | undefined> = {
   unknown: undefined,
 };
 
-const ETSY_TARGETS: Partial<Record<PageType, string>> = {
-  search: etsySelectors.searchResult.item,
-  listing: etsySelectors.listing.title.selector,
-  seller: etsySelectors.shop.name.selector,
-  reviews: etsySelectors.reviews.item,
+/**
+ * Readiness landmarks per platform/page type.
+ *
+ * The list deliberately contains the page's container/empty-state markers as
+ * well as the adapter's item selectors. A search with zero results (or a
+ * listing with no reviews) renders the container but no items; gating only on
+ * an item would wait 15s and report a false `EXTRACTION_FAILED` for a valid
+ * empty extraction.
+ */
+const ETSY_TARGETS: Partial<Record<PageType, readonly string[]>> = {
+  search: [
+    etsySelectors.searchResult.item,
+    '[data-search-results]',
+    '[data-listing-id]',
+    '.v2-listing-card',
+    '[data-empty-state]',
+    '#content',
+    'main',
+  ],
+  listing: [
+    etsySelectors.listing.title.selector,
+    '[data-buy-box-region="price"]',
+    '[data-empty-state]',
+    '#content',
+    'main',
+  ],
+  seller: [
+    etsySelectors.shop.name.selector,
+    '[data-shop-name]',
+    '[data-empty-state]',
+    '#content',
+    'main',
+  ],
+  reviews: [
+    etsySelectors.reviews.item,
+    '[data-reviews-list]',
+    '[data-review-id]',
+    '[data-empty-state]',
+    '#content',
+    'main',
+  ],
 };
 
-const TEMU_TARGETS: Partial<Record<PageType, string | readonly string[]>> = {
-  search: TEMU_SELECTORS.search.resultCards,
-  listing: TEMU_SELECTORS.product.title,
-  seller: TEMU_SELECTORS.product.sellerName,
-  reviews: TEMU_SELECTORS.reviews.cards,
+const TEMU_TARGETS: Partial<Record<PageType, readonly string[]>> = {
+  search: [
+    ...TEMU_SELECTORS.search.resultCards,
+    '[class*="search-result"]',
+    '[class*="empty"]',
+    '#main',
+    'main',
+  ],
+  listing: [
+    ...TEMU_SELECTORS.product.title,
+    '[data-empty-state]',
+    '[class*="empty"]',
+    '#main',
+    'main',
+  ],
+  seller: [
+    ...TEMU_SELECTORS.product.sellerName,
+    '[data-empty-state]',
+    '[class*="empty"]',
+    '#main',
+    'main',
+  ],
+  reviews: [...TEMU_SELECTORS.reviews.cards, '[class*="empty"]', '#main', 'main'],
 };
 
-function candidatesFor(selector: string | readonly string[] | undefined): string[] {
-  if (selector === undefined) {
-    return [];
-  }
-  return typeof selector === 'string' ? [selector] : [...selector];
+function candidatesFor(selectors: readonly string[] | undefined): string[] {
+  return selectors === undefined ? [] : [...selectors];
 }
 
 /** Classifies the current page through the adapters, not a URL allow-list. */

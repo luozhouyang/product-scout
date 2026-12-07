@@ -1,7 +1,0 @@
-@import '@product-intelligence/ui/globals.css';
-
-/* Content-script-only stylesheet. It must stay separate from the popup/options
-   bundle so WXT emits it as `content-scripts/content.css` for shadow-root
-   injection. */
-@source '../../ui/**/*.{ts,tsx}';
-@source '../../entrypoints/content.ts';

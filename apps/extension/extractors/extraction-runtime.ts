@@ -1,12 +1,12 @@
 import type { CollectAction } from '@product-intelligence/contracts';
-import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
+import {
+  AppError,
+  canonicalizeUrl,
+  isAppError,
+  type AppErrorCode,
+} from '@product-intelligence/shared';
 
-import type {
-  ExtractionResult,
-  PageContext,
-  PageType,
-  PlatformAdapter,
-} from '../adapters/base/adapter';
+import type { ExtractionResult, PageContext, PlatformAdapter } from '../adapters/base/adapter';
 import type { AdapterRegistry } from '../adapters/base/registry';
 import { actionForPageType, requiredSelectors, type PageDetection } from './page-detector';
 import { waitForElements } from './page-observer';
@@ -14,13 +14,39 @@ import { waitForElements } from './page-observer';
 /** Terminal outcome of one adapter extraction, success or typed failure. */
 export type ExtractionOutcome = ExtractionSuccess | ExtractionFailure;
 
+/**
+ * Wire shape returned by the content script for `pi.collect`.
+ *
+ * Exported so the background's page runner (`toPageResult`) can consume the
+ * same type instead of re-deriving it from untyped records.
+ */
+export type CollectPageResponse = ExtractionOutcome;
+
 export interface ExtractionSuccess {
   ok: true;
   adapter: PlatformAdapter;
   page: PageContext;
   action: CollectAction;
   result: ExtractionResult<unknown>;
+  /** The URL of the document that was actually read. */
+  pageUrl: string;
   durationMs: number;
+}
+
+/**
+ * Empty-result envelope carried with failures.
+ *
+ * Task 2.4's `toPageResult` reads `result`/`data`; including an empty result
+ * keeps the failure consumable while `ok`/`errorCode` preserve the real error
+ * classification.
+ */
+export interface ExtractionFailureResult {
+  data: unknown[];
+  records: unknown[];
+  warnings: string[];
+  sourceUrl: string;
+  extractedAt: string;
+  completeness: number;
 }
 
 export interface ExtractionFailure {
@@ -28,6 +54,9 @@ export interface ExtractionFailure {
   errorCode: AppErrorCode;
   message: string;
   retryable: boolean;
+  /** The URL of the document that was actually read. */
+  pageUrl: string;
+  result: ExtractionFailureResult;
 }
 
 export interface ExtractionRuntimeOptions {
@@ -51,18 +80,46 @@ const DEFAULT_EXTRACTION_TIMEOUT_MS = 30_000;
 
 type ExtractionMethod = (document: Document) => Promise<ExtractionResult<unknown>>;
 
-function failure(errorCode: AppErrorCode, message: string, retryable = false): ExtractionFailure {
-  return { ok: false, errorCode, message, retryable };
+function failure(
+  errorCode: AppErrorCode,
+  message: string,
+  retryable: boolean,
+  pageUrl: string,
+  extractedAt: string,
+): ExtractionFailure {
+  return {
+    ok: false,
+    errorCode,
+    message,
+    retryable,
+    pageUrl,
+    // Keep the failure consumable by the background page runner, which reads
+    // `result`/`data`; `ok`/`errorCode` carry the real classification.
+    result: {
+      data: [],
+      records: [],
+      warnings: [],
+      sourceUrl: pageUrl,
+      extractedAt,
+      completeness: 0,
+    },
+  };
 }
 
-function toFailure(error: unknown): ExtractionFailure {
+function toFailure(error: unknown, pageUrl: string, extractedAt: string): ExtractionFailure {
   if (isAppError(error)) {
-    return failure(error.code, error.message, error.retryable);
+    return failure(error.code, error.message, error.retryable, pageUrl, extractedAt);
   }
   if (error instanceof DOMException && error.name === 'AbortError') {
-    return failure('TASK_CANCELLED', 'Extraction was cancelled', true);
+    return failure('TASK_CANCELLED', 'Extraction was cancelled', true, pageUrl, extractedAt);
   }
-  return failure('EXTRACTION_FAILED', error instanceof Error ? error.message : String(error), true);
+  return failure(
+    'EXTRACTION_FAILED',
+    error instanceof Error ? error.message : String(error),
+    true,
+    pageUrl,
+    extractedAt,
+  );
 }
 
 /**
@@ -86,7 +143,13 @@ function methodFor(adapter: PlatformAdapter, action: CollectAction): ExtractionM
   }
 }
 
-/** Runs one adapter call with a timeout and abort support. */
+/**
+ * Runs one adapter call with a timeout and abort support.
+ *
+ * The adapter promise itself cannot be force-cancelled once it starts; the
+ * contract is that adapters are read-only DOM readers, so abandoning the
+ * promise after a timeout is harmless and leaves no observers behind.
+ */
 function withTimeout<T>(
   run: () => Promise<T>,
   timeoutMs: number,
@@ -158,11 +221,33 @@ function withTimeout<T>(
  * typed failure for the overlay/task engine to surface.
  */
 export async function runExtraction(options: ExtractionRuntimeOptions): Promise<ExtractionOutcome> {
-  const url = options.url ?? options.document.URL;
-  const detection = options.detection ?? options.registry.detect(url, options.document);
+  const pageUrl = options.document.URL;
+  const url = options.url ?? pageUrl;
+  const extractedAt = new Date().toISOString();
+
+  // A tab navigation may be committed in the browser while the old document
+  // is still live. Extracting the old DOM under the new page's classification
+  // would attribute records to the wrong page, so mismatches fail retryably.
+  if (canonicalizeUrl(url) !== canonicalizeUrl(pageUrl)) {
+    return failure(
+      'EXTRACTION_FAILED',
+      `Collect request URL ${url} does not match the live document ${pageUrl}`,
+      true,
+      pageUrl,
+      extractedAt,
+    );
+  }
+
+  const detection = options.detection ?? options.registry.detect(pageUrl, options.document);
 
   if (detection === undefined) {
-    return failure('CONNECTOR_UNSUPPORTED', `No adapter recognizes ${url}`);
+    return failure(
+      'CONNECTOR_UNSUPPORTED',
+      `No adapter recognizes ${pageUrl}`,
+      false,
+      pageUrl,
+      extractedAt,
+    );
   }
 
   const action = options.action ?? actionForPageType(detection.page.pageType);
@@ -171,16 +256,24 @@ export async function runExtraction(options: ExtractionRuntimeOptions): Promise<
       'EXTRACTION_FAILED',
       `The ${detection.page.pageType} page has no collectable action`,
       false,
+      pageUrl,
+      extractedAt,
     );
   }
 
   const method = methodFor(detection.adapter, action);
   if (method === undefined) {
-    return failure('NOT_IMPLEMENTED', `${detection.adapter.platform} does not implement ${action}`);
+    return failure(
+      'NOT_IMPLEMENTED',
+      `${detection.adapter.platform} does not implement ${action}`,
+      false,
+      pageUrl,
+      extractedAt,
+    );
   }
 
   if (options.signal?.aborted === true) {
-    return failure('TASK_CANCELLED', 'Extraction was cancelled', true);
+    return failure('TASK_CANCELLED', 'Extraction was cancelled', true, pageUrl, extractedAt);
   }
 
   try {
@@ -204,9 +297,10 @@ export async function runExtraction(options: ExtractionRuntimeOptions): Promise<
       page: detection.page,
       action,
       result,
+      pageUrl,
       durationMs: Date.now() - startedAt,
     };
   } catch (error) {
-    return toFailure(error);
+    return toFailure(error, pageUrl, extractedAt);
   }
 }
