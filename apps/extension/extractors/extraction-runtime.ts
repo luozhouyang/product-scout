@@ -1,15 +1,11 @@
 import type { CollectAction } from '@product-intelligence/contracts';
-import {
-  AppError,
-  canonicalizeUrl,
-  isAppError,
-  type AppErrorCode,
-} from '@product-intelligence/shared';
+import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
 
 import type { ExtractionResult, PageContext, PlatformAdapter } from '../adapters/base/adapter';
 import type { AdapterRegistry } from '../adapters/base/registry';
 import { actionForPageType, requiredSelectors, type PageDetection } from './page-detector';
 import { waitForElements } from './page-observer';
+import { isSameDocumentTarget } from './url-match';
 
 /** Terminal outcome of one adapter extraction, success or typed failure. */
 export type ExtractionOutcome = ExtractionSuccess | ExtractionFailure;
@@ -227,8 +223,10 @@ export async function runExtraction(options: ExtractionRuntimeOptions): Promise<
 
   // A tab navigation may be committed in the browser while the old document
   // is still live. Extracting the old DOM under the new page's classification
-  // would attribute records to the wrong page, so mismatches fail retryably.
-  if (canonicalizeUrl(url) !== canonicalizeUrl(pageUrl)) {
+  // would attribute records to the wrong page, so incompatible documents fail
+  // retryably. Benign redirects (extra query params, tracking rewrites) are
+  // accepted, matching the background's navigation target check.
+  if (!isSameDocumentTarget(url, pageUrl)) {
     return failure(
       'EXTRACTION_FAILED',
       `Collect request URL ${url} does not match the live document ${pageUrl}`,

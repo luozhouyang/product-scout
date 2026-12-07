@@ -21,75 +21,108 @@ const ACTIONS_BY_PAGE_TYPE: Record<PageType, CollectAction | undefined> = {
 };
 
 /**
- * Readiness landmarks per platform/page type.
+ * Readiness gate per platform/page type.
  *
- * The list deliberately contains the page's container/empty-state markers as
- * well as the adapter's item selectors. A search with zero results (or a
- * listing with no reviews) renders the container but no items; gating only on
- * an item would wait 15s and report a false `EXTRACTION_FAILED` for a valid
- * empty extraction.
+ * The positive set contains only real content (adapter item/detail selectors)
+ * or explicit empty/error markers. Generic page shells (`main`, `#content`,
+ * `#main`) are deliberately excluded: matching them would let a not-yet-
+ * hydrated page be extracted as a silent empty success. A shell-only page keeps
+ * waiting until items or an explicit empty state renders.
  */
-const ETSY_TARGETS: Partial<Record<PageType, readonly string[]>> = {
-  search: [
-    etsySelectors.searchResult.item,
-    '[data-search-results]',
-    '[data-listing-id]',
-    '.v2-listing-card',
-    '[data-empty-state]',
-    '#content',
-    'main',
-  ],
+const ETSY_CONTENT: Partial<Record<PageType, readonly string[]>> = {
+  search: [etsySelectors.searchResult.item],
   listing: [
-    etsySelectors.listing.title.selector,
+    'h1[data-buy-box-listing-title]',
+    'h1.wt-text-body-01',
     '[data-buy-box-region="price"]',
-    '[data-empty-state]',
-    '#content',
-    'main',
+    '[data-listing-id]',
   ],
   seller: [
-    etsySelectors.shop.name.selector,
+    'h1.wt-text-heading-01',
     '[data-shop-name]',
-    '[data-empty-state]',
-    '#content',
-    'main',
+    '[data-shop-country]',
+    '[data-listing-count]',
   ],
   reviews: [
-    etsySelectors.reviews.item,
-    '[data-reviews-list]',
+    '[data-reviews-list] li[data-review-id]',
+    'ul.reviews-list li.review',
     '[data-review-id]',
-    '[data-empty-state]',
-    '#content',
-    'main',
   ],
 };
 
-const TEMU_TARGETS: Partial<Record<PageType, readonly string[]>> = {
-  search: [
-    ...TEMU_SELECTORS.search.resultCards,
-    '[class*="search-result"]',
-    '[class*="empty"]',
-    '#main',
-    'main',
-  ],
+const TEMU_CONTENT: Partial<Record<PageType, readonly string[]>> = {
+  search: [...TEMU_SELECTORS.search.resultCards],
   listing: [
-    ...TEMU_SELECTORS.product.title,
-    '[data-empty-state]',
-    '[class*="empty"]',
-    '#main',
-    'main',
+    '[data-testid="product-title"]',
+    '[data-testid="product-name"]',
+    '[data-testid="product-price"]',
+    '[data-price]',
+    '[class*="product-title"]',
+    '[class*="product-name"]',
   ],
-  seller: [
-    ...TEMU_SELECTORS.product.sellerName,
-    '[data-empty-state]',
-    '[class*="empty"]',
-    '#main',
-    'main',
-  ],
-  reviews: [...TEMU_SELECTORS.reviews.cards, '[class*="empty"]', '#main', 'main'],
+  seller: ['[data-seller-name]', '[class*="seller-name"]', 'a[href*="/store/"]'],
+  reviews: [...TEMU_SELECTORS.reviews.cards],
 };
+
+/** Explicit "the page rendered and has nothing to collect" markers. */
+const EMPTY_STATE_SELECTORS: readonly string[] = [
+  '[data-empty-state]',
+  '[data-empty-results]',
+  '[data-testid="empty-state"]',
+  '[data-testid="no-results"]',
+  '[data-testid*="empty"]',
+  '[data-testid*="no-result"]',
+  '[class*="empty-state"]',
+  '[class*="no-results"]',
+  '[class*="no-result"]',
+  '[aria-label*="no results" i]',
+  '[aria-label*="no items" i]',
+];
+
+/** Explicit rendered-error markers; the adapter then produces the typed error. */
+const ERROR_STATE_SELECTORS: readonly string[] = [
+  '[data-error-code]',
+  '[data-testid*="error"]',
+  '[class*="error-page"]',
+  '[class*="blocked-page"]',
+];
 
 function candidatesFor(selectors: readonly string[] | undefined): string[] {
   return selectors === undefined ? [] : [...selectors];
+}
+
+function contentSelectors(platform: string, pageType: PageType): string[] {
+  if (pageType === 'unknown') {
+    return [];
+  }
+  switch (platform) {
+    case 'etsy':
+      return candidatesFor(ETSY_CONTENT[pageType]);
+    case 'temu':
+      return candidatesFor(TEMU_CONTENT[pageType]);
+    default:
+      return [];
+  }
+}
+
+/**
+ * Returns the selectors that prove a page has rendered its content.
+ *
+ * A ready page either contains adapter-collectable content or an explicit
+ * empty/error state. This makes zero-result searches and listings with no
+ * reviews valid empty extractions without accepting a bare page shell.
+ */
+export function requiredSelectors(platform: string, pageType: PageType): string[] {
+  if (pageType === 'unknown') {
+    return [];
+  }
+  return [
+    ...new Set([
+      ...contentSelectors(platform, pageType),
+      ...EMPTY_STATE_SELECTORS,
+      ...ERROR_STATE_SELECTORS,
+    ]),
+  ];
 }
 
 /** Classifies the current page through the adapters, not a URL allow-list. */
@@ -104,24 +137,6 @@ export function detectPage(
 /** Maps a detected page type to the adapter method that collects it. */
 export function actionForPageType(pageType: PageType): CollectAction | undefined {
   return ACTIONS_BY_PAGE_TYPE[pageType];
-}
-
-/**
- * Returns the selectors a platform renders once its content is ready.
- *
- * Readiness is page-type specific: a search page is ready when result cards
- * exist, while a listing page is ready when its title exists. The runtime uses
- * these selectors only to wait for a render; it never writes to the page.
- */
-export function requiredSelectors(platform: string, pageType: PageType): string[] {
-  switch (platform) {
-    case 'etsy':
-      return candidatesFor(ETSY_TARGETS[pageType]);
-    case 'temu':
-      return candidatesFor(TEMU_TARGETS[pageType]);
-    default:
-      return [];
-  }
 }
 
 export interface DocumentReadyOptions {
