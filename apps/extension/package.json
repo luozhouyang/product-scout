@@ -1,0 +1,36 @@
+{
+  "name": "@product-intelligence/extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "test": "vp test",
+    "prepare:types": "wxt prepare"
+  },
+  "dependencies": {
+    "@product-intelligence/contracts": "workspace:*",
+    "@product-intelligence/shared": "workspace:*",
+    "@product-intelligence/ui": "workspace:*",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "catalog:",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@wxt-dev/module-react": "^1.2.2",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.0.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:",
+    "wxt": "^0.21.5"
+  }
+}
