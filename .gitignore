@@ -37,5 +37,8 @@ coverage
 *.sln
 *.sw?
 
+# Local design and implementation docs
+docs/
+
 # AI agent worktrees
 .claude/worktrees/
