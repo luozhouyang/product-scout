@@ -129,8 +129,8 @@ function PlatformRow({
       <CardContent className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-md text-sm text-muted-foreground">
           {platform.enabled
-            ? 'Collection and research requests may include this marketplace.'
-            : 'This marketplace is hidden from collection and research requests.'}
+            ? 'Allowed to be requested by collection and research runs. This is local configuration, not a guarantee: requests can still fail and unsupported capabilities stay unsupported.'
+            : 'Not requested by collection and research runs. Enable it to allow requests; unsupported capabilities stay unsupported either way.'}
         </p>
         <Button
           size="sm"
@@ -152,11 +152,15 @@ function PlatformRow({
 
 export function PlatformSettings() {
   const { data, error, isLoading, refetch } = useIpcQuery('platforms.list');
-  const [pendingId, setPendingId] = useState<string | undefined>(undefined);
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<ActionError | undefined>(undefined);
 
   const toggle = (platform: Platform): void => {
-    setPendingId(platform.id);
+    setPendingIds((current) => {
+      const next = new Set(current);
+      next.add(platform.id);
+      return next;
+    });
     setActionError(undefined);
     void (async () => {
       try {
@@ -168,7 +172,11 @@ export function PlatformSettings() {
       } catch (caught) {
         setActionError(toActionError(caught));
       } finally {
-        setPendingId(undefined);
+        setPendingIds((current) => {
+          const next = new Set(current);
+          next.delete(platform.id);
+          return next;
+        });
       }
     })();
   };
@@ -179,7 +187,7 @@ export function PlatformSettings() {
     <PageShell>
       <PageHeader
         title="Platforms"
-        description="Choose which marketplaces this workspace may collect from. The list is stored locally."
+        description="Choose which marketplaces this workspace may request during collection and research. The list is stored locally."
         actions={
           data === undefined ? null : (
             <Badge variant="outline">
@@ -226,7 +234,7 @@ export function PlatformSettings() {
             <PlatformRow
               key={platform.id}
               platform={platform}
-              pending={pendingId === platform.id}
+              pending={pendingIds.has(platform.id)}
               onToggle={toggle}
             />
           ))}

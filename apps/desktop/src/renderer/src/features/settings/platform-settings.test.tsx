@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,6 +38,14 @@ function mockPlatforms(
   return { refetch };
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   useIpcQueryMock.mockReset();
   invokeIpcMock.mockReset();
@@ -58,6 +66,12 @@ describe('PlatformSettings', () => {
     expect(screen.getByText('1 of 2 enabled')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disable Etsy' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enable Temu' })).toBeInTheDocument();
+    expect(
+      within(status).getByText(/Allowed to be requested by collection and research/),
+    ).toBeInTheDocument();
+    expect(
+      within(status).getByText(/Not requested by collection and research/),
+    ).toBeInTheDocument();
 
     expect(screen.getByText('Connector capability matrix')).toBeInTheDocument();
     expect(screen.getByText('Seller detail')).toBeInTheDocument();
@@ -139,5 +153,78 @@ describe('PlatformSettings', () => {
 
     expect(await screen.findByText('DATABASE_ERROR')).toBeInTheDocument();
     expect(screen.getByText('Unable to update the platform')).toBeInTheDocument();
+  });
+
+  it('tracks pending state per platform while two toggles run concurrently', async () => {
+    const { refetch } = mockPlatforms(PLATFORMS);
+    const etsy = deferred<unknown>();
+    const temu = deferred<unknown>();
+    invokeIpcMock.mockImplementation((channel: string, payload: { id: string }) => {
+      expect(channel).toBe('platforms.setEnabled');
+      return payload.id === 'etsy' ? etsy.promise : temu.promise;
+    });
+
+    render(<PlatformSettings />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Disable Etsy' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Temu' }));
+
+    // Both rows are pending independently, not just the last one clicked.
+    let pendingButtons = screen.getAllByRole('button', { name: 'Updating…' });
+    expect(pendingButtons).toHaveLength(2);
+    expect(pendingButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+
+    expect(invokeIpcMock).toHaveBeenCalledWith('platforms.setEnabled', {
+      id: 'etsy',
+      enabled: false,
+    });
+    expect(invokeIpcMock).toHaveBeenCalledWith('platforms.setEnabled', {
+      id: 'temu',
+      enabled: true,
+    });
+
+    // Finishing Etsy must not clear Temu's pending state.
+    await act(async () => {
+      etsy.resolve({});
+    });
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Updating…' })).toHaveLength(1),
+    );
+    expect(screen.getByRole('button', { name: 'Updating…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Disable Etsy' })).toBeEnabled();
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      temu.resolve({});
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Updating…' })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'Enable Temu' })).toBeEnabled();
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears a previous action error when a new toggle starts', async () => {
+    mockPlatforms(PLATFORMS);
+    invokeIpcMock.mockRejectedValueOnce({
+      code: 'DATABASE_ERROR',
+      message: 'Unable to update the platform',
+    });
+
+    render(<PlatformSettings />);
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Temu' }));
+    expect(await screen.findByText('DATABASE_ERROR')).toBeInTheDocument();
+
+    const second = deferred<unknown>();
+    invokeIpcMock.mockImplementationOnce(() => second.promise);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Disable Etsy' }));
+
+    expect(screen.queryByText('DATABASE_ERROR')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Updating…' })).toBeDisabled();
+
+    await act(async () => {
+      second.resolve({});
+    });
   });
 });
