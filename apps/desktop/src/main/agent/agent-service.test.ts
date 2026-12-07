@@ -1,0 +1,492 @@
+import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import type {
+  AgentChatStartInput,
+  AgentMessage,
+  AgentSession,
+  AgentToolCall,
+} from '@product-intelligence/contracts';
+import { createResearchAgent } from '@product-intelligence/agent-runtime';
+import { jsonSchema, simulateReadableStream, tool } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  AgentService,
+  type AgentRepositoryPort,
+  type AgentServiceOptions,
+  type StreamSender,
+} from './agent-service.ts';
+import { AgentStreamRegistry } from './stream-registry.ts';
+
+const NOW = '2026-12-07T00:00:00.000Z';
+
+interface FakeRepository extends AgentRepositoryPort {
+  readonly sessions: Map<string, AgentSession>;
+  readonly messages: AgentMessage[];
+  readonly toolCalls: AgentToolCall[];
+  readonly toolCallHistory: AgentToolCall[];
+}
+
+function createRepository(): FakeRepository {
+  const sessions = new Map<string, AgentSession>();
+  const messages: AgentMessage[] = [];
+  const toolCalls: AgentToolCall[] = [];
+  const toolCallHistory: AgentToolCall[] = [];
+
+  return {
+    sessions,
+    messages,
+    toolCalls,
+    toolCallHistory,
+    saveSession: vi.fn((session: AgentSession) => {
+      sessions.set(session.id, session);
+    }),
+    getSession: vi.fn((sessionId: string) => sessions.get(sessionId)),
+    listSessions: vi.fn(() => [...sessions.values()]),
+    saveMessage: vi.fn((message: AgentMessage) => {
+      messages.push(message);
+    }),
+    listMessages: vi.fn((sessionId: string) =>
+      messages.filter((message) => message.sessionId === sessionId),
+    ),
+    saveToolCall: vi.fn((call: AgentToolCall) => {
+      toolCallHistory.push(call);
+      const index = toolCalls.findIndex((existing) => existing.id === call.id);
+      if (index === -1) {
+        toolCalls.push(call);
+      } else {
+        toolCalls[index] = call;
+      }
+    }),
+  };
+}
+
+interface RecordingSender extends StreamSender {
+  readonly payloads: Array<Record<string, unknown>>;
+}
+
+function recordingSender(): RecordingSender {
+  const payloads: Array<Record<string, unknown>> = [];
+  return {
+    payloads,
+    send(channel, payload) {
+      expect(channel).toBe('agent.stream');
+      payloads.push(payload as Record<string, unknown>);
+    },
+  };
+}
+
+function startInput(overrides: Partial<AgentChatStartInput> = {}): AgentChatStartInput {
+  return {
+    sessionId: 's1',
+    messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+    trigger: 'submit-message',
+    ...overrides,
+  };
+}
+
+function createService(
+  repository: FakeRepository,
+  overrides: {
+    createModel: AgentServiceOptions['createModel'];
+    createAgent: AgentServiceOptions['createAgent'];
+    createId?: () => string;
+  },
+): AgentService {
+  const { createId = () => 'run-1', ...rest } = overrides;
+  return new AgentService({
+    repository,
+    streams: new AgentStreamRegistry(),
+    now: () => NOW,
+    createId,
+    ...rest,
+  });
+}
+
+function streamStart(): LanguageModelV4StreamPart {
+  return { type: 'stream-start', warnings: [] };
+}
+
+function textStart(id = 't1'): LanguageModelV4StreamPart {
+  return { type: 'text-start', id };
+}
+
+function textDelta(delta: string, id = 't1'): LanguageModelV4StreamPart {
+  return { type: 'text-delta', id, delta };
+}
+
+function textEnd(id = 't1'): LanguageModelV4StreamPart {
+  return { type: 'text-end', id };
+}
+
+function finish(unified: 'stop' | 'tool-calls' = 'stop'): LanguageModelV4StreamPart {
+  return {
+    type: 'finish',
+    finishReason: { unified, raw: undefined },
+    usage: {
+      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 1, text: 1, reasoning: undefined },
+    },
+  };
+}
+
+function toolCallChunks(): LanguageModelV4StreamPart[] {
+  return [
+    streamStart(),
+    { type: 'tool-input-start', id: 'call-1', toolName: 'lookup' },
+    { type: 'tool-input-delta', id: 'call-1', delta: '{"query":"widget"}' },
+    { type: 'tool-input-end', id: 'call-1' },
+    {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      input: '{"query":"widget"}',
+    },
+    finish('tool-calls'),
+  ];
+}
+
+function textChunks(text: string): LanguageModelV4StreamPart[] {
+  return [streamStart(), textStart(), textDelta(text), textEnd(), finish()];
+}
+
+function streamModel(chunks: LanguageModelV4StreamPart[]): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
+  });
+}
+
+function sequenceModel(responses: LanguageModelV4StreamPart[][]): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doStream: responses.map((chunks) => ({
+      stream: simulateReadableStream({ chunks }),
+    })),
+  });
+}
+
+/**
+ * A model whose stream stays open until aborted. Used for cancel/reconnect
+ * tests that must observe a run while it is still active.
+ */
+function controlledModel(): MockLanguageModelV4 {
+  const stream = new ReadableStream<LanguageModelV4StreamPart>({
+    start() {
+      // Intentionally never enqueues: the run stays active until aborted.
+    },
+  });
+  return new MockLanguageModelV4({ doStream: async () => ({ stream }) });
+}
+
+function agentFor(model: MockLanguageModelV4, tools = {}) {
+  return createResearchAgent({
+    model,
+    tools,
+    instructions: 'test instructions',
+  });
+}
+
+const lookupTool = {
+  lookup: tool({
+    description: 'Looks something up',
+    inputSchema: jsonSchema<{ query: string }>({
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+      additionalProperties: false,
+    }),
+    execute: async (input) => ({ echo: input.query }),
+  }),
+};
+
+describe('AgentService streaming', () => {
+  it('streams a text reply and persists the final message', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(startInput(), sender);
+
+    expect(runId).toBe('run-1');
+    await vi.waitFor(() => {
+      expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
+        'Hello',
+      );
+    });
+
+    expect(repository.messages.find((message) => message.role === 'user')?.content).toBe('hi');
+    expect(repository.sessions.get('s1')?.status).toBe('completed');
+    expect(repository.sessions.get('s1')?.goal).toBe('hi');
+
+    expect(sender.payloads[0]).toMatchObject({
+      runId: 'run-1',
+      seq: 0,
+      chunk: { type: 'start' },
+    });
+    const deltas = sender.payloads
+      .map((payload) => payload['chunk'] as { type: string })
+      .filter((chunk) => chunk.type === 'text-delta');
+    expect(deltas).toHaveLength(1);
+  });
+
+  it('persists a tool call through running → succeeded with output and no evidence', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([toolCallChunks(), textChunks('done')]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls).toHaveLength(1);
+      expect(repository.toolCalls[0]).toMatchObject({
+        id: 'call-1',
+        tool: 'lookup',
+        status: 'succeeded',
+        output: { echo: 'widget' },
+        evidenceIds: [],
+      });
+    });
+
+    const running = repository.toolCallHistory.find((call) => call.status === 'running');
+    expect(running).toMatchObject({ id: 'call-1', tool: 'lookup', input: { query: 'widget' } });
+    expect(running?.startedAt).toBe(NOW);
+    expect(repository.toolCalls[0]?.completedAt).toBe(NOW);
+    expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
+      'done',
+    );
+  });
+
+  it('persists a failed tool call and redacts its error text', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([toolCallChunks(), textChunks('done')]);
+    const failingLookup = {
+      lookup: tool({
+        description: 'Always fails',
+        inputSchema: jsonSchema<{ query: string }>({
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+        }),
+        execute: async (input: { query: string }): Promise<{ ok: boolean }> => {
+          void input.query;
+          throw new Error('lookup blew up with sk-live-abcdef123456');
+        },
+      }),
+    };
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, failingLookup),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('failed');
+    });
+
+    const failed = repository.toolCalls[0];
+    expect(failed?.error).toContain('lookup blew up');
+    expect(failed?.error).not.toContain('sk-live-abcdef123456');
+    expect(failed?.error).toContain('[REDACTED]');
+    expect(failed?.completedAt).toBe(NOW);
+    expect(failed?.evidenceIds).toEqual([]);
+  });
+});
+
+describe('AgentService cancel and reconnect', () => {
+  it('cancels the active run and reports unknown runs as not cancelled', async () => {
+    const repository = createRepository();
+    const model = controlledModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(startInput(), sender);
+    await vi.waitFor(() => expect(sender.payloads.length).toBeGreaterThan(0));
+
+    await expect(service.cancel({ sessionId: 's1', runId })).resolves.toEqual({
+      cancelled: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('cancelled');
+    });
+
+    await expect(service.cancel({ sessionId: 's1', runId: 'missing' })).resolves.toEqual({
+      cancelled: false,
+    });
+    await expect(service.cancel({ sessionId: 'other', runId })).resolves.toEqual({
+      cancelled: false,
+    });
+  });
+
+  it('replays chunks for the active session and returns an empty list otherwise', async () => {
+    const repository = createRepository();
+    const model = controlledModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(startInput(), sender);
+    await vi.waitFor(() => expect(sender.payloads.length).toBeGreaterThan(0));
+
+    const replay = service.reconnect({ sessionId: 's1' });
+    expect(replay.runId).toBe(runId);
+    expect(replay.chunks.length).toBeGreaterThan(0);
+    expect(replay.chunks[0]).toMatchObject({ type: 'start' });
+    expect(replay.chunks).toEqual(
+      sender.payloads.map((payload) => payload['chunk'] as Record<string, unknown>),
+    );
+
+    expect(service.reconnect({ sessionId: 'unknown' })).toEqual({ chunks: [] });
+
+    await service.cancel({ sessionId: 's1', runId });
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('cancelled');
+    });
+    expect(service.reconnect({ sessionId: 's1' })).toEqual({ chunks: [] });
+  });
+});
+
+describe('AgentService guards and errors', () => {
+  it('allows only one active run per session', async () => {
+    const repository = createRepository();
+    const model = controlledModel();
+    const createId = vi
+      .fn<() => string>()
+      .mockReturnValueOnce('run-1')
+      .mockReturnValueOnce('run-2');
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+      createId,
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(startInput(), sender);
+    await vi.waitFor(() => expect(sender.payloads.length).toBeGreaterThan(0));
+
+    await expect(service.startChat(startInput(), recordingSender())).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'A research run is already active for this session',
+    });
+
+    await service.cancel({ sessionId: 's1', runId });
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('cancelled');
+    });
+  });
+
+  it('redacts a secret from a thrown model error', async () => {
+    const repository = createRepository();
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('Upstream 401: invalid key sk-live-abcdef123456');
+      },
+    });
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      const error = sender.payloads
+        .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+        .find((chunk) => chunk.type === 'error');
+      expect(error?.errorText).toContain('[REDACTED]');
+    });
+
+    const errorText = sender.payloads
+      .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+      .find((chunk) => chunk.type === 'error')?.errorText;
+    expect(errorText).not.toContain('sk-live-abcdef123456');
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+  });
+
+  it('redacts a secret thrown before the stream starts', async () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => {
+        throw new Error('Provider rejected header Authorization: Bearer sk-live-abcdef123456');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      const error = sender.payloads
+        .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+        .find((chunk) => chunk.type === 'error');
+      expect(error?.errorText).toContain('[REDACTED]');
+    });
+
+    const errorText = sender.payloads
+      .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+      .find((chunk) => chunk.type === 'error')?.errorText;
+    expect(errorText).not.toContain('sk-live-abcdef123456');
+    expect(repository.sessions.get('s1')?.status).toBe('failed');
+  });
+});
+
+describe('AgentService session reads', () => {
+  it('returns a session with its messages and lists sessions', () => {
+    const repository = createRepository();
+    const session: AgentSession = {
+      id: 's1',
+      goal: 'Find niches',
+      status: 'active',
+      createdAt: NOW,
+      metadata: {},
+    };
+    repository.sessions.set('s1', session);
+    repository.messages.push({
+      id: 'm1',
+      sessionId: 's1',
+      role: 'user',
+      content: 'hi',
+      createdAt: NOW,
+    });
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    expect(service.getSession({ sessionId: 's1' })).toEqual({
+      session,
+      messages: repository.messages,
+    });
+    expect(service.listSessions()).toEqual([session]);
+  });
+
+  it('throws INVALID_INPUT for a missing session', () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    expect(() => service.getSession({ sessionId: 'missing' })).toThrow(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
+  });
+});
