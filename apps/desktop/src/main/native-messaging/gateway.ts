@@ -40,6 +40,8 @@ export interface CollectResult {
   extractedAt: string;
   warnings: string[];
   chunkCount: number;
+  /** Last page cursor reported by the extension, when pagination continues. */
+  nextCheckpoint?: string;
 }
 
 export interface ExtensionGatewayOptions {
@@ -60,6 +62,7 @@ interface PendingTask {
   extractedAt: string;
   warnings: string[];
   totalChunks: number | undefined;
+  nextCheckpoint: string | undefined;
   timer: NodeJS.Timeout;
   resolve: (result: CollectResult) => void;
   reject: (error: unknown) => void;
@@ -200,6 +203,7 @@ export class ExtensionGateway {
         extractedAt: this.#now().toISOString(),
         warnings: [],
         totalChunks: undefined,
+        nextCheckpoint: undefined,
         timer,
         resolve,
         reject,
@@ -373,6 +377,9 @@ export class ExtensionGateway {
     if (payload.totalChunks !== undefined) {
       pending.totalChunks = payload.totalChunks;
     }
+    if (payload.nextCheckpoint !== undefined) {
+      pending.nextCheckpoint = payload.nextCheckpoint;
+    }
 
     if (pending.totalChunks !== undefined && pending.chunks.size >= pending.totalChunks) {
       this.#completeTask(pending);
@@ -390,6 +397,7 @@ export class ExtensionGateway {
       extractedAt: pending.extractedAt,
       warnings: pending.warnings,
       chunkCount: pending.chunks.size,
+      ...(pending.nextCheckpoint === undefined ? {} : { nextCheckpoint: pending.nextCheckpoint }),
     });
   }
 

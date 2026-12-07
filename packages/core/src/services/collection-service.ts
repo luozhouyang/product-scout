@@ -1192,7 +1192,8 @@ export class CollectionService {
           })),
       },
       observations: {
-        insert: (input) => observations.insertOrIgnore(input),
+        insert: (input) => observations.insert(input),
+        insertOrIgnore: (input) => observations.insertOrIgnore(input),
       },
       evidence: {
         insertMany: (inputs) => evidence.insertMany(inputs),

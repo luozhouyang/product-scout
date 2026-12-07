@@ -15,6 +15,7 @@ import { redactForLog, redactLogString } from '../logging/logger';
 import { getRendererRoot } from '../renderer-root';
 import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
+import type { ReportsIpcHandlers } from './handlers/reports';
 import type { ResearchIpcHandlers } from './handlers/research';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
@@ -112,6 +113,7 @@ export interface IpcServices {
   platforms?: PlatformsService;
   dashboard?: DashboardService;
   research?: ResearchIpcHandlers;
+  reports?: ReportsIpcHandlers;
 }
 
 export interface IpcSenderPolicy {
@@ -351,6 +353,15 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['research.rerunStep'] = fromMap('research.rerunStep', (input) =>
       research['research.rerunStep'](input),
     );
+  }
+
+  if (services.reports !== undefined) {
+    const reports = services.reports;
+    for (const [channel, handler] of Object.entries(reports)) {
+      if (channel in handlers) {
+        handlers[channel as IpcChannel] = async (_event, input) => handler(input as never);
+      }
+    }
   }
 
   return handlers;

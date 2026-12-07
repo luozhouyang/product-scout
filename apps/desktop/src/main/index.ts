@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import { createAppPaths } from './app-paths';
+import { createReportsIpcHandlers } from './ipc/handlers/reports';
 import { createResearchIpcHandlers } from './ipc/handlers/research';
 import { registerIpcHandlers } from './ipc/router';
 import { registerLifecycle } from './lifecycle';
@@ -125,6 +126,12 @@ async function bootstrap(): Promise<void> {
         }),
       },
       research: createResearchIpcHandlers(container.core.researchService),
+      reports: createReportsIpcHandlers({
+        research: container.core.repositories.research,
+        opportunities: container.core.repositories.opportunities,
+        evidence: container.core.repositories.evidence,
+        appPaths: { reports: appPaths.reports },
+      }),
       database: createDatabaseService({
         handle: container.core.database,
         databasePath: container.databasePath,
