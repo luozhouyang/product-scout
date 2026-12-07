@@ -1,3 +1,4 @@
+import type { ResearchService } from '@product-intelligence/core';
 import {
   AppSettingsSchema,
   IpcMap,
@@ -9,6 +10,7 @@ import { AppError } from '@product-intelligence/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';
+import { createResearchIpcHandlers } from './handlers/research';
 import {
   IPC_ERROR_PREFIX,
   createIpcHandler,
@@ -203,6 +205,23 @@ describe('createIpcRouter', () => {
         platforms: ['etsy'],
       }),
     ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('lets research.list be invoked without an input payload', async () => {
+    const list = vi.fn(() => []);
+    const research = {
+      create: vi.fn(),
+      list,
+      get: vi.fn(),
+      start: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as ResearchService;
+    const router = trustedRouter({ research: createResearchIpcHandlers(research) });
+
+    await expect(router.invoke('research.list', FILE_EVENT, undefined)).resolves.toEqual([]);
+    expect(list).toHaveBeenCalledWith({});
   });
 
   it('returns an honest empty dashboard summary when aggregation is unavailable', async () => {

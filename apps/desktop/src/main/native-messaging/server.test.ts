@@ -130,6 +130,76 @@ describe('startNativeMessagingServer', () => {
     socket.destroy();
   });
 
+  it('awaits an async envelope handler before dispatching the next frame', async () => {
+    const socketPath = await makeSocketPath();
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const ingestionGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const server = await startNativeMessagingServer({
+      socketPath,
+      token: TOKEN,
+      onEnvelope: async (message) => {
+        if (message.type === 'collect.result') {
+          order.push('result:start');
+          await ingestionGate;
+          order.push('result:end');
+          return;
+        }
+        if (message.type === 'task.completed') {
+          order.push('completed');
+        }
+      },
+    });
+    servers.push(server);
+
+    const socket = await connect(socketPath);
+    const frames: unknown[] = [];
+    const decoder = new FrameDecoder();
+    socket.on('data', (chunk: Buffer) => {
+      frames.push(...decoder.push(chunk));
+    });
+
+    socket.write(encodeFrame(hello(TOKEN)));
+    await waitUntil(() => frames.length === 1);
+
+    // result + completed arrive in one TCP batch and must be serialized.
+    socket.write(
+      Buffer.concat([
+        encodeFrame({
+          id: 'result-1',
+          version: '1',
+          type: 'collect.result',
+          timestamp: '2026-12-07T12:00:00.000Z',
+          source: 'extension',
+          target: 'desktop',
+          payload: { taskId: 'task-1' },
+        }),
+        encodeFrame({
+          id: 'completed-1',
+          version: '1',
+          type: 'task.completed',
+          timestamp: '2026-12-07T12:00:00.000Z',
+          source: 'extension',
+          target: 'desktop',
+          payload: { taskId: 'task-1' },
+        }),
+      ]),
+    );
+
+    await waitUntil(() => order.includes('result:start'));
+    await Promise.resolve();
+    expect(order).not.toContain('completed');
+
+    release();
+    await waitUntil(() => order.includes('completed'));
+    expect(order).toEqual(['result:start', 'result:end', 'completed']);
+
+    socket.destroy();
+  });
+
   it('creates a 0700 directory and 0600 Unix socket', async () => {
     if (process.platform === 'win32') {
       return;

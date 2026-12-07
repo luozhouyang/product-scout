@@ -1,10 +1,12 @@
 import {
   IpcMap,
+  ResearchListInputSchema,
   serializeIpcError,
   type IpcChannel,
   type IpcInput,
   type IpcOutput,
   type IpcSerializedError,
+  type ResearchListInput,
 } from '@product-intelligence/contracts';
 import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
 import type { Logger } from 'pino';
@@ -305,9 +307,17 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['research.create'] = fromMap('research.create', (input) =>
       research['research.create'](input),
     );
-    handlers['research.list'] = fromMap('research.list', (input) =>
-      research['research.list'](input),
-    );
+    handlers['research.list'] = createIpcHandler({
+      channel: 'research.list',
+      // The renderer may invoke `research.list` without a payload (list all).
+      input: {
+        parse(value: unknown): ResearchListInput {
+          return ResearchListInputSchema.parse(value ?? {});
+        },
+      },
+      output: IpcMap['research.list'].output as IpcSchema<IpcOutput<'research.list'>>,
+      handler: (input) => research['research.list'](input),
+    });
     handlers['research.get'] = fromMap('research.get', (input) => research['research.get'](input));
     handlers['research.start'] = fromMap('research.start', (input) =>
       research['research.start'](input),

@@ -181,6 +181,24 @@ describe('DesktopContainer', () => {
     expect(harness.order).not.toContain('ingest:end');
   });
 
+  it('settles pending gateway work when ingestion fails without a task id', async () => {
+    harness.collection.handleResult.mockRejectedValue(new Error('invalid payload'));
+
+    const taskId = 'research-1::etsy';
+    const pending = harness.gateway.sendTask({
+      taskId,
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=wall+art',
+    });
+    await harness.container.handleEnvelope(envelope('task.accepted', { taskId }));
+
+    await harness.container.handleEnvelope(envelope('collect.result', {}));
+
+    await expect(pending).rejects.toMatchObject({ code: 'BROWSER_DISCONNECTED' });
+    expect(harness.gateway.pendingCount).toBe(0);
+  });
+
   it('retries waiting tasks on the first envelope of a connection', async () => {
     await harness.container.handleEnvelope(
       envelope('task.progress', { taskId: 'missing', progress: 0 }),

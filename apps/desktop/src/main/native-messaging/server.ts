@@ -130,6 +130,11 @@ export async function startNativeMessagingServer(
     const decoder = new FrameDecoder({ maxBytes });
     let authenticated = false;
     let disconnecting = false;
+    // Frames from one connection are handled strictly in arrival order. An
+    // async handler (chunk ingestion) must finish before the next frame
+    // (`task.completed`) is delivered, otherwise completion could finalize
+    // the task before its result chunk is persisted.
+    let envelopeQueue: Promise<void> = Promise.resolve();
 
     const notifyDisconnect = (): void => {
       if (disconnecting || !authenticated) {
@@ -197,11 +202,11 @@ export async function startNativeMessagingServer(
           continue;
         }
 
-        try {
-          Promise.resolve(options.onEnvelope(envelope.data)).catch(reportError);
-        } catch (error) {
-          reportError(error);
-        }
+        envelopeQueue = envelopeQueue
+          .then(() => options.onEnvelope(envelope.data))
+          .catch((error: unknown) => {
+            reportError(error);
+          });
       }
     });
 

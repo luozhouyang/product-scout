@@ -227,6 +227,13 @@ export class DesktopContainer {
   private failIngestion(envelope: MessageEnvelope, error: unknown): void {
     const taskId = readTaskId(envelope);
     if (taskId === undefined) {
+      // Without an id we cannot target one pending task; reject every in-flight
+      // task rather than leaving the gateway promise unresolved forever.
+      this.logger?.warn(
+        { envelopeId: envelope.id },
+        'ingestion failed without a task id; rejecting all pending extension tasks',
+      );
+      this.gateway.handleDisconnect();
       return;
     }
 
