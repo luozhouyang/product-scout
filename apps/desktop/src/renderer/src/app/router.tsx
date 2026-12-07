@@ -1,7 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react';
 
 import { ErrorBoundary } from '../components/error-boundary';
-import { RoutePlaceholder } from '../components/page-shell';
 import { RootLayout } from '../routes/__root';
 import { DashboardPage } from '../routes/dashboard';
 import { EmergingNichesPage } from '../routes/discovery/niches';
@@ -20,21 +19,12 @@ import { RunningResearchPage } from '../routes/research/running';
 import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
 import { DatabaseSettingsPage } from '../routes/settings/database';
 import { DataSourcesSettingsPage } from '../routes/settings/data-sources';
+import { ExtensionSettingsPage } from '../routes/settings/extension';
 import { PlatformsSettingsPage } from '../routes/settings/platforms';
 import { SkillsSettingsPage } from '../routes/settings/skills';
 import { SourcingPage } from '../routes/sourcing';
 
 const DEFAULT_PATH = '/dashboard';
-
-/** Browser-extension settings belong to Task 1.9; keep the route reachable. */
-function BrowserExtensionPlaceholder() {
-  return (
-    <RoutePlaceholder
-      title="Browser Extension"
-      description="Install and pair the browser extension that feeds marketplace evidence into the workspace."
-    />
-  );
-}
 
 const ROUTES: Readonly<Record<string, ComponentType>> = {
   [DEFAULT_PATH]: DashboardPage,
@@ -53,7 +43,7 @@ const ROUTES: Readonly<Record<string, ComponentType>> = {
   '/reports': ReportsPage,
   '/settings/platforms': PlatformsSettingsPage,
   '/settings/data-sources': DataSourcesSettingsPage,
-  '/settings/extension': BrowserExtensionPlaceholder,
+  '/settings/extension': ExtensionSettingsPage,
   '/settings/ai-providers': AiProvidersSettingsPage,
   '/settings/skills': SkillsSettingsPage,
   '/settings/database': DatabaseSettingsPage,

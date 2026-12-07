@@ -2,6 +2,8 @@
   "name": "@product-intelligence/desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Local-first product opportunity research workspace",
+  "author": "Product Intelligence",
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
@@ -9,7 +11,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "test": "vp test",
-    "package": "electron-vite build && electron-builder"
+    "package": "electron-vite build && electron-builder",
+    "package:dir": "electron-vite build && electron-builder --dir"
   },
   "dependencies": {
     "@product-intelligence/contracts": "workspace:*",
