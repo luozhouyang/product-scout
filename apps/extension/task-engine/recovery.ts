@@ -80,9 +80,11 @@ export async function recoverInterruptedTasks(
       const recordPage = record?.pageIndex ?? parsePageCheckpoint(record?.cursor);
       if (resume?.done) {
         if (record?.cursor !== checkpoint) {
-          await manager.commitDone(task.taskId, pageIndex, {
-            ...(record?.url === undefined ? {} : { url: record.url }),
-          });
+          await manager.commitDone(
+            task.taskId,
+            pageIndex,
+            record?.url === undefined ? {} : { url: record.url },
+          );
         }
       } else if (record === undefined || pageIndex > (recordPage ?? 0)) {
         // Do not rewrite an existing checkpoint: it may carry the page's

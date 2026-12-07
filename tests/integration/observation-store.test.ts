@@ -73,7 +73,13 @@ beforeEach(() => {
       },
       sellers: {
         upsert: (input) => sellers.upsert(input),
-        stats: (sellerId) => sellers.statsForSeller(sellerId),
+        stats: (sellerId) => {
+          const { listingCount, totalReviewCount, averageRating } =
+            sellers.statsForSeller(sellerId);
+          return averageRating === undefined
+            ? { listingCount, totalReviewCount }
+            : { listingCount, totalReviewCount, averageRating };
+        },
         observe: (input) => sellers.observe(input),
       },
       matches: { insertMany: (inputs) => matches.insertMany(inputs) },
@@ -125,7 +131,12 @@ function rawItem(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function run(items: unknown[], collectedAt: string, chunkId: string, deps: PipelineDeps = harness.deps) {
+function run(
+  items: unknown[],
+  collectedAt: string,
+  chunkId: string,
+  deps: PipelineDeps = harness.deps,
+) {
   return runDataPipeline(
     {
       chunkId,
@@ -168,11 +179,7 @@ describe('observation store', () => {
   });
 
   it('deduplicates sellers and writes repository-wide seller history', async () => {
-    await run(
-      [rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio A' } })],
-      T1,
-      'c1',
-    );
+    await run([rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio A' } })], T1, 'c1');
 
     await runDataPipeline(
       {
@@ -269,9 +276,7 @@ describe('observation store', () => {
 
     const proposal = harness.matches.listPending()[0];
     expect(proposal).toMatchObject({ matchType: 'similar_product' });
-    expect(
-      [proposal?.sourceListingId, proposal?.targetListingId].sort(),
-    ).toEqual(
+    expect([proposal?.sourceListingId, proposal?.targetListingId].sort()).toEqual(
       [
         harness.listings.findByPlatformExternalId('etsy', 'etsy-1')?.id,
         harness.listings.findByPlatformExternalId('temu', 'temu-1')?.id,
@@ -324,9 +329,7 @@ describe('observation store', () => {
       },
     };
 
-    await expect(run([rawItem()], T1, 'retry-1', failing)).rejects.toThrow(
-      'evidence write failed',
-    );
+    await expect(run([rawItem()], T1, 'retry-1', failing)).rejects.toThrow('evidence write failed');
 
     expect(harness.listings.findByPlatformExternalId('etsy', 'etsy-listing-1001')).toBeUndefined();
     expect(harness.sellers.list()).toHaveLength(0);

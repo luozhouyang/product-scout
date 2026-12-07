@@ -22,7 +22,9 @@ import {
   CollectionChunkRepository,
   EvidenceRepository,
   ListingRepository,
+  MatchRepository,
   ObservationRepository,
+  SellerRepository,
   reviews,
   type DatabaseHandle,
 } from '@product-intelligence/database';
@@ -1129,12 +1131,65 @@ export class CollectionService {
     const listings = new ListingRepository(db);
     const observations = new ObservationRepository(db);
     const evidence = new EvidenceRepository(db);
+    const sellers = new SellerRepository(db);
+    const matches = new MatchRepository(db);
 
     return {
       listings: {
         upsert: (input) => listings.upsert(input),
         findByPlatformExternalId: (platform, externalId) =>
           listings.findByPlatformExternalId(platform, externalId),
+      },
+      sellers: {
+        upsert: (input) =>
+          sellers.upsert({
+            id: input.id,
+            platform: input.platform,
+            externalId: input.externalId,
+            ...(input.name === undefined ? {} : { name: input.name }),
+          }),
+        stats: (sellerId) => {
+          const { listingCount, totalReviewCount, averageRating } =
+            sellers.statsForSeller(sellerId);
+          return averageRating === undefined
+            ? { listingCount, totalReviewCount }
+            : { listingCount, totalReviewCount, averageRating };
+        },
+        observe: (observation) =>
+          sellers.observe({
+            id: observation.id,
+            sellerId: observation.sellerId,
+            observedAt: observation.observedAt,
+            listingCount: observation.listingCount,
+            totalReviewCount: observation.totalReviewCount,
+            averageRating: observation.averageRating,
+            sourceId: observation.sourceId,
+            ...(observation.evidenceId === undefined ? {} : { evidenceId: observation.evidenceId }),
+          }),
+      },
+      matches: {
+        insertMany: (proposals) =>
+          matches.insertMany(
+            proposals.map((proposal) => ({
+              id: proposal.id,
+              sourceListingId: proposal.sourceListingId,
+              targetListingId: proposal.targetListingId,
+              matchType: proposal.matchType,
+              confidence: proposal.confidence,
+              matchingMethod: proposal.matchingMethod,
+            })),
+          ),
+      },
+      matchCandidates: {
+        findCandidates: (query) =>
+          listings.findMatchCandidates(query).map((listing) => ({
+            listingId: listing.id,
+            platform: listing.platformId,
+            externalId: listing.externalId,
+            title: listing.title,
+            ...(listing.category === undefined ? {} : { category: listing.category }),
+            attributes: listing.attributes,
+          })),
       },
       observations: {
         insert: (input) => observations.insertOrIgnore(input),

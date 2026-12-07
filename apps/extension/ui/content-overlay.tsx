@@ -319,7 +319,7 @@ export function mountOverlay(
     ...(options.onViewResults === undefined ? {} : { onViewResults: options.onViewResults }),
   };
 
-  let state: OverlayState = { ...DEFAULT_STATE, ...(options.initial ?? {}) };
+  let state: OverlayState = { ...DEFAULT_STATE, ...options.initial };
   state = {
     ...state,
     status: state.status ?? DEFAULT_STATE.status,

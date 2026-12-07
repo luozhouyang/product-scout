@@ -113,8 +113,8 @@ function normalizePrice(raw: AdapterListing): { amount: number; currency: string
 
 function normalizeAttributes(raw: AdapterListing): JsonObject {
   const merged: Record<string, unknown> = {
-    ...(raw.platformFields ?? {}),
-    ...(raw.attributes ?? {}),
+    ...raw.platformFields,
+    ...raw.attributes,
   };
 
   try {

@@ -33,7 +33,7 @@ export function attr(element: Element | null | undefined, name: string): string 
  */
 export function absoluteUrl(
   raw: string | null | undefined,
-  base?: string | null | undefined,
+  base?: string | null,
 ): string | undefined {
   const value = raw?.trim();
   if (value === undefined || value.length === 0) {

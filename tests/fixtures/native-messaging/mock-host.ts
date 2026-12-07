@@ -444,7 +444,7 @@ export class MockNativeHost {
 
     // Keep the socket parameter meaningful for future callers that add
     // per-connection filtering without changing the public event payload.
-    void socket;
+    socket;
   }
 
   private firstSocket(): Socket | undefined {
