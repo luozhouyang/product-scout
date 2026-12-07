@@ -12,6 +12,8 @@ export interface MapStreamOptions {
 }
 
 const BUDGET_STOP_MESSAGE = 'run stopped before the final report (step or token budget exhausted)';
+const APPROVAL_STOP_MESSAGE = 'run stopped for tool approval';
+const CLIENT_TOOL_STOP_MESSAGE = 'tool call requires a client-side result';
 
 function errorText(value: unknown, fallback: string): string {
   if (value === undefined || value === null) return fallback;
@@ -25,10 +27,11 @@ function errorText(value: unknown, fallback: string): string {
  *
  * Exactly one terminal event is emitted: `completed` when the stream finishes
  * cleanly, `cancelled` when the run is aborted, `failed` when the model stream
- * errors, any tool call errors, or a stop condition (step/token budget) ends
- * the run before the configured final tool was called. A stream that ends
- * without a `finish` part is treated as a failure (a silent success would be
- * persisted as a completed run).
+ * errors, any tool call errors, a tool call waits for approval, a tool call
+ * needs a result from a tool without an `execute` function, or a stop condition
+ * (step/token budget) ends the run before the configured final tool was called.
+ * A stream that ends without a `finish` part is treated as a failure (a silent
+ * success would be persisted as a completed run).
  */
 export async function* mapStreamToAgentEvents(
   stream: AsyncIterable<unknown>,
@@ -106,6 +109,23 @@ export async function* mapStreamToAgentEvents(
             terminal = true;
             if (failure !== undefined) {
               yield { type: 'failed', sessionId: options.sessionId, error: failure };
+            } else if (part.stoppedBy === 'approval') {
+              // A pending approval blocks the tool call, so the run did not
+              // produce its result. This must never be persisted as success,
+              // even when the blocked tool is the final-report tool.
+              yield {
+                type: 'failed',
+                sessionId: options.sessionId,
+                error: APPROVAL_STOP_MESSAGE,
+              };
+            } else if (part.stoppedBy === 'tool-without-execute') {
+              // The loop is waiting for a client-side tool result that this
+              // runtime never provides, so the run cannot complete.
+              yield {
+                type: 'failed',
+                sessionId: options.sessionId,
+                error: CLIENT_TOOL_STOP_MESSAGE,
+              };
             } else if (
               part.stoppedBy === 'stop-condition' &&
               options.finalTool !== undefined &&

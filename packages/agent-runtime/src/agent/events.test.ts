@@ -141,6 +141,41 @@ describe('mapStreamToAgentEvents', () => {
     expect(events[1]).toMatchObject({ output: { n: 3 } });
   });
 
+  it('fails when an approval stops the run, even when the final tool was called', async () => {
+    async function* awaitingApproval() {
+      yield {
+        type: 'tool-call',
+        toolCallId: 'c1',
+        toolName: 'generate_research_report',
+        input: {},
+      };
+      yield { type: 'finish', stoppedBy: 'approval' };
+    }
+
+    const events = await collect(awaitingApproval(), { finalTool: 'generate_research_report' });
+
+    expect(events.map((event) => event.type)).toEqual(['tool.called', 'failed']);
+    expect(events[1]).toMatchObject({ error: 'run stopped for tool approval' });
+    expect(
+      events.filter((event) => ['completed', 'cancelled', 'failed'].includes(event.type)),
+    ).toHaveLength(1);
+  });
+
+  it('fails when a tool call needs a client-side result', async () => {
+    async function* awaitingClientResult() {
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'search', input: { q: 'x' } };
+      yield { type: 'finish', stoppedBy: 'tool-without-execute' };
+    }
+
+    const events = await collect(awaitingClientResult());
+
+    expect(events.map((event) => event.type)).toEqual(['tool.called', 'failed']);
+    expect(events[1]).toMatchObject({ error: 'tool call requires a client-side result' });
+    expect(
+      events.filter((event) => ['completed', 'cancelled', 'failed'].includes(event.type)),
+    ).toHaveLength(1);
+  });
+
   it('fails when a stop condition ends the run before the final tool was called', async () => {
     async function* stepCapped() {
       yield { type: 'tool-call', toolCallId: 'c1', toolName: 'search', input: { q: 'x' } };

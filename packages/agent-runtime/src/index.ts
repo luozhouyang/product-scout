@@ -9,7 +9,11 @@
  */
 
 export { mapStreamToAgentEvents, type MapStreamOptions } from './agent/events.ts';
-export { createResearchAgent, type ResearchAgentOptions } from './agent/research-agent.ts';
+export {
+  createResearchAgent,
+  type ResearchAgentOptions,
+  type ResearchAgentToolApproval,
+} from './agent/research-agent.ts';
 export { FINAL_TOOL, tokenBudgetStop } from './agent/stop-conditions.ts';
 export { createAgentTools } from './agent/tools.ts';
 export {

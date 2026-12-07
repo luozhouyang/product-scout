@@ -35,6 +35,17 @@ const searchTool = {
   execute: async () => ({ items: [] }),
 };
 
+function streamOf(parts: readonly unknown[]): ReadableStream<any> {
+  return new ReadableStream({
+    start(controller) {
+      for (const part of parts) {
+        controller.enqueue(part);
+      }
+      controller.close();
+    },
+  });
+}
+
 describe('createResearchAgent', () => {
   it('executes a tool and then stops', async () => {
     const calls: unknown[] = [];
@@ -206,6 +217,7 @@ describe('createResearchAgent', () => {
     expect(executions).toBe(0);
     expect(result.steps).toHaveLength(1);
     expect(model.doGenerateCalls).toHaveLength(1);
+    expect(result.stoppedBy).toBe('approval');
 
     const approvalRequests = result.content.filter((part) => part.type === 'tool-approval-request');
     expect(approvalRequests).toHaveLength(1);
@@ -255,5 +267,91 @@ describe('createResearchAgent', () => {
     expect(calls).toEqual([{ query: 'wall art' }]);
     expect(result.text).toBe('Found candidates.');
     expect(result.content.some((part) => part.type === 'tool-approval-request')).toBe(false);
+  });
+
+  it('requests approval instead of executing a mutating tool when streaming', async () => {
+    let executions = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: streamOf([
+          { type: 'stream-start', warnings: [] },
+          {
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'generate_research_report',
+            input: '{}',
+          },
+          {
+            type: 'finish',
+            usage,
+            finishReason: { unified: 'tool-calls', raw: undefined },
+          },
+        ]),
+      }),
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 4,
+      tools: {
+        generate_research_report: {
+          description: 'generate report',
+          inputSchema: z.object({}),
+          execute: async () => {
+            executions += 1;
+            return { ok: true };
+          },
+        },
+      },
+      toolApproval: createToolApprovalPolicy(
+        new Map([['generate_research_report', { mutates: true }]]),
+      ),
+    });
+
+    const stream = await agent.stream({ prompt: 'write the report' });
+    const partTypes: string[] = [];
+    for await (const part of stream.fullStream) {
+      partTypes.push(part.type);
+    }
+
+    expect(executions).toBe(0);
+    expect(partTypes).toContain('tool-approval-request');
+    expect(partTypes).not.toContain('tool-result');
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await stream.stoppedBy).toBe('approval');
+  });
+
+  it('falls through to tool-level needsApproval when the policy entry is not mutating', async () => {
+    let executions = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: [toolCall('search_marketplace_products', 'call-1', '{"query":"wall art"}')],
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 4,
+      tools: {
+        search_marketplace_products: {
+          description: 'search',
+          inputSchema: z.object({ query: z.string() }),
+          needsApproval: true,
+          execute: async () => {
+            executions += 1;
+            return { items: [] };
+          },
+        },
+      },
+      toolApproval: createToolApprovalPolicy(
+        new Map([['search_marketplace_products', { mutates: false }]]),
+      ),
+    });
+
+    const result = await agent.generate({ prompt: 'find wall art' });
+
+    expect(executions).toBe(0);
+    expect(result.stoppedBy).toBe('approval');
+    expect(result.content.some((part) => part.type === 'tool-approval-request')).toBe(true);
   });
 });
