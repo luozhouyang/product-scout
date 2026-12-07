@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@product-intelligence/connector-sdk": "workspace:*",
+    "@product-intelligence/connectors": "workspace:*",
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/data-engine": "workspace:*",
     "@product-intelligence/database": "workspace:*",

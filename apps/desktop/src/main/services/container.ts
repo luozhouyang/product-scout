@@ -5,6 +5,7 @@ import {
   type CollectionTransport,
   type CoreContainer,
 } from '@product-intelligence/core/container';
+import { createExtensionCollectionGateway } from '@product-intelligence/connectors';
 import type {
   CollectResultPayload,
   MessageEnvelope,
@@ -386,7 +387,22 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
 
   const transport: CollectionTransport = {
     sendTask: (request) => gateway.sendTask(request),
+    sendControl: (request) => gateway.sendControl(request),
   };
+
+  // Marketplace connectors share the same task transport, so connector-driven
+  // collection and research-driven collection go through one extension path.
+  const marketplaceGateway = createExtensionCollectionGateway({
+    sendTask: (request) =>
+      gateway.sendTask({
+        platform: request.platform,
+        action: request.action,
+        url: request.url,
+        ...(request.query === undefined ? {} : { query: request.query }),
+        ...(request.maxItems === undefined ? {} : { maxItems: request.maxItems }),
+        ...(request.checkpoint === undefined ? {} : { checkpoint: request.checkpoint }),
+      }),
+  });
 
   const core = createCoreContainer({
     databasePath,
@@ -396,6 +412,7 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
       : { migrationsFolder: options.migrationsFolder }),
     ...(options.now === undefined ? {} : { now: options.now }),
     transport,
+    marketplaceGateway,
   });
 
   return new DesktopContainer(appPaths, core, gateway, {

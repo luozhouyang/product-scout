@@ -24,6 +24,12 @@ export interface CollectTaskRequest {
   checkpoint?: string;
 }
 
+export interface CollectControlRequest {
+  taskId: string;
+  action: 'pause' | 'resume' | 'cancel';
+  checkpoint?: string;
+}
+
 export interface CollectResult {
   taskId: string;
   platform: string;
@@ -182,6 +188,56 @@ export class ExtensionGateway {
     }
 
     return promise;
+  }
+
+  /**
+   * Sends a lifecycle control (pause/resume/cancel) to the extension.
+   * Cancelling a task also rejects its pending `sendTask` promise so callers
+   * do not wait for a result that will never arrive.
+   */
+  sendControl(request: CollectControlRequest): Promise<void> {
+    if (this.#disposed) {
+      return Promise.reject(new AppError('INTERNAL_ERROR', 'Extension gateway has been disposed'));
+    }
+
+    const payload: Record<string, unknown> = { taskId: request.taskId };
+    if (request.checkpoint !== undefined) {
+      payload.checkpoint = request.checkpoint;
+    }
+
+    const envelope: MessageEnvelope<Record<string, unknown>> = {
+      id: this.#createId(),
+      version: '1',
+      type: `collect.${request.action}`,
+      timestamp: this.#now().toISOString(),
+      source: 'desktop',
+      target: 'extension',
+      correlationId: request.taskId,
+      payload,
+    };
+
+    try {
+      this.#send(envelope);
+    } catch (error) {
+      return Promise.reject(
+        new AppError('BROWSER_DISCONNECTED', 'Failed to send a collection control message', {
+          retryable: true,
+          cause: error,
+          context: { taskId: request.taskId },
+        }),
+      );
+    }
+
+    if (request.action === 'cancel' && this.#pending.has(request.taskId)) {
+      this.#failTask(
+        request.taskId,
+        new AppError('TASK_CANCELLED', 'Collection task cancelled', {
+          context: { taskId: request.taskId },
+        }),
+      );
+    }
+
+    return Promise.resolve();
   }
 
   /** Routes one validated envelope received from the native host. */

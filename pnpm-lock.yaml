@@ -261,6 +261,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@product-intelligence/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
       '@product-intelligence/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -270,6 +273,9 @@ importers:
       '@product-intelligence/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@product-intelligence/report-engine':
+        specifier: workspace:*
+        version: link:../../packages/report-engine
       '@product-intelligence/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -492,6 +498,9 @@ importers:
       '@product-intelligence/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
+      '@product-intelligence/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@product-intelligence/contracts':
         specifier: workspace:*
         version: link:../contracts

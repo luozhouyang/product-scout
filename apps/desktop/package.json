@@ -15,9 +15,11 @@
     "package:dir": "node build/assert-native-host.mjs && electron-vite build && electron-builder --dir"
   },
   "dependencies": {
+    "@product-intelligence/connectors": "workspace:*",
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/core": "workspace:*",
     "@product-intelligence/database": "workspace:*",
+    "@product-intelligence/report-engine": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
     "@product-intelligence/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.6",
