@@ -264,6 +264,9 @@ importers:
       '@product-intelligence/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@product-intelligence/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@product-intelligence/database':
         specifier: workspace:*
         version: link:../../packages/database

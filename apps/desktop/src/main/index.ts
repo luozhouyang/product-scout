@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { join } from 'node:path';
 
 import { createAppPaths } from './app-paths';
 import { createResearchIpcHandlers } from './ipc/handlers/research';
@@ -9,7 +10,9 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
+import { createDesktopExtensionService } from './native-messaging/host-installer';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
+import { createDatabaseService } from './services/database-service';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
@@ -101,6 +104,17 @@ async function bootstrap(): Promise<void> {
         }),
       },
       research: createResearchIpcHandlers(container.core.researchService),
+      database: createDatabaseService({
+        handle: container.core.database,
+        databasePath: container.databasePath,
+        backupsDir: join(appPaths.database, 'backups'),
+      }),
+      extension: createDesktopExtensionService({
+        userDataDir: appPaths.userData,
+        ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+        connectionStatus: () => container.extensionStatus,
+        extensionIds: [process.env.PI_EXTENSION_ID ?? ''].filter((id) => id.length > 0),
+      }),
       platforms: {
         list: () => container.core.repositories.platforms.list(),
         setEnabled: (id, enabled) => {
