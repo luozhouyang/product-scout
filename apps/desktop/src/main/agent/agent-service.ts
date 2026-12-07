@@ -445,7 +445,11 @@ export class AgentService {
     },
   ): void {
     const parts = redactToolErrorParts(responseMessage.parts, this.redactError);
-    const hasContent = parts.length > 0;
+    // Every AI SDK step inserts a `step-start` marker, so a raw part count is
+    // not evidence of an answer: `stream-start` + `finish` alone yields one
+    // `step-start` part and no real content.
+    const meaningfulParts = parts.filter((part) => part.type !== 'step-start');
+    const hasContent = meaningfulParts.length > 0;
 
     if (responseMessage.id.length > 0 && hasContent) {
       this.repository.saveMessage({
@@ -467,6 +471,12 @@ export class AgentService {
     // the session resumable instead of reporting a terminal status.
     if (sessionStatus === 'completed' && hasPendingApproval(parts)) {
       sessionStatus = 'active';
+    }
+    // A "completed" outcome can still leave a live tool call behind (e.g. a
+    // provider that only streamed a preliminary result). That is not a
+    // successful answer: fail the run so the open row is swept below.
+    if (sessionStatus === 'completed' && hasLiveUnsettledToolCalls(knownToolCalls, seededIds)) {
+      sessionStatus = 'failed';
     }
     // A run that did not complete must not leave tool rows running; a run that
     // is waiting for approval keeps its tool calls pending on purpose.
@@ -579,6 +589,9 @@ export class AgentService {
           error: this.redactError(chunk.errorText),
           evidenceIds: [],
         });
+        // The not-executed row is already terminal with its own parse error; a
+        // later cancel/fail sweep must not overwrite it with a generic error.
+        known.delete(chunk.toolCallId);
         return;
       }
 
@@ -766,6 +779,21 @@ function readUsageMetadata(metadata: unknown, fallbackModelId: string | undefine
 
 function hasPendingApproval(parts: UIMessage['parts']): boolean {
   return parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested');
+}
+
+/**
+ * True when a call observed live in this run is still unsettled. Seeded
+ * historical ids are excluded: their rows belong to earlier runs and must not
+ * turn a new completed run into a failure.
+ */
+function hasLiveUnsettledToolCalls(
+  known: ReadonlyMap<string, KnownToolCall>,
+  seededIds: ReadonlySet<string>,
+): boolean {
+  for (const id of known.keys()) {
+    if (!seededIds.has(id)) return true;
+  }
+  return false;
 }
 
 /**

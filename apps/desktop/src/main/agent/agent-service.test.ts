@@ -189,6 +189,62 @@ function providerToolErrorChunks(errorText: string): LanguageModelV4StreamPart[]
   ];
 }
 
+/**
+ * A provider-executed tool call that emits only a preliminary result and then
+ * finishes. The tool row stays `running`, so a `completed` outcome would leave
+ * a live-looking call behind unless the service treats it as a failure.
+ */
+function preliminaryToolOutputChunks(): LanguageModelV4StreamPart[] {
+  return [
+    streamStart(),
+    { type: 'tool-input-start', id: 'call-1', toolName: 'lookup', providerExecuted: true },
+    { type: 'tool-input-delta', id: 'call-1', delta: '{"query":"widget"}' },
+    { type: 'tool-input-end', id: 'call-1' },
+    {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      input: '{"query":"widget"}',
+      providerExecuted: true,
+    },
+    {
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      result: { echo: 'partial' },
+      preliminary: true,
+    },
+    finish(),
+  ];
+}
+
+/** A model stream that parses its tool input as invalid and then stays open. */
+function invalidToolInputModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(controller) {
+          controller.enqueue(streamStart());
+          controller.enqueue({ type: 'tool-input-start', id: 'call-1', toolName: 'lookup' });
+          controller.enqueue({
+            type: 'tool-input-delta',
+            id: 'call-1',
+            delta: '{"query":',
+          });
+          controller.enqueue({ type: 'tool-input-end', id: 'call-1' });
+          controller.enqueue({
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'lookup',
+            input: '{"query":',
+          });
+          // No `finish` part: the run stays open until cancelled.
+        },
+      }),
+    }),
+  });
+}
+
 function streamModel(chunks: LanguageModelV4StreamPart[]): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
@@ -321,6 +377,96 @@ describe('AgentService streaming', () => {
       .map((payload) => payload['chunk'] as { type: string })
       .filter((chunk) => chunk.type === 'text-delta');
     expect(deltas).toHaveLength(1);
+  });
+
+  it('fails an empty completion instead of persisting an empty assistant row', async () => {
+    const repository = createRepository();
+    // Every AI SDK stream inserts a `step-start` part; a model that emits only
+    // `stream-start` + `finish` must not be reported as a successful answer.
+    const model = streamModel([streamStart(), finish()]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+
+    expect(repository.messages.filter((message) => message.role === 'assistant')).toEqual([]);
+  });
+
+  it('fails a completed run that leaves a live tool call running', async () => {
+    const repository = createRepository();
+    const model = streamModel(preliminaryToolOutputChunks());
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) =>
+        createResearchAgent({
+          model: value,
+          tools: lookupTool,
+          instructions: 'test instructions',
+          maxSteps: 1,
+        }),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('failed');
+    });
+
+    expect(repository.sessions.get('s1')?.status).toBe('failed');
+    expect(repository.toolCalls[0]).toMatchObject({
+      id: 'call-1',
+      tool: 'lookup',
+      status: 'failed',
+    });
+    expect(repository.toolCalls[0]?.error).toContain(
+      'The research run failed before the tool call finished',
+    );
+  });
+
+  it('does not sweep a failed tool-input row after a cancel', async () => {
+    const repository = createRepository();
+    const model = invalidToolInputModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('failed');
+    });
+    const parseError = repository.toolCalls[0]?.error;
+    expect(parseError).toBeTruthy();
+
+    await service.cancel({ sessionId: 's1', runId });
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('cancelled');
+    });
+
+    // The failed parse row already carries its own error; a run-end sweep must
+    // not rewrite it with the generic cancellation text.
+    expect(repository.toolCalls[0]).toMatchObject({
+      id: 'call-1',
+      status: 'failed',
+      error: parseError,
+    });
+    expect(
+      repository.toolCallHistory.filter(
+        (call) =>
+          call.id === 'call-1' &&
+          call.error === 'The research run ended before the tool call finished (cancelled)',
+      ),
+    ).toEqual([]);
   });
 
   it('persists a tool call through running → succeeded with output and no evidence', async () => {
