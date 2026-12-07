@@ -25,6 +25,7 @@
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/core": "workspace:*",
     "@product-intelligence/database": "workspace:*",
+    "@product-intelligence/mcp-server": "workspace:*",
     "@product-intelligence/report-engine": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
     "@product-intelligence/ui": "workspace:*",

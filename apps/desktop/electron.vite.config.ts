@@ -25,6 +25,7 @@ const WORKSPACE_RUNTIME_PACKAGES = [
   '@product-intelligence/data-engine',
   '@product-intelligence/database',
   '@product-intelligence/intelligence',
+  '@product-intelligence/mcp-server',
   '@product-intelligence/profit-engine',
   '@product-intelligence/report-engine',
   '@product-intelligence/shared',
@@ -42,6 +43,7 @@ const AI_RUNTIME_PACKAGES = [
   '@ai-sdk/mcp',
   '@ai-sdk/openai',
   '@ai-sdk/openai-compatible',
+  '@modelcontextprotocol/sdk',
   'ai',
   'ollama-ai-provider-v2',
 ];

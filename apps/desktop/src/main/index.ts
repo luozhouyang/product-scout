@@ -3,15 +3,13 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import {
-  createAgentTools,
   createLanguageModel,
   createResearchAgent,
   createToolApprovalPolicy,
   RESEARCH_AGENT_SYSTEM_PROMPT,
-  type ToolProvider,
 } from '@product-intelligence/agent-runtime';
-import { AgentRepository } from '@product-intelligence/database';
-import { AppError } from '@product-intelligence/shared';
+import { AgentRepository, SellerRepository } from '@product-intelligence/database';
+import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
@@ -36,22 +34,6 @@ import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
-
-/**
- * Empty research-tool registry.
- *
- * The concrete research tools and the in-process MCP client are not built yet;
- * the typed `ToolProvider` (agent-runtime `createAgentTools`) is the registry's
- * integration point. Keeping it empty is intentional: the agent must not be
- * given invented or placeholder tools. A call can only arrive here if a future
- * registry exposes a name without a body, which is a bug worth surfacing.
- */
-const EMPTY_TOOL_PROVIDER: ToolProvider = {
-  names: [],
-  call: async () => {
-    throw new AppError('NOT_IMPLEMENTED', 'No research tools are registered yet');
-  },
-};
 
 app.setName(APP_NAME);
 // Enforced before the app is ready so every renderer is sandboxed, including
@@ -165,10 +147,34 @@ async function bootstrap(): Promise<void> {
     providerService: aiProviderService,
   });
 
+  // The research agent talks to the same tool registry that the stdio MCP
+  // server exposes. Building it from the core container keeps every tool on an
+  // application service; the client is in-process, so no extra socket or child
+  // process is needed in the normal application mode.
+  const mcpServices: McpServices = {
+    listings: container.core.repositories.listings,
+    observations: container.core.repositories.observations,
+    opportunities: container.core.repositories.opportunities,
+    profits: container.core.repositories.profits,
+    evidence: container.core.repositories.evidence,
+    research: container.core.researchService,
+    reports: container.core.repositories.research,
+    sellers: new SellerRepository(container.core.database.db),
+    intelligence: container.core.intelligence,
+    profitEngine: container.core.profitEngine,
+  };
+  const mcpClient = await createInProcessClient(mcpServices);
+  const researchTools = await mcpClient.tools();
+  const toolApproval = createToolApprovalPolicy(
+    new Map(
+      mcpClient.definitions.map((definition) => [definition.name, { mutates: definition.mutates }]),
+    ),
+  );
+
   // The direct research chat. `resolveDefault` reads the enabled provider and
   // decrypts its key in this process; the model id travels back for usage
-  // metadata. The empty tool provider and approval policy are intentional until
-  // the research tool registry/MCP client lands (see `EMPTY_TOOL_PROVIDER`).
+  // metadata. Both the tool set and the approval policy come from the same MCP
+  // definitions, so mutating tools cannot run without user approval.
   const agentService = new AgentService({
     resolveModel: async () => {
       const config = await aiProviderService.resolveDefault();
@@ -177,9 +183,9 @@ async function bootstrap(): Promise<void> {
     createAgent: (model) =>
       createResearchAgent({
         model,
-        tools: createAgentTools(EMPTY_TOOL_PROVIDER),
+        tools: researchTools,
         instructions: RESEARCH_AGENT_SYSTEM_PROMPT,
-        toolApproval: createToolApprovalPolicy(new Map()),
+        toolApproval,
       }),
     repository: new AgentRepository(container.core.database.db),
     streams: new AgentStreamRegistry(),

@@ -1,0 +1,29 @@
+{
+  "name": "@product-intelligence/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@product-intelligence/contracts": "workspace:*",
+    "@product-intelligence/database": "workspace:*",
+    "@product-intelligence/intelligence": "workspace:*",
+    "@product-intelligence/profit-engine": "workspace:*",
+    "@product-intelligence/report-engine": "workspace:*",
+    "@product-intelligence/shared": "workspace:*",
+    "ai": "7.1.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}
