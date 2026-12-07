@@ -43,6 +43,14 @@ describe('parsePrice (data-engine parity)', () => {
     expect(parsePrice('$1.234.567')).toEqual({ amount: 1234567, currency: 'USD' });
     expect(parsePrice('$-5.00')).toBeUndefined();
   });
+
+  it('rejects promo copy, percentages and multiple numeric runs', () => {
+    expect(parsePrice('Save 20% on orders over $50')).toBeUndefined();
+    expect(parsePrice('20% off $24.00')).toBeUndefined();
+    expect(parsePrice('$24.00 $32.00')).toBeUndefined();
+    expect(parsePrice('4.9 out of 5 stars', 'USD')).toBeUndefined();
+    expect(parsePrice('From $24.00')).toBeUndefined();
+  });
 });
 
 describe('DOM value helpers', () => {
@@ -51,13 +59,23 @@ describe('DOM value helpers', () => {
     expect(parseCount('2,031 reviews')).toBe(2031);
     expect(parseCount('1.2k')).toBe(1200);
     expect(parseCount('3M')).toBe(3_000_000);
+    expect(parseCount('1.284')).toBe(1284);
     expect(parseCount('no count')).toBeUndefined();
   });
 
-  it('parses ratings and rejects out-of-range values', () => {
+  it('does not read decimals as thousands', () => {
+    expect(parseCount('19.99')).toBeUndefined();
+    expect(parseCount('4.9')).toBeUndefined();
+    expect(parseCount('-5')).toBeUndefined();
+  });
+
+  it('parses ratings with context and rejects counts', () => {
     expect(parseRating('4.9 out of 5 stars')).toBe(4.9);
     expect(parseRating('4,5')).toBe(4.5);
     expect(parseRating('5.0')).toBe(5);
+    expect(parseRating('1,284 reviews, 4.9 out of 5 stars')).toBe(4.9);
+    expect(parseRating('1,284 reviews')).toBeUndefined();
+    expect(parseRating('1,284 out of 5')).toBeUndefined();
     expect(parseRating('7.2 out of 5 stars')).toBeUndefined();
     expect(parseRating('')).toBeUndefined();
   });
@@ -80,6 +98,7 @@ describe('Etsy URL normalization', () => {
     expect(url).toBe('https://www.etsy.com/listing/8123456001');
     expect(listingExternalIdFromUrl(url)).toBe('8123456001');
     expect(normalizeListingUrl('https://not-etsy.example/listing/8123456001')).toBeUndefined();
+    expect(normalizeListingUrl('https://etsy.com/listing/8123456001')).toBeUndefined();
   });
 
   it('canonicalizes shop URLs and extracts the slug', () => {

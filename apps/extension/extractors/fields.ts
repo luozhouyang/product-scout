@@ -10,7 +10,7 @@
 import { canonicalizeUrl } from '@product-intelligence/shared';
 
 import type { FieldSelector } from '../adapters/base/selectors.ts';
-import { absoluteUrl, attr, parseCount, parseRating, text } from './dom.ts';
+import { absoluteUrl, attr, parseRating, queryFirst, text } from './dom.ts';
 
 export interface ParsedPrice {
   amount: number;
@@ -83,6 +83,30 @@ function currencyFromSymbol(value: string): string | undefined {
     }
   }
   return undefined;
+}
+
+const CURRENCY_SYMBOL_PATTERN = /US\$|CA\$|C\$|A\$|AU\$|NZ\$|R\$|MX\$|HK\$|S\$|[€£¥￥₹₩₽₺$]/g;
+
+/**
+ * After removing currency symbols/codes, digits and grouping separators, no
+ * letters may remain. This prevents promo copy such as "Save 20% off" or
+ * "4.9 out of 5 stars" from being interpreted as a price.
+ */
+function hasOnlyCurrencyTokens(value: string): boolean {
+  const withoutSymbols = value.replace(CURRENCY_SYMBOL_PATTERN, ' ');
+  const withoutCodes = withoutSymbols.replace(/\b[A-Za-z]{3}\b/g, (token) =>
+    CURRENCY_CODES.has(token.toUpperCase()) ? ' ' : token,
+  );
+  return withoutCodes.replace(/[\d.,\s]/g, '').length === 0;
+}
+
+/**
+ * Counts independent numeric runs. Whitespace-separated groups are treated as
+ * separate numbers; only non-breaking spaces may group thousands. Multiple
+ * runs mean the text is a price range, sale pair or promo line, not one price.
+ */
+function numericRunCount(value: string): number {
+  return (value.match(/\d[\d.,\u00a0\u202f]*/g) ?? []).length;
 }
 
 const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW']);
@@ -178,6 +202,10 @@ export function parsePrice(raw: string, currencyHint?: string): ParsedPrice | un
     return undefined;
   }
 
+  if (value.includes('%') || numericRunCount(value) !== 1) {
+    return undefined;
+  }
+
   const normalizedHint = currencyHint?.trim().toUpperCase();
   const hinted =
     normalizedHint !== undefined && CURRENCY_CODES.has(normalizedHint) ? normalizedHint : undefined;
@@ -186,7 +214,7 @@ export function parsePrice(raw: string, currencyHint?: string): ParsedPrice | un
   const symbol = currencyFromSymbol(value);
   const currency = code ?? symbol ?? hinted;
 
-  if (currency === undefined) {
+  if (currency === undefined || !hasOnlyCurrencyTokens(value)) {
     return undefined;
   }
 
@@ -221,8 +249,7 @@ export function optionalText(value: string | undefined): string | undefined {
 }
 
 function isEtsyHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === 'www.etsy.com' || host === 'etsy.com';
+  return hostname.toLowerCase() === 'www.etsy.com';
 }
 
 /**
@@ -352,15 +379,41 @@ export function buildEntityId(platform: string, kind: string, externalId: string
   return `${platform}-${kind}-${externalId}`;
 }
 
-/** Finds the first matching element for a field selector. */
+/** FNV-1a hash used for deterministic fallback ids when Etsy omits one. */
+export function stableHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+const DATA_VALUE_ATTRIBUTES = [
+  'data-value',
+  'data-text',
+  'data-count',
+  'data-rating',
+  'data-review-count',
+  'data-listing-count',
+  'data-shop-country',
+  'data-price-value',
+  'data-price',
+  'data-src',
+];
+
+/** Finds the first matching element for a field selector in priority order. */
 export function findFieldElement(root: ParentNode, field: FieldSelector): Element | null {
-  return root.querySelector(field.selector);
+  return queryFirst(root, field.selector);
 }
 
 /**
- * Reads the raw string for a field, honouring an explicit attribute. Returns
- * `undefined` for a missing node or blank value so adapters can distinguish
- * "absent" from a legitimate empty string.
+ * Reads the raw string for a field.
+ *
+ * An explicit attribute wins (for example `href`), then visible text, then
+ * common `data-*` mirrors that Etsy uses when text is rendered by script. For
+ * attribute-based fields a text fallback is still allowed so a `<time>` without
+ * `datetime` can fall back to its visible date.
  */
 export function readFieldRaw(
   root: ParentNode,
@@ -375,38 +428,33 @@ export function readFieldRaw(
     return undefined;
   }
 
-  const value = field.attribute === undefined ? text(element) : attr(element, field.attribute);
-  return value === undefined || value.length === 0 ? undefined : value;
-}
-
-export interface ExtractFieldOptions {
-  baseUrl?: string | null;
-  /** Overrides the default `parseCount` for `transform: 'number'`. */
-  numberParser?: (raw: string) => number | undefined;
-}
-
-/** Reads a field and applies its declared transform. */
-export function extractField(
-  root: ParentNode,
-  field: FieldSelector,
-  options: ExtractFieldOptions = {},
-): string | number | undefined {
-  const raw = readFieldRaw(root, field);
-  if (raw === undefined) {
-    return undefined;
+  if (field.attribute !== undefined) {
+    const explicit = attr(element, field.attribute);
+    if (explicit !== undefined) {
+      return explicit;
+    }
+  } else {
+    const visible = text(element);
+    if (visible.length > 0) {
+      return visible;
+    }
   }
 
-  switch (field.transform) {
-    case 'url':
-      return absoluteUrl(raw, options.baseUrl);
-    case 'number':
-      return (options.numberParser ?? parseCount)(raw);
-    case 'text':
-    case undefined:
-      return raw;
-    default:
-      return raw;
+  for (const name of DATA_VALUE_ATTRIBUTES) {
+    const value = attr(element, name);
+    if (value !== undefined) {
+      return value;
+    }
   }
+
+  if (field.attribute !== undefined) {
+    const visible = text(element);
+    if (visible.length > 0) {
+      return visible;
+    }
+  }
+
+  return undefined;
 }
 
 /**
@@ -426,7 +474,7 @@ export function readRating(root: ParentNode, field: FieldSelector | undefined): 
   const raw =
     field.attribute !== undefined
       ? attr(element, field.attribute)
-      : (attr(element, 'aria-label') ?? text(element));
+      : (attr(element, 'data-rating') ?? attr(element, 'aria-label') ?? text(element));
   return raw === undefined ? undefined : parseRating(raw);
 }
 

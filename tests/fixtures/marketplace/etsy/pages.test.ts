@@ -84,6 +84,27 @@ describe('EtsyAdapter page detection', () => {
     expect(context.url).toBe(SEARCH_URL);
     expect(Number.isNaN(Date.parse(context.detectedAt))).toBe(false);
   });
+
+  it('classifies regional Etsy URL prefixes', () => {
+    expect(
+      adapter.detectPage(
+        'https://www.etsy.com/uk/search?q=wall+art',
+        fixtureDocument('search.html'),
+      ).pageType,
+    ).toBe('search');
+    expect(
+      adapter.detectPage(
+        'https://www.etsy.com/de/shop/FernAndInkStudio',
+        fixtureDocument('shop.html'),
+      ).pageType,
+    ).toBe('seller');
+    expect(
+      adapter.detectPage(
+        'https://www.etsy.com/fr/listing/8123456001/x/reviews',
+        fixtureDocument('reviews.html'),
+      ).pageType,
+    ).toBe('reviews');
+  });
 });
 
 describe('EtsyAdapter search extraction', () => {
@@ -109,7 +130,7 @@ describe('EtsyAdapter search extraction', () => {
       price: { amount: 24, currency: 'USD' },
       rating: 4.9,
       reviewCount: 1284,
-      seller: { externalId: 'FernAndInkStudio', name: 'FernAndInkStudio' },
+      seller: { externalId: 'FernAndInkStudio', name: 'Fern & Ink Studio' },
     });
     expect(result.data[0]?.images).toEqual([
       'https://i.etsystatic.com/100/r/il/aa11bb/8123456001/il_794xN.8123456001_aa11.jpg',
@@ -118,6 +139,70 @@ describe('EtsyAdapter search extraction', () => {
       sourceUrl: SEARCH_URL,
       extractionMethod: 'dom-selector',
     });
+  });
+
+  it('ignores promo copy and uses the current price node', async () => {
+    const result = await adapter.extractSearchResults(
+      fixture('promo-search.html', 'https://www.etsy.com/search?q=promo+prints'),
+    );
+
+    expect(result.data).toHaveLength(2);
+    expect(result.data[0]?.price).toEqual({ amount: 24, currency: 'USD' });
+    // "20% off $24.00" has a percent sign and two numeric runs; it must not be
+    // turned into 2024 USD.
+    expect(result.data[1]?.price).toBeUndefined();
+    // "1,284 reviews, 4.9 out of 5 stars" must yield 4.9, not 1.3.
+    expect(result.data[1]?.rating).toBe(4.9);
+    expect(result.warnings.some((warning: string) => warning.includes('price'))).toBe(true);
+  });
+
+  it('reads the current price and ignores the compare-at price', async () => {
+    const result = await adapter.extractSearchResults(
+      fixture('sale-search.html', 'https://www.etsy.com/search?q=sale+prints'),
+    );
+
+    expect(result.data[0]?.price).toEqual({ amount: 24, currency: 'USD' });
+    expect(result.data[0]?.price?.amount).not.toBe(32);
+  });
+
+  it('derives the seller id from the shop link, not the display name', async () => {
+    const result = await adapter.extractSearchResults(fixtureDocument('search.html'));
+    expect(result.data[0]?.seller).toEqual({
+      externalId: 'FernAndInkStudio',
+      name: 'Fern & Ink Studio',
+    });
+  });
+
+  it('omits seller identity when no shop link exists and keeps the name in attributes', async () => {
+    const document = fixtureDocument('search.html');
+    const shopAnchor = document.querySelector('.v2-listing-card__shop a');
+    shopAnchor?.replaceWith('Fern & Ink Studio');
+
+    const result = await adapter.extractSearchResults(document);
+    expect(result.data[0]?.seller).toBeUndefined();
+    expect(result.data[0]?.attributes).toEqual({ shopName: 'Fern & Ink Studio' });
+    expect(result.warnings.some((warning: string) => warning.includes('seller id'))).toBe(true);
+  });
+
+  it('falls back to data-src for lazy images', async () => {
+    const document = fixtureDocument('search.html');
+    const image = document.querySelector('img.wt-image');
+    const src = image?.getAttribute('src');
+    image?.removeAttribute('src');
+    if (image !== null && image !== undefined && src !== null && src !== undefined) {
+      image.setAttribute('data-src', src);
+    }
+
+    const result = await adapter.extractSearchResults(document);
+    expect(result.data[0]?.images[0]).toBe(src);
+  });
+
+  it('returns empty data with completeness 0 when markup drifts', async () => {
+    const result = await adapter.extractSearchResults(fixtureDocument('markup-drift.html'));
+
+    expect(result.data).toEqual([]);
+    expect(result.completeness).toBe(0);
+    expect(result.warnings.length).toBeGreaterThan(0);
   });
 
   it('never invents a price or count for an incomplete card', async () => {
@@ -186,6 +271,41 @@ describe('EtsyAdapter listing extraction', () => {
     expect(listing?.lastSeenAt).toBe(result.extractedAt);
   });
 
+  it('uses the current buy-box price and ignores strikethrough pricing', async () => {
+    const result = await adapter.extractListingDetail(
+      fixture('sale-listing.html', 'https://www.etsy.com/listing/8123456201/sale-botanical-print'),
+    );
+
+    expect(result.data[0]?.price).toBe(24);
+    expect(result.data[0]?.price).not.toBe(32);
+    expect(result.data[0]?.currency).toBe('USD');
+  });
+
+  it('does not treat blocked-page words inside a description as an error page', async () => {
+    const document = fixture('listing.html', LISTING_URL);
+    const description = document.querySelector('[data-product-details-description-text-content]');
+    if (description !== null) {
+      description.textContent = 'Access denied is printed on this artwork as a joke.';
+    }
+
+    const result = await adapter.extractListingDetail(document);
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0]?.title).toContain('Wall Art');
+  });
+
+  it('de-duplicates repeated gallery images', async () => {
+    const document = fixture('listing.html', LISTING_URL);
+    const gallery = document.querySelector('ul[data-palette-data]');
+    const first = gallery?.querySelector('li');
+    if (gallery !== null && gallery !== undefined && first !== null && first !== undefined) {
+      gallery.appendChild(first.cloneNode(true));
+    }
+
+    const result = await adapter.extractListingDetail(document);
+    const images = result.data[0]?.images ?? [];
+    expect(images.length).toBe(new Set(images).size);
+  });
+
   it('returns a partial result with warnings when the listing shell is missing', async () => {
     const result = await adapter.extractListingDetail(fixtureDocument('empty.html'));
 
@@ -226,17 +346,28 @@ describe('EtsyAdapter shop extraction', () => {
     });
   });
 
-  it('reports a warning when optional shop fields are absent', async () => {
+  it('reports a warning when optional shop fields are absent without lowering completeness', async () => {
     const document = fixtureDocument('shop.html', 'https://www.etsy.com/shop/FernAndInkStudio');
     document.querySelector('[data-listing-count]')?.remove();
 
     const result = await adapter.extractSellerDetail?.(document);
     expect(result?.data).toHaveLength(1);
     expect(result?.data[0]?.listingCount).toBeUndefined();
-    expect(result?.completeness).toBeLessThan(1);
+    expect(result?.completeness).toBe(1);
     expect(result?.warnings.some((warning: string) => warning.includes('listing count'))).toBe(
       true,
     );
+  });
+
+  it('reads data-* attributes when the visible text is empty', async () => {
+    const document = fixtureDocument('shop.html', 'https://www.etsy.com/shop/FernAndInkStudio');
+    const count = document.querySelector('[data-listing-count]');
+    if (count !== null) {
+      count.textContent = '';
+    }
+
+    const result = await adapter.extractSellerDetail?.(document);
+    expect(result?.data[0]?.listingCount).toBe(128);
   });
 });
 
@@ -266,6 +397,23 @@ describe('EtsyAdapter review extraction', () => {
     expect(result?.data[0]?.content).toContain('colors are even richer');
     expect(result?.data[0]?.collectedAt).toBe(result?.extractedAt);
     expect(result?.data[3]?.rating).toBe(3);
+  });
+
+  it('mints deterministic fallback ids when Etsy omits data-review-id', async () => {
+    const document = fixture('reviews.html', `${LISTING_URL}/reviews`);
+    for (const item of document.querySelectorAll('[data-review-id]')) {
+      item.removeAttribute('data-review-id');
+    }
+
+    const first = await adapter.extractReviews?.(document);
+    const second = await adapter.extractReviews?.(document);
+
+    expect(first?.data).toHaveLength(5);
+    expect(first?.completeness).toBe(1);
+    expect(first?.data[0]?.externalId).toMatch(/^fallback-[0-9a-f]{8}$/);
+    expect(first?.data.map((review: { externalId: string }) => review.externalId)).toEqual(
+      second?.data.map((review: { externalId: string }) => review.externalId),
+    );
   });
 
   it('returns an empty partial result when the review list is missing', async () => {

@@ -7,9 +7,10 @@ import type {
 import { AppError } from '@product-intelligence/shared';
 
 import { completeness, mergeTallies, tally, type FieldTally } from '../../extractors/completeness';
-import { attr, parseCount, text } from '../../extractors/dom';
+import { attr, parseCount, queryAllPriority, queryFirst, text } from '../../extractors/dom';
 import {
   buildEntityId,
+  findFieldElement,
   listingExternalIdFromUrl,
   normalizeImageUrl,
   normalizeListingUrl,
@@ -21,6 +22,7 @@ import {
   readFieldRaw,
   readRating,
   shopExternalIdFromUrl,
+  stableHash,
   type ParsedPrice,
 } from '../../extractors/fields';
 import type { ExtractionResult, PageContext, PageType, PlatformAdapter } from '../base/adapter';
@@ -49,16 +51,21 @@ export function detectEtsyPageType(url: string): PageType {
   }
 
   const path = parsed.pathname.toLowerCase();
+  const regional = '(?:[a-z]{2}(?:-[a-z]{2})?\\/)?';
+
   if (path.includes('/reviews')) {
     return 'reviews';
   }
-  if (path.startsWith('/search') || parsed.searchParams.has('search_query')) {
+  if (
+    new RegExp(`^/${regional}search(?:/|$)`).test(path) ||
+    parsed.searchParams.has('search_query')
+  ) {
     return 'search';
   }
   if (path.includes('/listing/')) {
     return 'listing';
   }
-  if (path.startsWith('/shop/') || path.startsWith('/people/')) {
+  if (new RegExp(`^/${regional}(?:shop|people)/`).test(path)) {
     return 'seller';
   }
   return 'unknown';
@@ -73,20 +80,20 @@ function pageTypeFromDocument(document: Document): PageType {
     return 'seller';
   }
 
-  if (document.querySelector(etsySelectors.searchResult.item) !== null) {
+  if (queryAllPriority(document, etsySelectors.searchResult.item).length > 0) {
     return 'search';
   }
-  if (document.querySelector(etsySelectors.reviews.item) !== null) {
+  if (queryAllPriority(document, etsySelectors.reviews.item).length > 0) {
     return 'reviews';
   }
   if (
-    document.querySelector(etsySelectors.listing.title.selector) !== null &&
+    queryFirst(document, etsySelectors.listing.title.selector) !== null &&
     document.querySelector('link[rel="canonical"][href*="/listing/"]') !== null
   ) {
     return 'listing';
   }
   if (
-    document.querySelector(etsySelectors.shop.name.selector) !== null &&
+    queryFirst(document, etsySelectors.shop.name.selector) !== null &&
     document.querySelector('link[rel="canonical"][href*="/shop/"]') !== null
   ) {
     return 'seller';
@@ -134,30 +141,104 @@ function currencyHint(document: Document): string | undefined {
   return code !== undefined && /^[A-Za-z]{3}$/.test(code) ? code.toUpperCase() : undefined;
 }
 
+const PRICE_CONTAINER_SELECTOR =
+  '.v2-listing-card__price, [data-buy-box-region="price"], [data-price-container]';
+const COMPARE_AT_SELECTOR =
+  's, del, [class*="strikethrough"], [class*="compare-at"], [data-compare-at-price]';
+
+function isBareAmount(value: string): boolean {
+  return !/[€£¥￥₹₩₽₺$]/.test(value) && /^[\d.,\u00a0\u202f\s]+$/.test(value);
+}
+
+function stripCompareAt(element: Element): string {
+  const clone = element.cloneNode(true) as Element;
+  for (const compareAt of clone.querySelectorAll(COMPARE_AT_SELECTOR)) {
+    compareAt.remove();
+  }
+  return text(clone);
+}
+
+/**
+ * Resolves the current-price text for a field.
+ *
+ * A declared selector may point at the bare `.currency-value` node, in which
+ * case the surrounding price container supplies the currency symbol. Sale
+ * cards contain a compare-at price as well; those nodes are explicitly removed
+ * so `$24.00 $32.00` never reaches the parser as an ambiguous pair.
+ */
+function priceText(
+  root: ParentNode,
+  field: { selector: string; attribute?: string },
+): string | undefined {
+  let element = findFieldElement(root, field);
+  if (
+    element !== null &&
+    (element.matches(COMPARE_AT_SELECTOR) || element.closest(COMPARE_AT_SELECTOR) !== null)
+  ) {
+    element =
+      queryAllPriority(root, field.selector).find(
+        (candidate) =>
+          !candidate.matches(COMPARE_AT_SELECTOR) &&
+          candidate.closest(COMPARE_AT_SELECTOR) === null,
+      ) ?? null;
+  }
+  if (element === null) {
+    return undefined;
+  }
+
+  let value = text(element);
+  if (value.length === 0) {
+    return attr(element, 'data-price-value') ?? attr(element, 'data-price');
+  }
+
+  if (isBareAmount(value)) {
+    const container = element.closest(PRICE_CONTAINER_SELECTOR) ?? element.parentElement;
+    if (container !== null) {
+      const combined = stripCompareAt(container);
+      if (combined.length > 0 && !isBareAmount(combined)) {
+        return combined;
+      }
+      if (combined.length > 0) {
+        value = combined;
+      }
+    }
+
+    const code =
+      attr(element, 'data-currency-code') ??
+      (container === null || container === undefined
+        ? undefined
+        : attr(container, 'data-currency-code'));
+    if (code !== undefined) {
+      return `${value} ${code}`;
+    }
+  }
+
+  if (element.querySelector(COMPARE_AT_SELECTOR) !== null) {
+    const stripped = stripCompareAt(element);
+    if (stripped.length > 0) {
+      return stripped;
+    }
+  }
+
+  return value;
+}
+
 /**
  * Reads a price field and applies the shared locale-aware parser. Returns
- * `undefined` when the text is absent or carries no currency signal; callers
- * must not replace it with zero.
+ * `undefined` when the text is absent, contains promo/rating wording, or has
+ * more than one numeric run. Callers must not replace it with zero.
  */
 function readPrice(
   root: ParentNode,
   field: { selector: string; attribute?: string; transform?: 'text' | 'number' | 'url' },
   hint: string | undefined,
 ): ParsedPrice | undefined {
-  const raw = readFieldRaw(root, field);
+  const raw = priceText(root, field);
   if (raw === undefined) {
     return undefined;
   }
 
-  const parsed = parsePrice(raw, hint);
-  if (parsed === undefined) {
-    return undefined;
-  }
-
-  return {
-    amount: Math.round(parsed.amount * 100) / 100,
-    currency: parsed.currency.toUpperCase(),
-  };
+  return parsePrice(raw, hint);
 }
 
 /**
@@ -167,15 +248,20 @@ function readPrice(
  */
 function assertReadablePage(document: Document, pageType: string): void {
   const title = (document.title ?? '').toLowerCase();
-  const body = (document.body?.textContent ?? '').toLowerCase().slice(0, 4_000);
-  const combined = `${title} ${body}`;
+  const errorContainer = queryFirst(
+    document,
+    '#captcha-container, [data-testid="captcha"], .captcha-container, iframe[src*="captcha"], [data-page="error"], [data-error-code], .error-page',
+  );
+  const errorText = (errorContainer?.textContent ?? '').toLowerCase();
+  const combined = `${title} ${errorText}`;
 
   const captcha =
-    document.querySelector(
+    queryFirst(
+      document,
       '#captcha-container, [data-testid="captcha"], .captcha-container, iframe[src*="captcha"]',
     ) !== null;
   const forbidden =
-    document.querySelector('[data-error-code="403"], [data-error-code="429"]') !== null;
+    queryFirst(document, '[data-error-code="403"], [data-error-code="429"]') !== null;
   const challenge =
     /just a moment|verify you are human|checking your browser|access denied|403 forbidden|too many requests/.test(
       combined,
@@ -202,15 +288,11 @@ function missingFieldWarnings(
     .map(([name]) => `${scope}: missing ${name}`);
 }
 
-function sellerRef(shop: string | undefined): { externalId: string; name: string } | undefined {
-  return shop === undefined ? undefined : { externalId: shop, name: shop };
-}
-
 function collectImages(document: Document, selector: string, base: string): string[] {
   const seen = new Set<string>();
   const images: string[] = [];
 
-  for (const element of document.querySelectorAll(selector)) {
+  for (const element of queryAllPriority(document, selector)) {
     const raw = attr(element, 'src') ?? attr(element, 'data-src');
     const normalized = normalizeImageUrl(raw, base);
     if (normalized === undefined || seen.has(normalized)) {
@@ -242,6 +324,33 @@ function listingIdentity(
 }
 
 /**
+ * Review permalinks and content are stable across renders, so they can mint a
+ * deterministic fallback id when Etsy omits `data-review-id`.
+ */
+function reviewExternalId(
+  item: Element,
+  author: string | undefined,
+  createdAt: string | undefined,
+  content: string | undefined,
+): string | undefined {
+  const direct = attr(item, 'data-review-id');
+  if (direct !== undefined) {
+    return direct;
+  }
+
+  const permalink = attr(queryFirst(item, 'a[href*="/reviews/"], a[href*="#review"]'), 'href');
+  if (permalink !== undefined) {
+    return `fallback-${stableHash(permalink)}`;
+  }
+
+  if (createdAt !== undefined && content !== undefined) {
+    return `fallback-${stableHash([author ?? '', createdAt, content].join('\u0001'))}`;
+  }
+
+  return undefined;
+}
+
+/**
  * Etsy adapter for search, listing, shop and review pages.
  *
  * Extraction is selector-driven and field-by-field: a missing optional field is
@@ -262,7 +371,7 @@ export class EtsyAdapter implements PlatformAdapter {
     const sourceUrl = pageSourceUrl(document);
     const base = documentBase(document);
     const hint = currencyHint(document);
-    const cards = [...document.querySelectorAll(etsySelectors.searchResult.item)];
+    const cards = queryAllPriority(document, etsySelectors.searchResult.item);
 
     if (cards.length === 0) {
       return {
@@ -286,12 +395,14 @@ export class EtsyAdapter implements PlatformAdapter {
         listingExternalIdFromUrl(url) ?? attr(card, 'data-listing-id') ?? undefined;
       const price = readPrice(card, etsySelectors.searchResult.price, hint);
       const shop = readFieldRaw(card, etsySelectors.searchResult.shop);
+      const shopHref = readFieldRaw(card, etsySelectors.searchResult.shopUrl);
+      const shopUrl = normalizeShopUrl(shopHref, base);
+      const shopExternalId = shopExternalIdFromUrl(shopUrl ?? shopHref);
       const image = normalizeImageUrl(readFieldRaw(card, etsySelectors.searchResult.image), base);
       const rating = readRating(card, etsySelectors.searchResult.rating);
       const reviewCountRaw = readFieldRaw(card, etsySelectors.searchResult.reviewCount);
       const reviewCount = reviewCountRaw === undefined ? undefined : parseCount(reviewCountRaw);
 
-      tallies.push(tally([title, price, url, image, shop, rating, reviewCount]));
       warnings.push(
         ...missingFieldWarnings(scope, [
           ['title', title],
@@ -300,6 +411,7 @@ export class EtsyAdapter implements PlatformAdapter {
           ['price', price],
           ['image', image],
           ['shop', shop],
+          ['seller id', shopExternalId],
           ['rating', rating],
           ['review count', reviewCount],
         ]),
@@ -309,7 +421,20 @@ export class EtsyAdapter implements PlatformAdapter {
         return;
       }
 
-      const seller = sellerRef(shop);
+      // Only emitted records contribute to completeness, so skipped cards can
+      // never report a healthy score with no data.
+      tallies.push(tally([title, url, externalId, price, image]));
+
+      const seller =
+        shopExternalId === undefined
+          ? undefined
+          : {
+              externalId: shopExternalId,
+              ...(shop === undefined ? {} : { name: shop }),
+            };
+      const attributes =
+        shop !== undefined && shopExternalId === undefined ? { shopName: shop } : {};
+
       data.push({
         platform: PLATFORM,
         externalId,
@@ -320,7 +445,7 @@ export class EtsyAdapter implements PlatformAdapter {
         ...(reviewCount === undefined ? {} : { reviewCount }),
         ...(seller === undefined ? {} : { seller }),
         images: image === undefined ? [] : [image],
-        attributes: {},
+        attributes,
         source: {
           sourceUrl: sourceUrl.length > 0 ? sourceUrl : url,
           collectedAt: extractedAt,
@@ -334,7 +459,7 @@ export class EtsyAdapter implements PlatformAdapter {
       data,
       sourceUrl,
       extractedAt,
-      completeness: completeness(total.required, total.present),
+      completeness: data.length === 0 ? 0 : completeness(total.required, total.present),
       warnings,
     };
   }
@@ -371,11 +496,12 @@ export class EtsyAdapter implements PlatformAdapter {
     const price = readPrice(document, etsySelectors.listing.price, hint);
     const description = optionalText(readFieldRaw(document, etsySelectors.listing.description));
     const images = collectImages(document, etsySelectors.listing.images.selector, base);
-    const sellerElement = document.querySelector(etsySelectors.listing.seller.selector);
+    const sellerElement = findFieldElement(document, etsySelectors.listing.seller);
+    const sellerElementHref = attr(sellerElement, 'href');
     const sellerName = optionalText(text(sellerElement));
-    const sellerUrl = normalizeShopUrl(attr(sellerElement, 'href'), base);
+    const sellerUrl = normalizeShopUrl(sellerElementHref, base);
     const sellerExternalId =
-      shopExternalIdFromUrl(sellerUrl) ?? shopExternalIdFromUrl(attr(sellerElement, 'href'));
+      shopExternalIdFromUrl(sellerUrl) ?? shopExternalIdFromUrl(sellerElementHref);
     const seller =
       sellerExternalId === undefined
         ? undefined
@@ -400,7 +526,9 @@ export class EtsyAdapter implements PlatformAdapter {
       ]),
     );
 
-    const total = tally([title, price, description, images, seller, rating, reviewCount, category]);
+    // Required identity/value fields only; optional metadata is warned about
+    // but does not make a record look incomplete.
+    const total = tally([title, url, externalId, price, images]);
 
     const detail: ListingDetail = {
       id: buildEntityId(PLATFORM, 'listing', externalId),
@@ -460,7 +588,7 @@ export class EtsyAdapter implements PlatformAdapter {
       return { data: [], sourceUrl, extractedAt, completeness: 0, warnings };
     }
 
-    const total = tally([name, country, listingCount, rating]);
+    const total = tally([name, externalId, shopUrl]);
     const detail: SellerDetail = {
       id: buildEntityId(PLATFORM, 'seller', externalId),
       platform: PLATFORM,
@@ -489,7 +617,7 @@ export class EtsyAdapter implements PlatformAdapter {
     const sourceUrl = pageSourceUrl(document);
     const base = documentBase(document);
     const listing = listingIdentity(document, base);
-    const items = [...document.querySelectorAll(etsySelectors.reviews.item)];
+    const items = queryAllPriority(document, etsySelectors.reviews.item);
 
     if (listing.externalId === undefined) {
       return {
@@ -521,9 +649,9 @@ export class EtsyAdapter implements PlatformAdapter {
       const content = optionalText(readFieldRaw(item, etsySelectors.reviews.content));
       const dateRaw = readFieldRaw(item, etsySelectors.reviews.date);
       const createdAt = parseIsoDate(dateRaw);
-      const externalId = attr(item, 'data-review-id') ?? undefined;
+      const author = optionalText(readFieldRaw(item, etsySelectors.reviews.author));
+      const externalId = reviewExternalId(item, author, createdAt, content);
 
-      tallies.push(tally([rating, content, createdAt]));
       warnings.push(
         ...missingFieldWarnings(scope, [
           ['rating', rating],
@@ -542,8 +670,16 @@ export class EtsyAdapter implements PlatformAdapter {
         return;
       }
 
+      // Tally only emitted records, including the identity fields that make the
+      // record joinable to its listing.
+      tallies.push(tally([rating, content, createdAt, externalId, listing.externalId]));
+
       data.push({
         id: buildEntityId(PLATFORM, 'review', externalId),
+        // `listingId` is Etsy's external listing id (same value as
+        // `ListingDetail.externalId`), so the data pipeline can match it to
+        // `PipelineRawReview.listingExternalId`; it is not the synthetic
+        // `etsy-listing-…` entity id.
         listingId: listing.externalId as string,
         externalId,
         rating,
@@ -558,7 +694,7 @@ export class EtsyAdapter implements PlatformAdapter {
       data,
       sourceUrl,
       extractedAt,
-      completeness: completeness(total.required, total.present),
+      completeness: data.length === 0 ? 0 : completeness(total.required, total.present),
       warnings,
     };
   }

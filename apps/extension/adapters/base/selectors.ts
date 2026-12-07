@@ -23,6 +23,7 @@ export interface SelectorMap {
     url: FieldSelector;
     image: FieldSelector;
     shop: FieldSelector;
+    shopUrl?: FieldSelector;
     rating?: FieldSelector;
     reviewCount?: FieldSelector;
   };
