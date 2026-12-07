@@ -27,8 +27,7 @@ const MILLISECONDS_PER_MONTH = 30.4375 * 24 * 60 * 60 * 1000;
 export function classifyTrend(observations: readonly TrendPoint[]): TrendDirection {
   const points = observations
     .filter(
-      (point) =>
-        Number.isFinite(point.value) && Number.isFinite(Date.parse(point.observedAt)),
+      (point) => Number.isFinite(point.value) && Number.isFinite(Date.parse(point.observedAt)),
     )
     .map((point) => ({ timestamp: Date.parse(point.observedAt), value: point.value }))
     .sort((a, b) => a.timestamp - b.timestamp);
@@ -42,7 +41,9 @@ export function classifyTrend(observations: readonly TrendPoint[]): TrendDirecti
     return 'unknown';
   }
 
-  const positions = points.map((point) => (point.timestamp - first.timestamp) / MILLISECONDS_PER_MONTH);
+  const positions = points.map(
+    (point) => (point.timestamp - first.timestamp) / MILLISECONDS_PER_MONTH,
+  );
   const meanPosition = positions.reduce((sum, position) => sum + position, 0) / positions.length;
   const meanValue = points.reduce((sum, point) => sum + point.value, 0) / points.length;
 

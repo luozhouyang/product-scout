@@ -93,10 +93,7 @@ function singularize(token: string): string {
 }
 
 /** Normalizes free text into comparable tokens. */
-export function normalizeTokens(
-  text: string,
-  extraStopWords: readonly string[] = [],
-): string[] {
+export function normalizeTokens(text: string, extraStopWords: readonly string[] = []): string[] {
   const stopWords =
     extraStopWords.length > 0
       ? new Set([...DEFAULT_STOP_WORDS, ...extraStopWords.map((word) => word.toLowerCase())])
@@ -113,10 +110,7 @@ export function normalizeTokens(
 }
 
 /** Jaccard similarity between two token sets. */
-export function jaccardSimilarity(
-  left: ReadonlySet<string>,
-  right: ReadonlySet<string>,
-): number {
+export function jaccardSimilarity(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
   if (left.size === 0 || right.size === 0) {
     return 0;
   }
@@ -193,7 +187,9 @@ export function clusterListings(
 
   const threshold = options.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
   const minClusterSize = Math.max(1, options.minClusterSize ?? 1);
-  const tokenSets = listings.map((listing) => new Set(normalizeTokens(listing.title, options.stopWords)));
+  const tokenSets = listings.map(
+    (listing) => new Set(normalizeTokens(listing.title, options.stopWords)),
+  );
 
   const visited = new Array<boolean>(listings.length).fill(false);
   const components: number[][] = [];

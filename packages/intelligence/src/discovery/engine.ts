@@ -11,11 +11,7 @@
 import type { EvidenceReference } from '@product-intelligence/contracts';
 
 import { clusterListings, normalizeTokens } from './clustering.ts';
-import {
-  classifyTrend,
-  type TrendDirection,
-  type TrendPoint,
-} from './trend.ts';
+import { classifyTrend, type TrendDirection, type TrendPoint } from './trend.ts';
 
 export interface KeywordObservation {
   keyword: string;
@@ -239,9 +235,7 @@ class DemandSignalCollector {
  * become results. This enforces the "isolated listings are not niches" and
  * "every demand signal references evidence" rules.
  */
-export function discoverProductOpportunities(
-  input: DiscoveryInput,
-): DiscoveryResult[] {
+export function discoverProductOpportunities(input: DiscoveryInput): DiscoveryResult[] {
   const listings = input.listings ?? [];
   const keywordObservations = input.keywordObservations ?? [];
   const trendObservations = input.trendObservations ?? [];
@@ -337,10 +331,10 @@ export function discoverProductOpportunities(
     const explicitKeywords = uniqueCaseInsensitive(
       matchedKeywords.map((observation) => observation.keyword),
     );
-    const keywords = uniqueCaseInsensitive([
-      ...explicitKeywords,
-      ...cluster.keywords,
-    ]).slice(0, maxKeywords);
+    const keywords = uniqueCaseInsensitive([...explicitKeywords, ...cluster.keywords]).slice(
+      0,
+      maxKeywords,
+    );
 
     const nicheName = cluster.label.length > 0 ? cluster.label : cluster.id;
     const baseNicheId = `niche:${slugify(nicheName)}`;
