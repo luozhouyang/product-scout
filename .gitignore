@@ -40,5 +40,9 @@ coverage
 # Local design and implementation docs
 docs/
 
+# Local worktrees and SDD scratch
+.worktrees/
+.superpowers/
+
 # AI agent worktrees
 .claude/worktrees/
