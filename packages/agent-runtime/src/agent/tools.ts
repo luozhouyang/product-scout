@@ -2,6 +2,7 @@ import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { DEFAULT_TOOL_TIMEOUT_MS } from '../executor/task-executor.ts';
 import type { ToolDefinition, ToolProvider } from '../executor/task-executor.ts';
 
 /**
@@ -25,7 +26,7 @@ export function createAgentTools(provider: ToolProvider): ToolSet {
         execute: async (input, { abortSignal }) =>
           provider.call(name, input, {
             ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-            timeoutMs: definition?.timeoutMs ?? 60_000,
+            timeoutMs: definition?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
             stepId: name,
           }),
       }),

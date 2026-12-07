@@ -23,7 +23,7 @@ export function createResearchAgent(options: ResearchAgentOptions): ToolLoopAgen
     instructions: options.instructions,
     tools: options.tools,
     stopWhen: [
-      isStepCount(options.maxSteps ?? 12),
+      isStepCount(Math.max(1, options.maxSteps ?? 12)),
       hasToolCall(FINAL_TOOL),
       tokenBudgetStop(options.maxTokens),
     ],

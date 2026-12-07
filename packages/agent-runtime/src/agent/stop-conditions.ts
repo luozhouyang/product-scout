@@ -8,7 +8,7 @@ export const FINAL_TOOL = 'generate_research_report';
  * reaches `maxTokens`. Without a configured budget this condition never stops
  * the loop; the step-count and final-tool conditions still bound it.
  */
-export function tokenBudgetStop(maxTokens: number | undefined): StopCondition<ToolSet> {
+export function tokenBudgetStop(maxTokens?: number): StopCondition<ToolSet> {
   return ({ steps }) => {
     if (maxTokens === undefined) return false;
     const used = steps.reduce((sum, step) => sum + (step.usage?.totalTokens ?? 0), 0);

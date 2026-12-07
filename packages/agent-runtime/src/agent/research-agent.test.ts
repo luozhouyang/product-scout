@@ -3,10 +3,35 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createResearchAgent } from './research-agent.ts';
+import { FINAL_TOOL } from './stop-conditions.ts';
 
 const usage = {
   inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 5, text: 5, reasoning: undefined },
+};
+
+function toolCall(toolName: string, toolCallId: string, input: string) {
+  return {
+    content: [{ type: 'tool-call' as const, toolCallId, toolName, input }],
+    finishReason: { unified: 'tool-calls' as const, raw: undefined },
+    usage,
+    warnings: [],
+  };
+}
+
+function textStep(text: string) {
+  return {
+    content: [{ type: 'text' as const, text }],
+    finishReason: { unified: 'stop' as const, raw: undefined },
+    usage,
+    warnings: [],
+  };
+}
+
+const searchTool = {
+  description: 'search',
+  inputSchema: z.object({ query: z.string() }),
+  execute: async () => ({ items: [] }),
 };
 
 describe('createResearchAgent', () => {
@@ -14,25 +39,8 @@ describe('createResearchAgent', () => {
     const calls: unknown[] = [];
     const model = new MockLanguageModelV4({
       doGenerate: [
-        {
-          content: [
-            {
-              type: 'tool-call',
-              toolCallId: 'call-1',
-              toolName: 'search_marketplace_products',
-              input: '{"query":"wall art"}',
-            },
-          ],
-          finishReason: { unified: 'tool-calls', raw: undefined },
-          usage,
-          warnings: [],
-        },
-        {
-          content: [{ type: 'text', text: 'Found candidates.' }],
-          finishReason: { unified: 'stop', raw: undefined },
-          usage,
-          warnings: [],
-        },
+        toolCall('search_marketplace_products', 'call-1', '{"query":"wall art"}'),
+        textStep('Found candidates.'),
       ],
     });
 
@@ -57,5 +65,95 @@ describe('createResearchAgent', () => {
     expect(calls).toEqual([{ query: 'wall art' }]);
     expect(result.text).toBe('Found candidates.');
     expect(result.steps.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('stops after one step when maxSteps is 1', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () =>
+        toolCall('search_marketplace_products', 'call-1', '{"query":"wall art"}'),
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 1,
+      tools: { search_marketplace_products: searchTool },
+    });
+
+    const result = await agent.generate({ prompt: 'find wall art' });
+
+    expect(result.steps).toHaveLength(1);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it('clamps maxSteps below one to a single step', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () =>
+        toolCall('search_marketplace_products', 'call-1', '{"query":"wall art"}'),
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 0,
+      tools: { search_marketplace_products: searchTool },
+    });
+
+    const result = await agent.generate({ prompt: 'find wall art' });
+
+    expect(result.steps).toHaveLength(1);
+  });
+
+  it('stops as soon as the final report tool is called', async () => {
+    let finalCalls = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: [
+        toolCall(FINAL_TOOL, 'call-1', '{}'),
+        toolCall('search_marketplace_products', 'call-2', '{"query":"more"}'),
+      ],
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 10,
+      tools: {
+        [FINAL_TOOL]: {
+          description: 'final report',
+          inputSchema: z.unknown(),
+          execute: async () => {
+            finalCalls += 1;
+            return { ok: true };
+          },
+        },
+        search_marketplace_products: searchTool,
+      },
+    });
+
+    const result = await agent.generate({ prompt: 'find wall art' });
+
+    expect(finalCalls).toBe(1);
+    expect(result.steps).toHaveLength(1);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it('stops when the token budget is reached', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () =>
+        toolCall('search_marketplace_products', 'call-1', '{"query":"wall art"}'),
+    });
+
+    const agent = createResearchAgent({
+      model,
+      instructions: 'research',
+      maxSteps: 10,
+      maxTokens: 1,
+      tools: { search_marketplace_products: searchTool },
+    });
+
+    const result = await agent.generate({ prompt: 'find wall art' });
+
+    expect(result.steps).toHaveLength(1);
+    expect(model.doGenerateCalls).toHaveLength(1);
   });
 });
