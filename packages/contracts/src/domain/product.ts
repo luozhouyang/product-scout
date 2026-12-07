@@ -1,0 +1,126 @@
+import { z } from 'zod';
+
+import {
+  ConfidenceSchema,
+  CurrencySchema,
+  IdSchema,
+  IsoDateSchema,
+  JsonObjectSchema,
+  NonNegativeNumberSchema,
+  UrlSchema,
+} from '../schemas/primitives.ts';
+
+export const ProductTypeSchema = z.enum(['physical', 'digital', 'handmade', 'pod', 'unknown']);
+
+export type ProductType = z.infer<typeof ProductTypeSchema>;
+
+export const ProductSchema = z.object({
+  id: IdSchema,
+  canonicalName: z.string().min(1),
+  description: z.string().optional(),
+  categoryId: IdSchema.optional(),
+  attributes: JsonObjectSchema,
+  productType: ProductTypeSchema,
+  createdAt: IsoDateSchema,
+  updatedAt: IsoDateSchema,
+});
+
+export type Product = z.infer<typeof ProductSchema>;
+
+export const PlatformListingSchema = z.object({
+  id: IdSchema,
+  productId: IdSchema.optional(),
+  platform: z.string().min(1),
+  externalId: z.string().min(1),
+  url: UrlSchema,
+  title: z.string().min(1),
+  description: z.string().optional(),
+  price: NonNegativeNumberSchema.optional(),
+  currency: CurrencySchema.optional(),
+  sellerId: IdSchema.optional(),
+  category: z.string().optional(),
+  imageUrls: z.array(UrlSchema),
+  attributes: JsonObjectSchema,
+  firstSeenAt: IsoDateSchema,
+  lastSeenAt: IsoDateSchema,
+});
+
+export type PlatformListing = z.infer<typeof PlatformListingSchema>;
+
+export const ProductMatchTypeSchema = z.enum([
+  'same_product',
+  'similar_product',
+  'same_product_concept',
+]);
+
+export const ProductMatchingMethodSchema = z.enum([
+  'manual',
+  'attribute',
+  'text_similarity',
+  'image_similarity',
+  'ai',
+]);
+
+export const ProductMatchSchema = z.object({
+  id: IdSchema,
+  sourceListingId: IdSchema,
+  targetListingId: IdSchema,
+  matchType: ProductMatchTypeSchema,
+  confidence: ConfidenceSchema,
+  matchingMethod: ProductMatchingMethodSchema,
+  reviewedAt: IsoDateSchema.optional(),
+});
+
+export type ProductMatch = z.infer<typeof ProductMatchSchema>;
+
+export const ProductCategorySchema = z.object({
+  id: IdSchema,
+  name: z.string().min(1),
+  parentId: IdSchema.optional(),
+});
+
+export type ProductCategory = z.infer<typeof ProductCategorySchema>;
+
+/** Normalized listing shape produced by the data engine. */
+export const NormalizedListingSchema = z.object({
+  platform: z.string().min(1),
+  externalId: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  url: UrlSchema,
+  price: z
+    .object({
+      amount: NonNegativeNumberSchema,
+      currency: CurrencySchema,
+    })
+    .optional(),
+  rating: z.number().min(0).max(5).optional(),
+  reviewCount: z.number().int().nonnegative().optional(),
+  seller: z
+    .object({
+      externalId: z.string().min(1),
+      name: z.string().optional(),
+    })
+    .optional(),
+  images: z.array(UrlSchema),
+  category: z.string().optional(),
+  attributes: JsonObjectSchema,
+  source: z.object({
+    sourceUrl: UrlSchema,
+    collectedAt: IsoDateSchema,
+    extractionMethod: z.string().min(1),
+  }),
+});
+
+export type NormalizedListing = z.infer<typeof NormalizedListingSchema>;
+
+/** Per-record data quality signals. */
+export const DataQualitySchema = z.object({
+  completeness: ConfidenceSchema,
+  freshness: ConfidenceSchema,
+  sourceReliability: ConfidenceSchema,
+  confidence: ConfidenceSchema,
+  warnings: z.array(z.string()),
+});
+
+export type DataQuality = z.infer<typeof DataQualitySchema>;

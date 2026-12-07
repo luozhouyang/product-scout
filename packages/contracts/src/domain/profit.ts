@@ -1,0 +1,77 @@
+import { z } from 'zod';
+
+import {
+  CurrencySchema,
+  IdSchema,
+  IsoDateSchema,
+  NonNegativeNumberSchema,
+  PositiveIntSchema,
+  UrlSchema,
+} from '../schemas/primitives.ts';
+
+export const ProductCostProfileSchema = z.object({
+  productId: IdSchema.optional(),
+  purchaseCost: NonNegativeNumberSchema,
+  productionCost: NonNegativeNumberSchema,
+  packagingCost: NonNegativeNumberSchema,
+  inboundShipping: NonNegativeNumberSchema,
+  outboundShipping: NonNegativeNumberSchema,
+  platformFees: NonNegativeNumberSchema,
+  paymentFees: NonNegativeNumberSchema,
+  advertisingCost: NonNegativeNumberSchema,
+  refundAllowance: NonNegativeNumberSchema,
+  taxCost: NonNegativeNumberSchema,
+  otherCosts: NonNegativeNumberSchema,
+  currency: CurrencySchema,
+});
+
+export type ProductCostProfile = z.infer<typeof ProductCostProfileSchema>;
+
+export const PlatformFeeRuleSchema = z.object({
+  platform: z.string().min(1),
+  market: z.string().min(1),
+  effectiveFrom: IsoDateSchema,
+  effectiveTo: IsoDateSchema.optional(),
+  transactionFeeRate: z.number().nonnegative().optional(),
+  paymentFeeRate: z.number().nonnegative().optional(),
+  fixedPaymentFee: NonNegativeNumberSchema.optional(),
+  listingFee: NonNegativeNumberSchema.optional(),
+  referralFeeRate: z.number().nonnegative().optional(),
+  advertisingFeeModel: z.string().optional(),
+  sourceUrl: UrlSchema.optional(),
+  verifiedAt: IsoDateSchema.optional(),
+});
+
+export type PlatformFeeRule = z.infer<typeof PlatformFeeRuleSchema>;
+
+export const ProfitCalculationInputSchema = z.object({
+  sellingPrice: NonNegativeNumberSchema,
+  quantity: PositiveIntSchema,
+  costs: ProductCostProfileSchema,
+  feeRule: PlatformFeeRuleSchema,
+});
+
+export type ProfitCalculationInput = z.infer<typeof ProfitCalculationInputSchema>;
+
+export const ProfitCalculationResultSchema = z.object({
+  revenue: NonNegativeNumberSchema,
+  totalVariableCost: NonNegativeNumberSchema,
+  grossProfit: z.number(),
+  netProfit: z.number(),
+  grossMargin: z.number(),
+  netMargin: z.number(),
+  breakEvenPrice: NonNegativeNumberSchema,
+  breakEvenQuantity: NonNegativeNumberSchema.optional(),
+});
+
+export type ProfitCalculationResult = z.infer<typeof ProfitCalculationResultSchema>;
+
+export const ProfitScenarioSchema = z.object({
+  id: IdSchema,
+  name: z.string().min(1),
+  input: ProfitCalculationInputSchema,
+  result: ProfitCalculationResultSchema,
+  createdAt: IsoDateSchema,
+});
+
+export type ProfitScenario = z.infer<typeof ProfitScenarioSchema>;

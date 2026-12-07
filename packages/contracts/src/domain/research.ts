@@ -1,0 +1,66 @@
+import { z } from 'zod';
+
+import { IdSchema, IsoDateSchema } from '../schemas/primitives.ts';
+
+export const TaskStatusSchema = z.enum([
+  'pending',
+  'running',
+  'waiting_for_browser',
+  'paused',
+  'completed',
+  'partial',
+  'failed',
+  'cancelled',
+]);
+
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const CompetitionPreferenceSchema = z.enum(['low', 'medium', 'high', 'any']);
+
+export type CompetitionPreference = z.infer<typeof CompetitionPreferenceSchema>;
+
+export const ResearchTimeRangeSchema = z.object({
+  from: IsoDateSchema.optional(),
+  to: IsoDateSchema.optional(),
+});
+
+export type ResearchTimeRange = z.infer<typeof ResearchTimeRangeSchema>;
+
+export const ResearchTaskInputSchema = z.object({
+  goal: z.string().min(1),
+  platforms: z.array(z.string().min(1)).min(1),
+  targetProfitMargin: z.number().min(0).max(1).optional(),
+  competitionPreference: CompetitionPreferenceSchema.optional(),
+  timeRange: ResearchTimeRangeSchema.optional(),
+});
+
+export type ResearchTaskInput = z.infer<typeof ResearchTaskInputSchema>;
+
+export const ResearchTaskSchema = z.object({
+  id: IdSchema,
+  name: z.string().min(1),
+  status: TaskStatusSchema,
+  input: ResearchTaskInputSchema,
+  platforms: z.array(z.string().min(1)),
+  progress: z.number().min(0).max(1),
+  startedAt: IsoDateSchema.optional(),
+  completedAt: IsoDateSchema.optional(),
+  createdAt: IsoDateSchema,
+});
+
+export type ResearchTask = z.infer<typeof ResearchTaskSchema>;
+
+export const ResearchTaskStepSchema = z.object({
+  id: IdSchema,
+  taskId: IdSchema,
+  name: z.string().min(1),
+  status: TaskStatusSchema,
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  startedAt: IsoDateSchema.optional(),
+  completedAt: IsoDateSchema.optional(),
+  error: z.string().optional(),
+  retryCount: z.number().int().nonnegative(),
+});
+
+export type ResearchTaskStep = z.infer<typeof ResearchTaskStepSchema>;

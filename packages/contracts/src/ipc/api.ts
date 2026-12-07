@@ -1,0 +1,544 @@
+import { z } from 'zod';
+
+import {
+  AgentEventSchema,
+  AgentPlanSchema,
+  AgentSessionSchema,
+  AgentToolCallSchema,
+} from '../domain/agent.ts';
+import { MarketSchema, TrendObservationSchema } from '../domain/market.ts';
+import {
+  OpportunityEvidenceSchema,
+  OpportunitySchema,
+  OpportunityScoreSchema,
+} from '../domain/opportunity.ts';
+import { PlatformSchema } from '../domain/platform.ts';
+import {
+  ProfitCalculationInputSchema,
+  ProfitCalculationResultSchema,
+  ProfitScenarioSchema,
+} from '../domain/profit.ts';
+import {
+  ResearchTaskInputSchema,
+  ResearchTaskSchema,
+  ResearchTaskStepSchema,
+  TaskStatusSchema,
+} from '../domain/research.ts';
+import { ReportFormatSchema, ResearchReportSchema } from '../domain/report.ts';
+import { PricingStrategySchema, SupplierQuoteSchema, SupplierSchema } from '../domain/supplier.ts';
+import {
+  ConfidenceSchema,
+  CurrencySchema,
+  IdSchema,
+  IsoDateSchema,
+  NonNegativeIntSchema,
+  NonNegativeNumberSchema,
+  PositiveIntSchema,
+  ScoreSchema,
+  UrlSchema,
+} from '../schemas/primitives.ts';
+
+const PaginationSchema = z.object({
+  limit: PositiveIntSchema.optional(),
+  offset: NonNegativeIntSchema.optional(),
+});
+
+export const AppInfoSchema = z.object({
+  name: z.string().min(1),
+  version: z.string().min(1),
+  isPackaged: z.boolean(),
+  platform: z.enum(['darwin', 'win32', 'linux']),
+  userDataPath: z.string().min(1),
+});
+
+export type AppInfo = z.infer<typeof AppInfoSchema>;
+
+export const AppSettingsSchema = z.object({
+  theme: z.enum(['light', 'dark', 'system']),
+  locale: z.string().min(1),
+  defaultCurrency: CurrencySchema,
+  dataRetentionDays: NonNegativeIntSchema,
+});
+
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export const AppSettingsUpdateSchema = AppSettingsSchema.partial();
+
+export type AppSettingsUpdate = z.infer<typeof AppSettingsUpdateSchema>;
+
+export const BrowserSchema = z.enum(['chrome', 'chromium', 'edge', 'brave']);
+
+export type Browser = z.infer<typeof BrowserSchema>;
+
+export const ExtensionStatusSchema = z.object({
+  installed: z.boolean(),
+  connected: z.boolean(),
+  browser: BrowserSchema.optional(),
+  extensionVersion: z.string().optional(),
+  nativeHostVersion: z.string().optional(),
+  lastSeenAt: IsoDateSchema.optional(),
+});
+
+export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
+
+export const InstallNativeHostInputSchema = z.object({
+  browser: BrowserSchema,
+  force: z.boolean().optional(),
+});
+
+export type InstallNativeHostInput = z.infer<typeof InstallNativeHostInputSchema>;
+
+export const InstallNativeHostResultSchema = z.object({
+  installed: z.boolean(),
+  manifestPath: z.string().min(1),
+  socketPath: z.string().optional(),
+});
+
+export type InstallNativeHostResult = z.infer<typeof InstallNativeHostResultSchema>;
+
+export const DatabaseInfoSchema = z.object({
+  path: z.string().min(1),
+  sizeBytes: NonNegativeIntSchema,
+  schemaVersion: z.string().min(1),
+  walMode: z.boolean(),
+});
+
+export type DatabaseInfo = z.infer<typeof DatabaseInfoSchema>;
+
+export const DatabaseBackupInputSchema = z.object({
+  destinationPath: z.string().optional(),
+});
+
+export type DatabaseBackupInput = z.infer<typeof DatabaseBackupInputSchema>;
+
+export const DatabaseBackupResultSchema = z.object({
+  filePath: z.string().min(1),
+  sizeBytes: NonNegativeIntSchema,
+  createdAt: IsoDateSchema,
+});
+
+export type DatabaseBackupResult = z.infer<typeof DatabaseBackupResultSchema>;
+
+export const DashboardCountsSchema = z.object({
+  platforms: NonNegativeIntSchema,
+  listings: NonNegativeIntSchema,
+  sellers: NonNegativeIntSchema,
+  reviews: NonNegativeIntSchema,
+  opportunities: NonNegativeIntSchema,
+  researchTasks: NonNegativeIntSchema,
+});
+
+export type DashboardCounts = z.infer<typeof DashboardCountsSchema>;
+
+export const DashboardSummarySchema = z.object({
+  available: z.boolean(),
+  counts: DashboardCountsSchema,
+  recentTasks: z.array(ResearchTaskSchema),
+  topOpportunities: z.array(OpportunitySchema),
+  warnings: z.array(z.string()),
+});
+
+export type DashboardSummary = z.infer<typeof DashboardSummarySchema>;
+
+export const ResearchListInputSchema = PaginationSchema.extend({
+  status: TaskStatusSchema.optional(),
+});
+
+export type ResearchListInput = z.infer<typeof ResearchListInputSchema>;
+
+export const ResearchIdInputSchema = z.object({
+  id: IdSchema,
+});
+
+export type ResearchIdInput = z.infer<typeof ResearchIdInputSchema>;
+
+export const ResearchRerunStepInputSchema = z.object({
+  taskId: IdSchema,
+  stepId: IdSchema,
+});
+
+export type ResearchRerunStepInput = z.infer<typeof ResearchRerunStepInputSchema>;
+
+export const ResearchPlanInputSchema = z.object({
+  goal: z.string().min(1),
+  platforms: z.array(z.string().min(1)).optional(),
+});
+
+export type ResearchPlanInput = z.infer<typeof ResearchPlanInputSchema>;
+
+export const OpportunityListInputSchema = PaginationSchema.extend({
+  nicheId: IdSchema.optional(),
+  status: z.string().min(1).optional(),
+  minScore: ScoreSchema.optional(),
+});
+
+export type OpportunityListInput = z.infer<typeof OpportunityListInputSchema>;
+
+export const OpportunityIdInputSchema = z.object({
+  id: IdSchema,
+});
+
+export type OpportunityIdInput = z.infer<typeof OpportunityIdInputSchema>;
+
+export const OpportunityDetailSchema = z.object({
+  opportunity: OpportunitySchema,
+  score: OpportunityScoreSchema.optional(),
+  evidence: z.array(OpportunityEvidenceSchema),
+});
+
+export type OpportunityDetail = z.infer<typeof OpportunityDetailSchema>;
+
+export const MarketIdInputSchema = z.object({
+  marketId: IdSchema,
+});
+
+export type MarketIdInput = z.infer<typeof MarketIdInputSchema>;
+
+export const MarketOverviewSchema = z.object({
+  market: MarketSchema,
+  available: z.boolean(),
+  listingCount: NonNegativeIntSchema,
+  sellerCount: NonNegativeIntSchema,
+  keywordCount: NonNegativeIntSchema,
+  averagePrice: NonNegativeNumberSchema.optional(),
+  confidence: ConfidenceSchema,
+  warnings: z.array(z.string()),
+});
+
+export type MarketOverview = z.infer<typeof MarketOverviewSchema>;
+
+export const MarketTrendsInputSchema = z.object({
+  marketId: IdSchema,
+  keywordIds: z.array(IdSchema).optional(),
+  limit: PositiveIntSchema.optional(),
+});
+
+export type MarketTrendsInput = z.infer<typeof MarketTrendsInputSchema>;
+
+export const CompetitionAnalysisInputSchema = z.object({
+  marketId: IdSchema,
+  nicheId: IdSchema.optional(),
+});
+
+export type CompetitionAnalysisInput = z.infer<typeof CompetitionAnalysisInputSchema>;
+
+export const PriceRangeSchema = z.object({
+  minimum: NonNegativeNumberSchema,
+  maximum: NonNegativeNumberSchema,
+});
+
+export type PriceRange = z.infer<typeof PriceRangeSchema>;
+
+export const CompetitionAnalysisSchema = z.object({
+  competitorCount: NonNegativeIntSchema,
+  sellerConcentration: ConfidenceSchema,
+  averagePrice: NonNegativeNumberSchema.optional(),
+  priceRange: PriceRangeSchema.optional(),
+  confidence: ConfidenceSchema,
+  warnings: z.array(z.string()),
+});
+
+export type CompetitionAnalysis = z.infer<typeof CompetitionAnalysisSchema>;
+
+export const CustomerAnalysisInputSchema = z.object({
+  marketId: IdSchema,
+  nicheId: IdSchema.optional(),
+});
+
+export type CustomerAnalysisInput = z.infer<typeof CustomerAnalysisInputSchema>;
+
+export const CustomerSegmentSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  share: ConfidenceSchema.optional(),
+});
+
+export type CustomerSegment = z.infer<typeof CustomerSegmentSchema>;
+
+export const CustomerAnalysisSchema = z.object({
+  segments: z.array(CustomerSegmentSchema),
+  painPoints: z.array(z.string()),
+  motivations: z.array(z.string()),
+  confidence: ConfidenceSchema,
+  warnings: z.array(z.string()),
+});
+
+export type CustomerAnalysis = z.infer<typeof CustomerAnalysisSchema>;
+
+export const ProfitSimulationInputSchema = z.object({
+  base: ProfitCalculationInputSchema,
+  sellingPrices: z.array(NonNegativeNumberSchema).optional(),
+  purchaseCosts: z.array(NonNegativeNumberSchema).optional(),
+  advertisingCosts: z.array(NonNegativeNumberSchema).optional(),
+  refundRates: z.array(ConfidenceSchema).optional(),
+  exchangeRates: z.array(z.number().positive()).optional(),
+});
+
+export type ProfitSimulationInput = z.infer<typeof ProfitSimulationInputSchema>;
+
+export const ProfitSimulationResultSchema = z.object({
+  label: z.string().min(1),
+  input: ProfitCalculationInputSchema,
+  result: ProfitCalculationResultSchema,
+});
+
+export type ProfitSimulationResult = z.infer<typeof ProfitSimulationResultSchema>;
+
+export const ProfitSaveScenarioInputSchema = z.object({
+  name: z.string().min(1),
+  input: ProfitCalculationInputSchema,
+  pricingStrategy: PricingStrategySchema.optional(),
+});
+
+export type ProfitSaveScenarioInput = z.infer<typeof ProfitSaveScenarioInputSchema>;
+
+export const SourcingListSuppliersInputSchema = PaginationSchema.extend({
+  query: z.string().optional(),
+  platform: z.string().min(1).optional(),
+});
+
+export type SourcingListSuppliersInput = z.infer<typeof SourcingListSuppliersInputSchema>;
+
+export const SourcingGetQuotesInputSchema = z.object({
+  supplierId: IdSchema.optional(),
+  productId: IdSchema.optional(),
+});
+
+export type SourcingGetQuotesInput = z.infer<typeof SourcingGetQuotesInputSchema>;
+
+export const ReportsListInputSchema = PaginationSchema.extend({
+  taskId: IdSchema.optional(),
+  opportunityId: IdSchema.optional(),
+  format: ReportFormatSchema.optional(),
+});
+
+export type ReportsListInput = z.infer<typeof ReportsListInputSchema>;
+
+export const ReportsExportInputSchema = z.object({
+  reportId: IdSchema,
+  format: ReportFormatSchema,
+});
+
+export type ReportsExportInput = z.infer<typeof ReportsExportInputSchema>;
+
+export const AiProviderKindSchema = z.enum(['openai', 'anthropic', 'openai_compatible', 'ollama']);
+
+export type AiProviderKind = z.infer<typeof AiProviderKindSchema>;
+
+export const AiProviderSchema = z.object({
+  id: IdSchema,
+  name: z.string().min(1),
+  kind: AiProviderKindSchema,
+  baseUrl: UrlSchema.optional(),
+  model: z.string().min(1),
+  enabled: z.boolean(),
+  hasApiKey: z.boolean(),
+});
+
+export type AiProvider = z.infer<typeof AiProviderSchema>;
+
+export const AiProviderUpsertSchema = z.object({
+  id: IdSchema.optional(),
+  name: z.string().min(1),
+  kind: AiProviderKindSchema,
+  baseUrl: UrlSchema.optional(),
+  model: z.string().min(1),
+  apiKey: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+
+export type AiProviderUpsert = z.infer<typeof AiProviderUpsertSchema>;
+
+export const AiTestProviderInputSchema = z.object({
+  providerId: IdSchema,
+});
+
+export type AiTestProviderInput = z.infer<typeof AiTestProviderInputSchema>;
+
+export const AiTestProviderResultSchema = z.object({
+  ok: z.boolean(),
+  latencyMs: NonNegativeIntSchema.optional(),
+  error: z.string().optional(),
+});
+
+export type AiTestProviderResult = z.infer<typeof AiTestProviderResultSchema>;
+
+export const AiChatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant', 'system']),
+  content: z.string(),
+});
+
+export type AiChatMessage = z.infer<typeof AiChatMessageSchema>;
+
+export const AiChatInputSchema = z.object({
+  messages: z.array(AiChatMessageSchema).min(1),
+  providerId: IdSchema.optional(),
+  model: z.string().optional(),
+});
+
+export type AiChatInput = z.infer<typeof AiChatInputSchema>;
+
+export const AiChatResultSchema = z.object({
+  content: z.string(),
+  model: z.string().min(1),
+  usage: z
+    .object({
+      inputTokens: NonNegativeIntSchema,
+      outputTokens: NonNegativeIntSchema,
+    })
+    .optional(),
+});
+
+export type AiChatResult = z.infer<typeof AiChatResultSchema>;
+
+export const SkillSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().min(1),
+  version: z.string().min(1),
+  tools: z.array(z.string().min(1)),
+  content: z.string().optional(),
+});
+
+export type Skill = z.infer<typeof SkillSchema>;
+
+export const AgentCreateSessionInputSchema = z.object({
+  goal: z.string().min(1),
+});
+
+export type AgentCreateSessionInput = z.infer<typeof AgentCreateSessionInputSchema>;
+
+export const AgentSessionIdInputSchema = z.object({
+  sessionId: IdSchema,
+});
+
+export type AgentSessionIdInput = z.infer<typeof AgentSessionIdInputSchema>;
+
+export const AgentStartInputSchema = z.object({
+  sessionId: IdSchema,
+  planId: IdSchema,
+});
+
+export type AgentStartInput = z.infer<typeof AgentStartInputSchema>;
+
+export const AgentConfirmToolInputSchema = z.object({
+  sessionId: IdSchema,
+  toolCallId: IdSchema,
+  approved: z.boolean(),
+});
+
+export type AgentConfirmToolInput = z.infer<typeof AgentConfirmToolInputSchema>;
+
+export const AgentEventsInputSchema = z.object({
+  sessionId: IdSchema,
+});
+
+export type AgentEventsInput = z.infer<typeof AgentEventsInputSchema>;
+
+export const IpcMap = {
+  'app.getInfo': { input: z.undefined(), output: AppInfoSchema },
+  'settings.get': { input: z.undefined(), output: AppSettingsSchema },
+  'settings.update': { input: AppSettingsUpdateSchema, output: AppSettingsSchema },
+  'extension.getStatus': { input: z.undefined(), output: ExtensionStatusSchema },
+  'extension.installNativeHost': {
+    input: InstallNativeHostInputSchema,
+    output: InstallNativeHostResultSchema,
+  },
+  'database.getInfo': { input: z.undefined(), output: DatabaseInfoSchema },
+  'database.backup': { input: DatabaseBackupInputSchema, output: DatabaseBackupResultSchema },
+  'platforms.list': { input: z.undefined(), output: z.array(PlatformSchema) },
+  'platforms.setEnabled': {
+    input: z.object({ id: IdSchema, enabled: z.boolean() }),
+    output: PlatformSchema,
+  },
+  'dashboard.getSummary': { input: z.undefined(), output: DashboardSummarySchema },
+  'research.create': { input: ResearchTaskInputSchema, output: ResearchTaskSchema },
+  'research.list': { input: ResearchListInputSchema, output: z.array(ResearchTaskSchema) },
+  'research.get': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.start': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.pause': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.resume': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.cancel': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.rerunStep': {
+    input: ResearchRerunStepInputSchema,
+    output: ResearchTaskStepSchema,
+  },
+  'research.plan': { input: ResearchPlanInputSchema, output: AgentPlanSchema },
+  'opportunities.list': {
+    input: OpportunityListInputSchema,
+    output: z.array(OpportunitySchema),
+  },
+  'opportunities.get': { input: OpportunityIdInputSchema, output: OpportunityDetailSchema },
+  'market.getOverview': { input: MarketIdInputSchema, output: MarketOverviewSchema },
+  'market.getTrends': {
+    input: MarketTrendsInputSchema,
+    output: z.array(TrendObservationSchema),
+  },
+  'market.getCompetition': {
+    input: CompetitionAnalysisInputSchema,
+    output: CompetitionAnalysisSchema,
+  },
+  'market.getCustomer': {
+    input: CustomerAnalysisInputSchema,
+    output: CustomerAnalysisSchema,
+  },
+  'profit.calculate': {
+    input: ProfitCalculationInputSchema,
+    output: ProfitCalculationResultSchema,
+  },
+  'profit.simulate': {
+    input: ProfitSimulationInputSchema,
+    output: z.array(ProfitSimulationResultSchema),
+  },
+  'profit.saveScenario': {
+    input: ProfitSaveScenarioInputSchema,
+    output: ProfitScenarioSchema,
+  },
+  'sourcing.listSuppliers': {
+    input: SourcingListSuppliersInputSchema,
+    output: z.array(SupplierSchema),
+  },
+  'sourcing.getQuotes': {
+    input: SourcingGetQuotesInputSchema,
+    output: z.array(SupplierQuoteSchema),
+  },
+  'reports.list': { input: ReportsListInputSchema, output: z.array(ResearchReportSchema) },
+  'reports.export': { input: ReportsExportInputSchema, output: ResearchReportSchema },
+  'ai.listProviders': { input: z.undefined(), output: z.array(AiProviderSchema) },
+  'ai.saveProvider': { input: AiProviderUpsertSchema, output: AiProviderSchema },
+  'ai.testProvider': { input: AiTestProviderInputSchema, output: AiTestProviderResultSchema },
+  'ai.chat': { input: AiChatInputSchema, output: AiChatResultSchema },
+  'skills.list': { input: z.undefined(), output: z.array(SkillSchema) },
+  'agent.createSession': {
+    input: AgentCreateSessionInputSchema,
+    output: AgentSessionSchema,
+  },
+  'agent.plan': { input: AgentSessionIdInputSchema, output: AgentPlanSchema },
+  'agent.start': { input: AgentStartInputSchema, output: AgentSessionSchema },
+  'agent.cancel': { input: AgentSessionIdInputSchema, output: AgentSessionSchema },
+  'agent.confirmTool': { input: AgentConfirmToolInputSchema, output: AgentToolCallSchema },
+  'agent.events': { input: AgentEventsInputSchema, output: z.array(AgentEventSchema) },
+} as const;
+
+export type IpcMap = typeof IpcMap;
+
+export type IpcChannel = keyof IpcMap;
+
+export type IpcInput<K extends IpcChannel> = z.infer<IpcMap[K]['input']>;
+
+export type IpcOutput<K extends IpcChannel> = z.infer<IpcMap[K]['output']>;
+
+/** Channels that are contractually defined but may return `NOT_IMPLEMENTED`. */
+export const M1_IPC_CHANNELS = [
+  'app.getInfo',
+  'settings.get',
+  'settings.update',
+  'extension.getStatus',
+  'extension.installNativeHost',
+  'database.getInfo',
+  'database.backup',
+  'platforms.list',
+  'platforms.setEnabled',
+  'dashboard.getSummary',
+] as const satisfies readonly IpcChannel[];
+
+export type M1IpcChannel = (typeof M1_IPC_CHANNELS)[number];
