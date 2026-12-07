@@ -1,3 +1,4 @@
+import { REDACTED } from '@product-intelligence/shared';
 import { Badge } from '@product-intelligence/ui/components/badge';
 
 export type TaskStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
@@ -20,6 +21,8 @@ export interface TaskStepDiagnostics {
 
 export interface TaskDiagnosticsData {
   taskId: string;
+  /** Persisted task status, when the data source exposes it. */
+  status?: string | undefined;
   /** Human-readable label of the step that is currently executing. */
   currentStep?: string | undefined;
   /** Total elapsed execution time. */
@@ -36,6 +39,24 @@ export interface TaskDiagnosticsData {
 }
 
 const EMPTY = '—';
+const MAX_REASON_LENGTH = 500;
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const API_KEY_PATTERN = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/gi;
+
+/** Keeps a failure reason shareable even if an upstream service was careless. */
+export function redactFailureReason(reason: string | undefined): string | undefined {
+  if (reason === undefined) {
+    return undefined;
+  }
+  return reason
+    .replace(BEARER_PATTERN, `Bearer ${REDACTED}`)
+    .replace(API_KEY_PATTERN, REDACTED)
+    .slice(0, MAX_REASON_LENGTH);
+}
+
+function safeReason(reason: string | undefined): string {
+  return redactFailureReason(reason) ?? EMPTY;
+}
 
 export function formatDuration(durationMs: number | undefined): string {
   if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) {
@@ -45,7 +66,9 @@ export function formatDuration(durationMs: number | undefined): string {
     return `${Math.round(durationMs)} ms`;
   }
   if (durationMs < 60_000) {
-    return `${(durationMs / 1_000).toFixed(1)} s`;
+    // Round to one decimal but never render "60.0 s" just below one minute.
+    const seconds = Math.min(59.9, Math.round(durationMs / 100) / 10);
+    return `${seconds.toFixed(1)} s`;
   }
   const minutes = Math.floor(durationMs / 60_000);
   const seconds = Math.round((durationMs % 60_000) / 1_000);
@@ -83,15 +106,16 @@ function statusVariant(status: TaskStepStatus): 'destructive' | 'secondary' | 'o
 /**
  * Read-only task observability panel (§18.3).
  *
- * The current running-task route is still a Task 1.6 placeholder, so this
- * component is the integration point for the future `research.get`/progress
- * data: render it with a `TaskDiagnosticsData` built from the task plus its
- * step records. It never derives or invents missing values.
+ * The running-task route mounts this from `research.get`; step records are not
+ * exposed by the current IPC contract, so the panel renders an explicit
+ * “No step records yet” state instead of inventing steps. It never derives or
+ * invents missing values.
  */
 export function TaskDiagnostics({ task }: { task: TaskDiagnosticsData }) {
   return (
     <section className="space-y-4" aria-label="Task diagnostics">
       <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 sm:grid-cols-3">
+        <Field label="Status" value={task.status ?? EMPTY} />
         <Field label="Current step" value={task.currentStep ?? EMPTY} />
         <Field label="Elapsed" value={formatDuration(task.durationMs)} />
         <Field label="Inputs" value={count(task.inputCount)} />
@@ -99,7 +123,7 @@ export function TaskDiagnostics({ task }: { task: TaskDiagnosticsData }) {
         <Field label="Data sources" value={task.sources?.join(', ') ?? EMPTY} />
         <Field label="Retries" value={count(task.retryCount)} />
         <Field label="Confidence" value={formatConfidence(task.confidence)} />
-        <Field label="Failure reason" value={task.failureReason ?? EMPTY} />
+        <Field label="Failure reason" value={safeReason(task.failureReason)} />
         <Field label="Task" value={task.taskId} />
       </dl>
 

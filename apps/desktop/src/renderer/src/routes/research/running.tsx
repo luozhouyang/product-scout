@@ -1,16 +1,130 @@
-import { RoutePlaceholder } from '../../components/page-shell';
+import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { EmptyState } from '../../components/empty-state';
+import { PageHeader } from '../../components/page-header';
+import { PageShell } from '../../components/page-shell';
+import { TaskDiagnostics, type TaskDiagnosticsData } from '../../components/task-diagnostics';
 
 /**
- * Task 1.6 keeps this route as a placeholder because no research-task query is
- * exposed yet. Integration point: once `research.get`/progress data is wired,
- * render `<TaskDiagnostics task={...} />` above the live step list so every
- * §18.3 field is visible.
+ * Reads an explicit task id from the hash query, e.g.
+ * `#/research/running?taskId=task-1`.
+ */
+export function readResearchTaskId(hash: string): string | undefined {
+  const query = hash.split('?')[1] ?? '';
+  const params = new URLSearchParams(query);
+  const id = params.get('taskId') ?? params.get('id');
+  return id === null || id.length === 0 ? undefined : id;
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
+function taskDurationMs(task: {
+  startedAt?: string | undefined;
+  completedAt?: string | undefined;
+}): number | undefined {
+  if (task.startedAt === undefined) {
+    return undefined;
+  }
+  const started = Date.parse(task.startedAt);
+  const ended = task.completedAt === undefined ? Date.now() : Date.parse(task.completedAt);
+  if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) {
+    return undefined;
+  }
+  return ended - started;
+}
+
+/**
+ * Running/detail route. It resolves a task id from the hash query or the most
+ * recent research task, loads it through `research.get`, and renders every
+ * available §18.3 field. The IPC contract does not expose step records yet, so
+ * `TaskDiagnostics` shows its explicit empty-steps state rather than inventing
+ * progress. If the service is unavailable the route says so honestly.
  */
 export function RunningResearchPage() {
+  const explicitId = readResearchTaskId(window.location.hash);
+  const listQuery = useIpcQuery('research.list', { limit: 20 });
+  const fallbackTask =
+    listQuery.data?.find((task) => task.status === 'running') ?? listQuery.data?.[0];
+  const taskId = explicitId ?? fallbackTask?.id;
+
+  const detailQuery = useIpcQuery(
+    'research.get',
+    { id: taskId ?? '' },
+    { enabled: taskId !== undefined, retry: false },
+  );
+
+  if (taskId === undefined) {
+    const listErrorCode = errorCodeOf(listQuery.error);
+    return (
+      <PageShell>
+        <PageHeader
+          title="Running Tasks"
+          description="Follow live research steps, data sources and per-step progress."
+        />
+        <EmptyState
+          title={listQuery.isLoading ? 'Loading research tasks…' : 'No research task selected'}
+          description={
+            listQuery.isLoading
+              ? 'The task list is loading from the desktop service.'
+              : listErrorCode === undefined
+                ? 'Start a research task or open this page with ?taskId=… to inspect its diagnostics.'
+                : `Task details are unavailable (${listErrorCode}).`
+          }
+        />
+      </PageShell>
+    );
+  }
+
+  if (detailQuery.isLoading) {
+    return (
+      <PageShell>
+        <PageHeader
+          title="Running Tasks"
+          description="Follow live research steps, data sources and per-step progress."
+        />
+        <EmptyState title="Loading task details…" />
+      </PageShell>
+    );
+  }
+
+  if (detailQuery.error !== null || detailQuery.data === undefined) {
+    const errorCode = errorCodeOf(detailQuery.error);
+    return (
+      <PageShell>
+        <PageHeader
+          title="Running Tasks"
+          description="Follow live research steps, data sources and per-step progress."
+        />
+        <EmptyState
+          title="Task details unavailable"
+          description={
+            errorCode === undefined
+              ? 'The desktop service did not return this research task.'
+              : `The desktop service returned ${errorCode}.`
+          }
+        />
+      </PageShell>
+    );
+  }
+
+  const task = detailQuery.data;
+  const diagnostics: TaskDiagnosticsData = {
+    taskId: task.id,
+    status: task.status,
+    durationMs: taskDurationMs(task),
+    sources: task.platforms,
+  };
+
   return (
-    <RoutePlaceholder
-      title="Running Tasks"
-      description="Follow live research steps, data sources and per-step progress."
-    />
+    <PageShell>
+      <PageHeader
+        title={task.name}
+        description={`Live diagnostics for ${task.input.goal}`}
+        eyebrow="Running task"
+      />
+      <TaskDiagnostics task={diagnostics} />
+    </PageShell>
   );
 }

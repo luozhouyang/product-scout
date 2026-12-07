@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { createLogger, redactForLog } from './logger';
@@ -73,6 +77,72 @@ describe('redactForLog', () => {
     expect(() => redactForLog(value)).not.toThrow();
     expect(JSON.stringify(redactForLog(value))).toContain('[Circular]');
   });
+
+  it('redacts case-insensitively but keeps tokenCount/sessionId/contentType visible', () => {
+    const value = redactForLog({
+      API_KEY: 'sk-upper-secret',
+      Authorization: 'Bearer upper-secret',
+      TokenCount: 5,
+      SessionId: 'session-1',
+      ContentType: 'application/json',
+      pageText: 'page text secret',
+      rawPage: 'raw page secret',
+      markdown: 'markdown secret',
+      safe: 'visible',
+    });
+
+    const serialized = JSON.stringify(value);
+    expect(serialized).not.toContain('sk-upper-secret');
+    expect(serialized).not.toContain('upper-secret');
+    expect(serialized).not.toContain('page text secret');
+    expect(serialized).not.toContain('raw page secret');
+    expect(serialized).not.toContain('markdown secret');
+    expect(serialized).toContain('session-1');
+    expect(serialized).toContain('application/json');
+    expect(serialized).toContain('5');
+    expect(serialized).toContain('visible');
+  });
+
+  it('redacts class instances, binary data, maps, sets, headers and URLs', () => {
+    class SecretBox {
+      apiKey = 'sk-class-secret';
+      safe = 'class-visible';
+    }
+
+    const value = redactForLog({
+      box: new SecretBox(),
+      buffer: Buffer.from('sk-buffer-secret'),
+      map: new Map([
+        ['token', 'map-secret'],
+        ['safe', 'map-visible'],
+      ]),
+      set: new Set(['sk-set-secret', 'set-visible']),
+      headers: new Headers({
+        authorization: 'Bearer header-secret',
+        'x-safe': 'header-visible',
+      }),
+      url: new URL('https://user:pass@example.com/path?token=sk-url-secret#frag'),
+    });
+
+    const serialized = JSON.stringify(value);
+    for (const secret of [
+      'sk-class-secret',
+      'sk-buffer-secret',
+      'map-secret',
+      'sk-set-secret',
+      'header-secret',
+      'sk-url-secret',
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).not.toContain('@example.com');
+    expect(serialized).toContain('class-visible');
+    expect(serialized).toContain('map-visible');
+    expect(serialized).toContain('set-visible');
+    expect(serialized).toContain('header-visible');
+    expect(serialized).toContain('[Binary data:');
+    expect(serialized).toContain('example.com/path');
+  });
 });
 
 describe('createLogger', () => {
@@ -136,5 +206,68 @@ describe('createLogger', () => {
     });
     expect(JSON.stringify(record)).not.toContain('abcdef123456');
     expect(JSON.stringify(record)).not.toContain('at ');
+  });
+
+  it('redacts plain-string messages and interpolation arguments', () => {
+    const destination = memoryDestination();
+    const logger = createLogger({
+      logsDir: '/tmp/product-intelligence-test',
+      level: 'debug',
+      destination,
+    });
+
+    logger.info('plain sk-plain-secret-1234');
+    logger.info('interpolated %s and %s', 'sk-interp-secret-1234', 'Bearer interp-secret');
+    logger.info({ safe: 'visible' }, 'third %s', 'sk-third-secret-1234');
+
+    const line = destination.lines.join('');
+    expect(line).not.toContain('sk-plain-secret-1234');
+    expect(line).not.toContain('sk-interp-secret-1234');
+    expect(line).not.toContain('interp-secret');
+    expect(line).not.toContain('sk-third-secret-1234');
+    expect(line).toContain('[REDACTED]');
+    expect(line).toContain('visible');
+  });
+
+  it('redacts top-level pino bindings as well as child fields', () => {
+    const destination = memoryDestination();
+    const logger = createLogger({
+      logsDir: '/tmp/product-intelligence-test',
+      level: 'debug',
+      destination,
+    });
+
+    logger.child({ module: 'ipc', token: 'sk-binding-secret' }).info('bound');
+
+    const record = JSON.parse(destination.lines.join('')) as Record<string, unknown>;
+    expect(record['module']).toBe('ipc');
+    expect(record['token']).toBe('[REDACTED]');
+    expect(JSON.stringify(record)).not.toContain('sk-binding-secret');
+  });
+
+  it('writes through the pino-roll daily transport when no destination is injected', async () => {
+    const logsDir = mkdtempSync(join(tmpdir(), 'pi-log-'));
+    try {
+      const logger = createLogger({ logsDir, level: 'info' });
+      logger.info({ safe: 'transport-visible' }, 'transport works');
+      await new Promise<void>((resolve, reject) => {
+        logger.flush((error) => {
+          if (error === undefined) {
+            resolve();
+          } else {
+            reject(error);
+          }
+        });
+      });
+
+      const files = readdirSync(logsDir);
+      const logFile = files.find((file) => file.endsWith('.log'));
+      expect(logFile).toBeDefined();
+      const content = readFileSync(join(logsDir, logFile ?? ''), 'utf8');
+      expect(content).toContain('transport works');
+      expect(content).toContain('transport-visible');
+    } finally {
+      rmSync(logsDir, { recursive: true, force: true });
+    }
   });
 });

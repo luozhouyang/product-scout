@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, session } from 'electron';
 import { join } from 'node:path';
+import type { Logger } from 'pino';
 
 import { createAppPaths } from './app-paths';
 import { createResearchIpcHandlers } from './ipc/handlers/research';
@@ -30,10 +31,12 @@ if (userDataOverride) {
 
 let desktopContainer: DesktopContainer | undefined;
 let unsubscribeEvents: (() => void) | undefined;
+let appLogger: Logger | undefined;
 let shuttingDown = false;
 
 app.on('before-quit', (event) => {
   if (shuttingDown || desktopContainer === undefined) {
+    appLogger?.flush();
     return;
   }
 
@@ -41,6 +44,7 @@ app.on('before-quit', (event) => {
   shuttingDown = true;
   unsubscribeEvents?.();
   void desktopContainer.stop().finally(() => {
+    appLogger?.flush();
     app.quit();
   });
 });
@@ -50,6 +54,7 @@ async function bootstrap(): Promise<void> {
   // One logger per process; every module and IPC handler shares this instance
   // (and therefore one pino-roll transport).
   const logger = createLogger({ logsDir: appPaths.logs });
+  appLogger = logger;
   logger.info({ userData: appPaths.userData }, 'product intelligence starting');
 
   const defaultSession = session.defaultSession;

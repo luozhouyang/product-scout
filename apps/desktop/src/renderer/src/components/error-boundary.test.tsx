@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ErrorBoundary, buildErrorDiagnostics } from './error-boundary';
@@ -72,5 +73,31 @@ describe('ErrorBoundary', () => {
       timestamp: '2026-12-07T00:00:00.000Z',
     });
     expect(JSON.stringify(diagnostics)).not.toContain('raw crash value');
+  });
+
+  it('clears the error when resetKey changes', async () => {
+    let shouldThrow = true;
+    function MaybeBroken(): ReactNode {
+      if (shouldThrow) {
+        throw Object.assign(new Error('route failed'), { code: 'ROUTE_FAILED' });
+      }
+      return <p>Recovered page</p>;
+    }
+
+    const { rerender } = render(
+      <ErrorBoundary resetKey="/research/running">
+        <MaybeBroken />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText('ROUTE_FAILED')).toBeInTheDocument();
+
+    shouldThrow = false;
+    rerender(
+      <ErrorBoundary resetKey="/research/history">
+        <MaybeBroken />
+      </ErrorBoundary>,
+    );
+
+    expect(await screen.findByText('Recovered page')).toBeInTheDocument();
   });
 });

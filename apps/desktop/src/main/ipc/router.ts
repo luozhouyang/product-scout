@@ -11,6 +11,7 @@ import {
 import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
 import type { Logger } from 'pino';
 
+import { redactForLog, redactLogString } from '../logging/logger';
 import { getRendererRoot } from '../renderer-root';
 import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
@@ -133,7 +134,11 @@ function sanitizeContext(
     return undefined;
   }
   try {
-    const serialized = JSON.stringify(context);
+    const redacted = redactForLog(context);
+    if (redacted === null || typeof redacted !== 'object' || Array.isArray(redacted)) {
+      return undefined;
+    }
+    const serialized = JSON.stringify(redacted);
     if (serialized === undefined) {
       return undefined;
     }
@@ -182,7 +187,7 @@ function toIpcError(error: unknown): IpcError {
   if (isAppError(error)) {
     return new IpcError({
       code: error.code,
-      message: error.message,
+      message: redactLogString(error.message),
       retryable: error.retryable,
       ...(error.context === undefined ? {} : { context: error.context }),
     });
@@ -431,16 +436,21 @@ function logIpcFailure(
     return;
   }
   const correlationId = correlationIdOf(input);
-  logger.error(
-    {
-      module: 'ipc',
-      channel,
-      errorCode: errorCodeOf(error),
-      retryable: isRetryable(error),
-      ...(correlationId === undefined ? {} : { correlationId }),
-    },
-    'ipc handler failed',
-  );
+  const errorCode = errorCodeOf(error);
+  const record = {
+    module: 'ipc',
+    channel,
+    errorCode,
+    retryable: isRetryable(error),
+    ...(correlationId === undefined ? {} : { correlationId }),
+  };
+  // Validation and not-yet-implemented channels are expected user outcomes,
+  // not process faults; keep error level for unexpected handler failures.
+  if (errorCode === 'INVALID_INPUT' || errorCode === 'NOT_IMPLEMENTED') {
+    logger.warn(record, 'ipc handler rejected');
+    return;
+  }
+  logger.error(record, 'ipc handler failed');
 }
 
 export function createIpcRouter(services: IpcServices, options: IpcRouterOptions = {}): IpcRouter {

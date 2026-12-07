@@ -68,10 +68,18 @@ describe('observability error flow', () => {
         platforms: {
           list: () => [],
           setEnabled: () => {
-            throw new AppError('EXTRACTION_FAILED', 'connector rejected the request', {
-              retryable: true,
-              context: { taskId: 'task-1' },
-            });
+            throw new AppError(
+              'EXTRACTION_FAILED',
+              'connector rejected Bearer raw-message-secret for sk-message-secret-1234',
+              {
+                retryable: true,
+                context: {
+                  taskId: 'task-1',
+                  apiKey: 'sk-context-secret-1234',
+                  nested: { cookie: 'session=context-secret' },
+                },
+              },
+            );
           },
         },
       },
@@ -83,13 +91,21 @@ describe('observability error flow', () => {
       .invoke('platforms.setEnabled', FILE_EVENT, input)
       .catch((caught: unknown) => caught);
 
-    // Renderer-facing payload keeps its existing structured shape.
-    expect(transportPayload(error)).toEqual({
+    // Renderer-facing payload keeps its structured shape, but secrets are
+    // redacted in both the message and nested context before they cross IPC.
+    const payload = transportPayload(error);
+    expect(payload).toEqual({
       code: 'EXTRACTION_FAILED',
-      message: 'connector rejected the request',
+      message: 'connector rejected Bearer [REDACTED] for [REDACTED]',
       retryable: true,
-      context: { taskId: 'task-1' },
+      context: {
+        taskId: 'task-1',
+        apiKey: '[REDACTED]',
+        nested: { cookie: '[REDACTED]' },
+      },
     });
+    expect(JSON.stringify(payload)).not.toContain('raw-message-secret');
+    expect(JSON.stringify(payload)).not.toContain('sk-message-secret-1234');
 
     const record = JSON.parse(destination.lines.join('')) as Record<string, unknown>;
     expect(record).toMatchObject({
@@ -99,6 +115,7 @@ describe('observability error flow', () => {
       retryable: true,
       correlationId: 'task-1',
       msg: 'ipc handler failed',
+      level: 50,
     });
     expect(record['timestamp']).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(JSON.stringify(record)).not.toContain('"input"');
@@ -126,6 +143,8 @@ describe('observability error flow', () => {
       module: 'ipc',
       channel: 'not.a.channel',
       errorCode: 'INVALID_INPUT',
+      level: 40,
+      msg: 'ipc handler rejected',
     });
   });
 

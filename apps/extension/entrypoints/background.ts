@@ -20,11 +20,7 @@ import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
-import {
-  TaskDispatcher,
-  taskCompletedEnvelope,
-  taskFailedEnvelope,
-} from '../task-engine/dispatcher';
+import { TaskDispatcher, taskCompletedEnvelope } from '../task-engine/dispatcher';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
 import { Scheduler } from '../task-engine/scheduler';
 import { TabManager } from '../task-engine/tab-manager';
@@ -299,7 +295,7 @@ class ExtensionRuntime {
       return;
     }
 
-    this.nativeClient?.send(taskFailedEnvelope(outcome.task, error));
+    this.messenger?.taskFailed(outcome.task, error);
     await this.publish();
   }
 
@@ -321,10 +317,11 @@ class ExtensionRuntime {
       tasks.find((task) => task.status === 'accepted') ??
       tasks.find((task) => task.status === 'paused') ??
       null;
+    const lastFailed = tasks.find((task) => task.status === 'failed');
     const lastErrorCode =
-      tasks.find((task) => task.status === 'failed' && task.errorCode !== undefined)?.errorCode ??
-      this.connection.lastErrorCode ??
-      null;
+      lastFailed === undefined
+        ? (this.connection.lastErrorCode ?? null)
+        : (lastFailed.errorCode ?? null);
 
     return {
       connection: this.connection.status,

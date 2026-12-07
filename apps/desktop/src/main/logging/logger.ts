@@ -7,9 +7,19 @@ import pino, { type DestinationStream, type LogFn, type Logger, type LoggerOptio
  * `authorization`, tokens, cookies, passwords) and complete page payloads
  * (`html`, `pageContent`, response bodies). Matching is case-insensitive and
  * applies at every depth.
+ *
+ * The trailing alphanumeric guard keeps benign counters/identifiers such as
+ * `tokenCount`, `sessionId` and `contentType` visible while still matching
+ * `apiKey`, `pageText` and `rawPage`.
  */
-const SENSITIVE_KEY_PATTERN =
-  /(api[-_]?key|access[-_]?key|private[-_]?key|token|authorization|cookie|password|passwd|secret|credential|session|html|page[-_]?content|raw[-_]?content|text[-_]?content|body|content)/i;
+const CREDENTIAL_KEY_PATTERN =
+  /(api[-_]?key|access[-_]?key|private[-_]?key|token|authorization|cookie|password|passwd|secret|credential|session)(?![A-Za-z0-9])/i;
+const CONTENT_KEY_PATTERN =
+  /(html|page(?:[-_]?(?:content|text|body|html))?|raw(?:[-_]?(?:content|page|html))?|text[-_]?content|body(?:[-_]?(?:text|content|html))?|content|markdown)(?![A-Za-z0-9])/i;
+
+function isSensitiveKey(key: string): boolean {
+  return CREDENTIAL_KEY_PATTERN.test(key) || CONTENT_KEY_PATTERN.test(key);
+}
 
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const API_KEY_PATTERN = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/gi;
@@ -30,19 +40,6 @@ export interface CreateLoggerOptions {
   destination?: DestinationStream;
 }
 
-export interface LogContext {
-  module?: string;
-  taskId?: string;
-  connectorId?: string;
-  correlationId?: string;
-  errorCode?: string;
-}
-
-function isPlainObject(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function redactString(value: string): string {
   return value.replace(BEARER_PATTERN, `Bearer ${REDACTED}`).replace(API_KEY_PATTERN, REDACTED);
 }
@@ -60,6 +57,27 @@ function sanitizeError(error: Error): Record<string, unknown> {
   };
 }
 
+function sanitizeUrl(value: URL): string {
+  const safe = new URL(value.toString());
+  safe.username = '';
+  safe.password = '';
+  safe.hash = '';
+  for (const key of [...safe.searchParams.keys()]) {
+    if (isSensitiveKey(key)) {
+      safe.searchParams.set(key, REDACTED);
+    }
+  }
+  return safe.toString();
+}
+
+function redactHeaders(value: Headers, ancestors: readonly object[]): unknown {
+  const headers: Record<string, string> = {};
+  for (const [key, entry] of value.entries()) {
+    headers[key] = entry;
+  }
+  return redact(headers, ancestors);
+}
+
 function redact(value: unknown, ancestors: readonly object[]): unknown {
   if (value === null || value === undefined) {
     return value;
@@ -73,31 +91,54 @@ function redact(value: unknown, ancestors: readonly object[]): unknown {
     return value;
   }
 
-  if (value instanceof Error) {
-    return sanitizeError(value);
-  }
-
-  if (value instanceof Date) {
-    return value;
-  }
-
-  if (!Array.isArray(value) && !isPlainObject(value)) {
-    return value;
-  }
-
   if (ancestors.includes(value)) {
     return CIRCULAR;
   }
 
   const nextAncestors = [...ancestors, value];
 
+  if (value instanceof Error) {
+    return sanitizeError(value);
+  }
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  if (value instanceof ArrayBuffer || value instanceof Uint8Array) {
+    return `[Binary data: ${value.byteLength} bytes]`;
+  }
+
+  if (value instanceof URL) {
+    return sanitizeUrl(value);
+  }
+
+  if (typeof Headers !== 'undefined' && value instanceof Headers) {
+    return redactHeaders(value, nextAncestors);
+  }
+
+  if (value instanceof Map) {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of value.entries()) {
+      const safeKey = redactString(String(key));
+      result[safeKey] = isSensitiveKey(safeKey) ? REDACTED : redact(entry, nextAncestors);
+    }
+    return result;
+  }
+
+  if (value instanceof Set) {
+    return [...value.values()].map((entry) => redact(entry, nextAncestors));
+  }
+
   if (Array.isArray(value)) {
     return value.map((item) => redact(item, nextAncestors));
   }
 
+  // Walk own enumerable properties for every object, including class
+  // instances, so a custom class cannot smuggle a secret through verbatim.
   const result: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    result[key] = SENSITIVE_KEY_PATTERN.test(key) ? REDACTED : redact(entry, nextAncestors);
+    result[key] = isSensitiveKey(key) ? REDACTED : redact(entry, nextAncestors);
   }
   return result;
 }
@@ -108,10 +149,17 @@ function redact(value: unknown, ancestors: readonly object[]): unknown {
  * Credential-shaped keys and full page bodies become `[REDACTED]`; Error
  * instances are reduced to `name`, `code`, `message` and `retryable` (no
  * stack); bearer tokens and API-key-shaped strings in messages are censored.
- * The input is never mutated.
+ * Dates become ISO strings, binary buffers are summarized, and Map/Set/Headers/
+ * URL and class instances are copied property-by-property. The input is never
+ * mutated.
  */
 export function redactForLog(value: unknown): unknown {
   return redact(value, []);
+}
+
+/** Redacts credential-shaped substrings inside a plain string. */
+export function redactLogString(value: string): string {
+  return redactString(value);
 }
 
 function defaultLevel(): string {
@@ -134,6 +182,13 @@ function buildOptions(options: CreateLoggerOptions): LoggerOptions {
     // these paths cover pino's own bindings/serializers.
     redact: {
       paths: [
+        'apiKey',
+        'api_key',
+        'token',
+        'authorization',
+        'cookie',
+        'password',
+        'secret',
         '*.apiKey',
         '*.api_key',
         '*.authorization',
@@ -148,8 +203,11 @@ function buildOptions(options: CreateLoggerOptions): LoggerOptions {
     },
     hooks: {
       logMethod(this: Logger, args: Parameters<LogFn>, method: LogFn): void {
-        if (args.length > 0 && typeof args[0] === 'object' && args[0] !== null) {
-          args[0] = redactForLog(args[0]) as never;
+        // Redact *every* argument, not just an object-first record: pino's
+        // `logger.info('Bearer …')` and `%s` interpolation arguments also
+        // reach the file untouched otherwise.
+        for (let index = 0; index < args.length; index += 1) {
+          args[index] = redactForLog(args[index]) as never;
         }
         method.apply(this, args);
       },

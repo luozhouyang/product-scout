@@ -351,7 +351,7 @@ export class NativeClient {
     this.currentStatus = lastErrorCode === undefined ? status : { ...status, lastErrorCode };
     for (const listener of this.statusListeners) {
       try {
-        listener(status);
+        listener(this.currentStatus);
       } catch (error) {
         console.error('[native-client] status listener failed', error);
       }

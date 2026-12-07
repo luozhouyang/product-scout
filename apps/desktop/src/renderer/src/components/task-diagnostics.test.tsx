@@ -1,7 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { TaskDiagnostics, formatConfidence, formatDuration } from './task-diagnostics';
+import {
+  TaskDiagnostics,
+  formatConfidence,
+  formatDuration,
+  redactFailureReason,
+} from './task-diagnostics';
 
 describe('TaskDiagnostics', () => {
   it('renders every §18.3 task field and per-step observability field', () => {
@@ -9,6 +14,7 @@ describe('TaskDiagnostics', () => {
       <TaskDiagnostics
         task={{
           taskId: 'task-1',
+          status: 'running',
           currentStep: 'verify results',
           durationMs: 65_000,
           inputCount: 120,
@@ -47,6 +53,7 @@ describe('TaskDiagnostics', () => {
     );
 
     expect(screen.getByText('verify results')).toBeInTheDocument();
+    expect(screen.getByText('running')).toBeInTheDocument();
     expect(screen.getByText('1m 5s')).toBeInTheDocument();
     expect(screen.getByText('120')).toBeInTheDocument();
     expect(screen.getByText('80')).toBeInTheDocument();
@@ -66,6 +73,22 @@ describe('TaskDiagnostics', () => {
     expect(screen.getByText('No step records yet.')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
   });
+
+  it('redacts credential-shaped failure reasons before rendering', () => {
+    render(
+      <TaskDiagnostics
+        task={{
+          taskId: 'task-3',
+          failureReason: 'request failed with Bearer raw-failure-secret and sk-failure-secret-1234',
+        }}
+      />,
+    );
+
+    const rendered = document.body.textContent ?? '';
+    expect(rendered).toContain('Bearer [REDACTED]');
+    expect(rendered).not.toContain('raw-failure-secret');
+    expect(rendered).not.toContain('sk-failure-secret-1234');
+  });
 });
 
 describe('diagnostics formatters', () => {
@@ -73,8 +96,15 @@ describe('diagnostics formatters', () => {
     expect(formatDuration(undefined)).toBe('—');
     expect(formatDuration(250)).toBe('250 ms');
     expect(formatDuration(1_250)).toBe('1.3 s');
+    expect(formatDuration(59_999)).toBe('59.9 s');
     expect(formatConfidence(undefined)).toBe('—');
     expect(formatConfidence(0.5)).toBe('50%');
     expect(formatConfidence(75)).toBe('75%');
+  });
+
+  it('redacts failure reasons defensively', () => {
+    expect(redactFailureReason(undefined)).toBeUndefined();
+    expect(redactFailureReason('Bearer abcdef')).toBe('Bearer [REDACTED]');
+    expect(redactFailureReason('key sk-failure-secret-1234')).toBe('key [REDACTED]');
   });
 });

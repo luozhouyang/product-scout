@@ -1,7 +1,7 @@
 import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligence/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { NativeClient, type NativePortLike } from './native-client';
+import { NativeClient, type NativeClientStatus, type NativePortLike } from './native-client';
 import { OutboundMessenger } from './outbound';
 
 const TIMESTAMP = '2026-12-07T00:00:00.000Z';
@@ -230,6 +230,27 @@ describe('NativeClient', () => {
 
     expect(client.status).toMatchObject({
       status: 'connected',
+      lastErrorCode: 'EXTRACTION_FAILED',
+    });
+  });
+
+  it('keeps lastErrorCode in the status passed to listeners after later changes', async () => {
+    const { client, ports } = createHarness();
+    connected = client;
+    await client.connect();
+    const statuses: NativeClientStatus[] = [];
+    client.onStatus((status) => statuses.push(status));
+
+    ports[0]?.receive({
+      ...inbound(),
+      type: 'task.failed',
+      payload: { taskId: 'task-1', error: 'page blocked', errorCode: 'EXTRACTION_FAILED' },
+    });
+    ports[0]?.closeFromHost('Host exited unexpectedly');
+
+    expect(statuses.at(-1)).toMatchObject({
+      status: 'disconnected',
+      lastError: 'Host exited unexpectedly',
       lastErrorCode: 'EXTRACTION_FAILED',
     });
   });
