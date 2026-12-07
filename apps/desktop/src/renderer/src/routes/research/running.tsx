@@ -1,8 +1,11 @@
+import type { ResearchTask } from '@product-intelligence/contracts';
+
 import { useIpcQuery } from '../../hooks/use-ipc-query';
 import { EmptyState } from '../../components/empty-state';
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { TaskDiagnostics, type TaskDiagnosticsData } from '../../components/task-diagnostics';
+import { AgentChat } from '../../features/agent/agent-chat';
 
 /**
  * Reads an explicit task id from the hash query, e.g.
@@ -12,6 +15,14 @@ export function readResearchTaskId(hash: string): string | undefined {
   const query = hash.split('?')[1] ?? '';
   const params = new URLSearchParams(query);
   const id = params.get('taskId') ?? params.get('id');
+  return id === null || id.length === 0 ? undefined : id;
+}
+
+/** Reads the agent session id from the hash query (`?sessionId=…`). */
+export function readResearchSessionId(hash: string): string | undefined {
+  const query = hash.split('?')[1] ?? '';
+  const params = new URLSearchParams(query);
+  const id = params.get('sessionId') ?? params.get('session');
   return id === null || id.length === 0 ? undefined : id;
 }
 
@@ -43,17 +54,54 @@ function taskDurationMs(task: {
  * progress. If the service is unavailable the route says so honestly.
  */
 export function RunningResearchPage() {
-  const explicitId = readResearchTaskId(window.location.hash);
-  const listQuery = useIpcQuery('research.list', { limit: 20 });
+  const hash = window.location.hash;
+  const sessionId = readResearchSessionId(hash);
+  const explicitId = readResearchTaskId(hash);
+
+  // A session page follows the conversation; only an explicit task id should
+  // pull in diagnostics, so the recent-task fallback is disabled there.
+  const listQuery = useIpcQuery(
+    'research.list',
+    { limit: 20 },
+    { enabled: sessionId === undefined && explicitId === undefined },
+  );
   const fallbackTask =
     listQuery.data?.find((task) => task.status === 'running') ?? listQuery.data?.[0];
-  const taskId = explicitId ?? fallbackTask?.id;
+  const taskId = explicitId ?? (sessionId === undefined ? fallbackTask?.id : undefined);
 
   const detailQuery = useIpcQuery(
     'research.get',
     { id: taskId ?? '' },
     { enabled: taskId !== undefined, retry: false },
   );
+
+  if (sessionId !== undefined) {
+    const detailErrorCode = errorCodeOf(detailQuery.error);
+    return (
+      <PageShell>
+        <PageHeader
+          title="Research session"
+          description="Follow the agent's plan, tool calls and findings as they stream in."
+          eyebrow="Running session"
+        />
+        <AgentChat sessionId={sessionId} />
+        {explicitId === undefined ? null : detailQuery.isLoading ? (
+          <EmptyState title="Loading task diagnostics…" />
+        ) : detailQuery.error !== null || detailQuery.data === undefined ? (
+          <EmptyState
+            title="Task diagnostics unavailable"
+            description={
+              detailErrorCode === undefined
+                ? 'The desktop service did not return this research task.'
+                : `The desktop service returned ${detailErrorCode}.`
+            }
+          />
+        ) : (
+          <TaskDiagnostics task={diagnosticsFor(detailQuery.data)} />
+        )}
+      </PageShell>
+    );
+  }
 
   if (taskId === undefined) {
     const listErrorCode = errorCodeOf(listQuery.error);
@@ -110,13 +158,6 @@ export function RunningResearchPage() {
   }
 
   const task = detailQuery.data;
-  const diagnostics: TaskDiagnosticsData = {
-    taskId: task.id,
-    status: task.status,
-    durationMs: taskDurationMs(task),
-    sources: task.platforms,
-  };
-
   return (
     <PageShell>
       <PageHeader
@@ -124,7 +165,16 @@ export function RunningResearchPage() {
         description={`Live diagnostics for ${task.input.goal}`}
         eyebrow="Running task"
       />
-      <TaskDiagnostics task={diagnostics} />
+      <TaskDiagnostics task={diagnosticsFor(task)} />
     </PageShell>
   );
+}
+
+function diagnosticsFor(task: ResearchTask): TaskDiagnosticsData {
+  return {
+    taskId: task.id,
+    status: task.status,
+    durationMs: taskDurationMs(task),
+    sources: task.platforms,
+  };
 }

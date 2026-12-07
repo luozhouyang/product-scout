@@ -6,6 +6,7 @@ import type {
   AgentToolCall,
 } from '@product-intelligence/contracts';
 import { createResearchAgent } from '@product-intelligence/agent-runtime';
+import { AppError } from '@product-intelligence/shared';
 import { jsonSchema, simulateReadableStream, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
@@ -95,9 +96,11 @@ function startInput(overrides: Partial<AgentChatStartInput> = {}): AgentChatStar
 function createService(
   repository: FakeRepository,
   overrides: {
-    createModel: AgentServiceOptions['createModel'];
+    createModel?: AgentServiceOptions['createModel'];
+    resolveModel?: AgentServiceOptions['resolveModel'];
     createAgent: AgentServiceOptions['createAgent'];
     createId?: () => string;
+    secrets?: readonly string[];
   },
 ): AgentService {
   const { createId = () => 'run-1', ...rest } = overrides;
@@ -423,6 +426,77 @@ describe('AgentService streaming', () => {
       ),
     ).toEqual([]);
   });
+
+  it('persists usage metadata from the finish part onto the session', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const service = createService(repository, {
+      resolveModel: async () => ({ model, modelId: 'mock-model-v1' }),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('completed');
+    });
+
+    expect(repository.sessions.get('s1')?.metadata).toEqual({
+      inputTokens: 1,
+      outputTokens: 1,
+      totalTokens: 2,
+      model: 'mock-model-v1',
+      createdAt: expect.any(Number),
+    });
+  });
+
+  it('keeps the session active while a tool call awaits approval', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([toolCallChunks()]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) =>
+        agentFor(value as MockLanguageModelV4, lookupTool, {
+          toolApproval: { lookup: 'user-approval' },
+        }),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      const assistant = repository.messages.find((message) => message.role === 'assistant');
+      expect(assistant).toBeDefined();
+    });
+
+    const assistant = repository.messages.find((message) => message.role === 'assistant');
+    await vi.waitFor(() => {
+      expect(service.reconnect({ sessionId: 's1' })).toEqual({ chunks: [] });
+    });
+    expect(repository.sessions.get('s1')?.status).toBe('active');
+    const pending = (assistant?.parts ?? []).find(
+      (part) =>
+        typeof part === 'object' &&
+        part !== null &&
+        (part as { state?: unknown }).state === 'approval-requested',
+    );
+    expect(pending).toMatchObject({
+      type: 'tool-lookup',
+      state: 'approval-requested',
+      approval: { id: expect.any(String) },
+    });
+
+    // The outstanding tool call stays pending instead of being swept to a
+    // terminal failure when the run pauses for approval.
+    expect(repository.toolCalls).toHaveLength(1);
+    expect(repository.toolCalls[0]).toMatchObject({ id: 'call-1', status: 'pending' });
+    expect(
+      repository.toolCalls.filter(
+        (call) => call.status === 'failed' || call.status === 'cancelled',
+      ),
+    ).toEqual([]);
+  });
 });
 
 function isPartialOutput(output: unknown): boolean {
@@ -679,7 +753,60 @@ describe('AgentService guards and errors', () => {
       expect(repository.sessions.get('s1')?.status).toBe('failed');
     });
   });
+  it('maps AppError codes and redacts API keys in the stream error', async () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => {
+        throw new AppError('RATE_LIMITED', '429 for token sk-test-abcdef123456');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(errorChunkOf(sender)).toBeDefined();
+    });
+
+    const errorText = errorChunkOf(sender);
+    expect(errorText).toMatch(/^RATE_LIMITED: /);
+    expect(errorText).toContain('[REDACTED]');
+    expect(errorText).not.toContain('sk-test');
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+  });
+
+  it('redacts configured secrets from a thrown error', async () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => {
+        throw new Error('Auth failed for sk-live-abcdef123456');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+      secrets: ['sk-live-abcdef123456'],
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(errorChunkOf(sender)).toBeDefined();
+    });
+
+    const errorText = errorChunkOf(sender);
+    expect(errorText).toContain('Auth failed for');
+    expect(errorText).not.toContain('sk-live-abcdef123456');
+    expect(errorText).toContain('[REDACTED]');
+  });
 });
+
+function errorChunkOf(sender: RecordingSender): string | undefined {
+  return sender.payloads
+    .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+    .find((chunk) => chunk.type === 'error')?.errorText;
+}
 
 describe('AgentService session reads', () => {
   it('returns a session with its messages and lists sessions', () => {

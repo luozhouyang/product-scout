@@ -1,4 +1,5 @@
 import { Badge } from '@product-intelligence/ui/components/badge';
+import { Button } from '@product-intelligence/ui/components/button';
 import {
   Card,
   CardAction,
@@ -6,8 +7,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@product-intelligence/ui/components/card';
+import { useState } from 'react';
 
 import type { AgentUIMessage } from './types';
+
+/** Callback the chat hands to a pending tool card. */
+export interface ToolApprovalResponse {
+  id: string;
+  approved: boolean;
+  reason?: string;
+}
+
+export type ToolApprovalHandler = (response: ToolApprovalResponse) => void | Promise<void>;
 
 /** Every static or dynamic tool part in an agent message. */
 export type AgentToolPart =
@@ -119,16 +130,66 @@ function ToolOutput({ part }: { part: AgentToolPart }) {
   return null;
 }
 
-function ApprovalNotice({ part }: { part: AgentToolPart }) {
+function ApprovalActions({
+  part,
+  onApprovalResponse,
+}: {
+  part: Extract<AgentToolPart, { state: 'approval-requested' }>;
+  onApprovalResponse: ToolApprovalHandler;
+}) {
+  const [responding, setResponding] = useState(false);
+
+  const respond = (approved: boolean): void => {
+    if (responding) return;
+    setResponding(true);
+    void Promise.resolve(onApprovalResponse({ id: part.approval.id, approved })).finally(() => {
+      // The part usually becomes `approval-responded` and unmounts this; the
+      // reset only matters if the callback throws.
+      setResponding(false);
+    });
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={responding} onClick={() => respond(true)}>
+        Approve
+      </Button>
+      <Button size="sm" variant="outline" disabled={responding} onClick={() => respond(false)}>
+        Deny
+      </Button>
+      {responding ? (
+        <span role="status" className="text-muted-foreground">
+          Waiting for the agent…
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ApprovalNotice({
+  part,
+  onApprovalResponse,
+}: {
+  part: AgentToolPart;
+  onApprovalResponse?: ToolApprovalHandler | undefined;
+}) {
   if (part.state === 'approval-requested') {
     return (
-      <div role="status" className="rounded-md border border-border bg-muted/40 px-2 py-1.5">
-        <p className="font-medium text-foreground">Approval required</p>
-        <p className="text-muted-foreground">
-          This tool call is waiting for approval before it can run.
-        </p>
-        {part.approval.requestReason === undefined ? null : (
-          <p className="mt-1 text-muted-foreground">{part.approval.requestReason}</p>
+      <div
+        role="status"
+        className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-2 py-1.5"
+      >
+        <div>
+          <p className="font-medium text-foreground">Approval required</p>
+          <p className="text-muted-foreground">
+            This tool call is waiting for approval before it can run.
+          </p>
+          {part.approval.requestReason === undefined ? null : (
+            <p className="mt-1 text-muted-foreground">{part.approval.requestReason}</p>
+          )}
+        </div>
+        {onApprovalResponse === undefined ? null : (
+          <ApprovalActions part={part} onApprovalResponse={onApprovalResponse} />
         )}
       </div>
     );
@@ -147,10 +208,16 @@ function ApprovalNotice({ part }: { part: AgentToolPart }) {
 
 /**
  * Renders one tool invocation: name, lifecycle state, and the input/output
- * payloads. Approval actions belong to the approval UI and are intentionally
- * not rendered here.
+ * payloads. Approval actions are rendered when the chat passes a handler;
+ * standalone cards (history snapshots, tests) stay read-only.
  */
-export function ToolCallCard({ part }: { part: AgentToolPart }) {
+export function ToolCallCard({
+  part,
+  onApprovalResponse,
+}: {
+  part: AgentToolPart;
+  onApprovalResponse?: ToolApprovalHandler | undefined;
+}) {
   return (
     <Card size="sm">
       <CardHeader>
@@ -162,7 +229,7 @@ export function ToolCallCard({ part }: { part: AgentToolPart }) {
       <CardContent className="flex flex-col gap-2 text-xs">
         <ToolInput part={part} />
         <ToolOutput part={part} />
-        <ApprovalNotice part={part} />
+        <ApprovalNotice part={part} onApprovalResponse={onApprovalResponse} />
       </CardContent>
     </Card>
   );

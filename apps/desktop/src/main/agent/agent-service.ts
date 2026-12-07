@@ -9,17 +9,19 @@ import type {
   AgentSessionIdInput,
   AgentSessionStatus,
   AgentToolCall,
+  JsonObject,
 } from '@product-intelligence/contracts';
-import { AppError, REDACTED, redactSecrets } from '@product-intelligence/shared';
+import { AppError, isAppError, REDACTED, redactSecrets } from '@product-intelligence/shared';
 import type {
   LanguageModel,
+  LanguageModelUsage,
   ToolLoopAgent,
   ToolSet,
   UIMessage,
   UIMessageChunk,
   UIMessageStreamOutcome,
 } from 'ai';
-import { createAgentUIStream, createUIMessageStream, generateId } from 'ai';
+import { createAgentUIStream, createUIMessageStream, generateId, isToolUIPart } from 'ai';
 
 import type { AgentStreamRegistry } from './stream-registry.ts';
 
@@ -50,13 +52,32 @@ export interface AgentRepositoryPort {
   saveToolCall(call: AgentToolCall): void;
 }
 
+/** A model plus the id to record in usage metadata. */
+export interface ResolvedAgentModel {
+  model: LanguageModel;
+  modelId?: string;
+}
+
 export interface AgentServiceOptions {
-  createModel: () => LanguageModel;
+  /**
+   * Builds the model directly. Either this or `resolveModel` is required; the
+   * provider-aware composition root should prefer `resolveModel` so the model
+   * id travels with the instance for usage metadata.
+   */
+  createModel?: (() => LanguageModel | Promise<LanguageModel>) | undefined;
+  /** Resolves the model and its id (normally from the provider service). */
+  resolveModel?: (() => Promise<ResolvedAgentModel>) | undefined;
   createAgent: (model: LanguageModel) => ToolLoopAgent<never, ToolSet>;
   repository: AgentRepositoryPort;
   streams: AgentStreamRegistry;
   now?: () => string;
   createId?: () => string;
+  /**
+   * Extra literal secrets (provider API keys, tokens read from configuration)
+   * that must never appear in an error surfaced to the renderer. The injected
+   * provider service knows these values; the service does not read config.
+   */
+  secrets?: readonly string[] | undefined;
   /**
    * Accepted so the composition root can keep one configuration object. The
    * injected `createAgent` closes over them (the service never reaches inside
@@ -86,10 +107,14 @@ const NAMED_SECRET_PATTERN =
  *
  * Structured payloads are passed through `redactSecrets` (key-based redaction);
  * `Error` messages and strings get pattern-based redaction instead, because
- * the secret is usually embedded in free text there. The result is truncated
- * so a raw provider body cannot flood the renderer.
+ * the secret is usually embedded in free text there. Configured secrets (keys
+ * the provider service knows about) are removed verbatim as a last line of
+ * defense. `AppError` codes are preserved as a `CODE: message` prefix so the
+ * renderer can tell rate limits, cancellations and model failures apart. The
+ * result is truncated so a raw provider body cannot flood the renderer.
  */
-export function redactStreamError(error: unknown): string {
+export function redactStreamError(error: unknown, secrets: readonly string[] = []): string {
+  const code = isAppError(error) ? error.code : undefined;
   let message: string;
   if (error instanceof Error) {
     message = error.message;
@@ -103,25 +128,43 @@ export function redactStreamError(error: unknown): string {
     }
   }
 
-  const redacted = message
+  let redacted = message
     .replace(API_KEY_TOKEN_PATTERN, REDACTED)
     .replace(BEARER_TOKEN_PATTERN, REDACTED)
     .replace(NAMED_SECRET_PATTERN, `$1${REDACTED}`);
 
+  redacted = redactConfiguredSecrets(redacted, secrets);
+
   const normalized = redacted.replace(/\s+/g, ' ').trim();
-  if (normalized.length === 0) return 'The research run failed';
-  return normalized.length > MAX_ERROR_LENGTH
-    ? `${normalized.slice(0, MAX_ERROR_LENGTH)}…`
-    : normalized;
+  const body =
+    normalized.length === 0
+      ? 'The research run failed'
+      : normalized.length > MAX_ERROR_LENGTH
+        ? `${normalized.slice(0, MAX_ERROR_LENGTH)}…`
+        : normalized;
+
+  return code === undefined ? body : `${code}: ${body}`;
+}
+
+function redactConfiguredSecrets(message: string, secrets: readonly string[]): string {
+  let redacted = message;
+  for (const secret of secrets) {
+    if (secret.length === 0) continue;
+    redacted = redacted.split(secret).join(REDACTED);
+  }
+  return redacted;
 }
 
 export class AgentService {
-  private readonly createModel: () => LanguageModel;
+  private readonly resolveModel: () => Promise<ResolvedAgentModel>;
   private readonly createAgent: (model: LanguageModel) => ToolLoopAgent<never, ToolSet>;
   private readonly repository: AgentRepositoryPort;
   private readonly streams: AgentStreamRegistry;
   private readonly now: () => string;
   private readonly createId: () => string;
+  private readonly secrets: readonly string[];
+  /** Bound so the same redaction (including configured secrets) is used everywhere. */
+  private readonly redactError: (error: unknown) => string;
 
   /** runId → abort controller for every in-flight run. */
   private readonly controllers = new Map<string, AbortController>();
@@ -129,12 +172,27 @@ export class AgentService {
   private readonly activeRunBySession = new Map<string, string>();
 
   constructor(options: AgentServiceOptions) {
-    this.createModel = options.createModel;
+    const createModel = options.createModel;
+    const resolveModel = options.resolveModel;
+    if (resolveModel === undefined && createModel === undefined) {
+      throw new Error('AgentService requires createModel or resolveModel');
+    }
+    this.resolveModel =
+      resolveModel ??
+      (async () => {
+        if (createModel === undefined) {
+          // Unreachable given the constructor guard; keeps the closure total.
+          throw new Error('AgentService requires createModel or resolveModel');
+        }
+        return { model: await createModel() };
+      });
     this.createAgent = options.createAgent;
     this.repository = options.repository;
     this.streams = options.streams;
     this.now = options.now ?? (() => new Date().toISOString());
     this.createId = options.createId ?? (() => generateId());
+    this.secrets = options.secrets ?? [];
+    this.redactError = (error: unknown) => redactStreamError(error, this.secrets);
     // `maxSteps` / `maxTokens` stay on the options object for the composition
     // root; the injected `createAgent` owns them (the service never reaches
     // inside a `ToolLoopAgent`).
@@ -182,7 +240,7 @@ export class AgentService {
     queueMicrotask(() => {
       void this.runChat(runId, input, controller.signal).catch((error: unknown) => {
         try {
-          this.streams.push(runId, { type: 'error', errorText: redactStreamError(error) });
+          this.streams.push(runId, { type: 'error', errorText: this.redactError(error) });
           this.saveSessionStatus(
             input.sessionId,
             controller.signal.aborted ? 'cancelled' : 'failed',
@@ -251,15 +309,16 @@ export class AgentService {
     const sessionId = input.sessionId;
     const knownToolCalls = new Map<string, KnownToolCall>();
     try {
-      const model = this.createModel();
+      const { model, modelId } = await this.resolveModel();
       const agent = this.createAgent(model);
 
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: toUiMessages(input.messages),
-        onError: redactStreamError,
+        onError: this.redactError,
         onEnd: ({ responseMessage, outcome, isAborted, isCancelled }) => {
           this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, {
             signal,
+            modelId,
             isAborted,
             isCancelled: isCancelled === true,
           });
@@ -270,7 +329,12 @@ export class AgentService {
             uiMessages: input.messages,
             abortSignal: signal,
             sendReasoning: true,
-            onError: redactStreamError,
+            onError: this.redactError,
+            // The finish part produces the usage metadata for the response
+            // message; the outer stream forwards it to `onEnd` so the session
+            // row can record tokens and model.
+            messageMetadata: ({ part }) =>
+              part.type === 'finish' ? usageMetadata(part.totalUsage, modelId) : undefined,
             onEnd: ({ outcome }) => {
               writer.setOutcome(outcome);
             },
@@ -284,7 +348,7 @@ export class AgentService {
         this.recordToolCall(sessionId, knownToolCalls, chunk);
       }
     } catch (error) {
-      this.streams.push(runId, { type: 'error', errorText: redactStreamError(error) });
+      this.streams.push(runId, { type: 'error', errorText: this.redactError(error) });
       const status = signal.aborted ? 'cancelled' : 'failed';
       this.settleRemainingToolCalls(sessionId, knownToolCalls, status);
       this.saveSessionStatus(sessionId, status);
@@ -298,7 +362,12 @@ export class AgentService {
     responseMessage: UIMessage,
     outcome: UIMessageStreamOutcome,
     knownToolCalls: Map<string, KnownToolCall>,
-    flags: { signal: AbortSignal; isAborted: boolean; isCancelled: boolean },
+    flags: {
+      signal: AbortSignal;
+      modelId?: string | undefined;
+      isAborted: boolean;
+      isCancelled: boolean;
+    },
   ): void {
     const parts = responseMessage.parts;
     const hasContent = parts.length > 0;
@@ -316,12 +385,44 @@ export class AgentService {
 
     const status = resolveSessionStatus(outcome, flags);
     // An empty "completed" response is not a successful research answer.
-    const sessionStatus = status === 'completed' && !hasContent ? 'failed' : status;
-    // A run that did not complete must not leave tool rows running/pending.
-    if (sessionStatus !== 'completed') {
+    let sessionStatus: AgentSessionStatus =
+      status === 'completed' && !hasContent ? 'failed' : status;
+    // A run that stopped to ask the user for approval is not finished: the
+    // renderer replies with an approval response and the chat resumes. Keep
+    // the session resumable instead of reporting a terminal status.
+    if (sessionStatus === 'completed' && hasPendingApproval(parts)) {
+      sessionStatus = 'active';
+    }
+    // A run that did not complete must not leave tool rows running; a run that
+    // is waiting for approval keeps its tool calls pending on purpose.
+    if (sessionStatus === 'cancelled' || sessionStatus === 'failed') {
       this.settleRemainingToolCalls(sessionId, knownToolCalls, sessionStatus);
     }
     this.saveSessionStatus(sessionId, sessionStatus);
+    this.persistUsageMetadata(sessionId, responseMessage.metadata, flags.modelId);
+  }
+
+  /**
+   * Merges the usage metadata the stream attached to the response message into
+   * the session's `metadata`. Existing keys (goal source, plan id, …) are
+   * preserved; usage fields from the newest run win.
+   */
+  private persistUsageMetadata(
+    sessionId: string,
+    metadata: unknown,
+    fallbackModelId: string | undefined,
+  ): void {
+    const usage = readUsageMetadata(metadata, fallbackModelId);
+    if (Object.keys(usage).length === 0) return;
+
+    const existing = this.repository.getSession(sessionId);
+    if (existing === undefined) return;
+
+    this.repository.saveSession({
+      ...existing,
+      metadata: { ...existing.metadata, ...usage },
+      updatedAt: this.now(),
+    });
   }
 
   /**
@@ -349,7 +450,7 @@ export class AgentService {
         input: call.input,
         status,
         completedAt,
-        error: redactStreamError(error),
+        error: this.redactError(error),
         evidenceIds: [],
       });
     }
@@ -536,6 +637,54 @@ export class AgentService {
       this.activeRunBySession.delete(sessionId);
     }
   }
+}
+
+/** UI-message metadata emitted on the stream's finish part. */
+function usageMetadata(
+  usage: LanguageModelUsage,
+  modelId: string | undefined,
+): Record<string, number | string> {
+  const metadata: Record<string, number | string> = { createdAt: Date.now() };
+  if (usage.totalTokens !== undefined) metadata['totalTokens'] = usage.totalTokens;
+  if (usage.inputTokens !== undefined) metadata['inputTokens'] = usage.inputTokens;
+  if (usage.outputTokens !== undefined) metadata['outputTokens'] = usage.outputTokens;
+  if (modelId !== undefined && modelId.length > 0) metadata['model'] = modelId;
+  return metadata;
+}
+
+/** Picks the usage fields out of arbitrary message metadata. */
+function readUsageMetadata(metadata: unknown, fallbackModelId: string | undefined): JsonObject {
+  if (!isRecord(metadata)) return {};
+
+  const usage: JsonObject = {};
+  for (const key of ['totalTokens', 'inputTokens', 'outputTokens'] as const) {
+    const value = metadata[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      usage[key] = value;
+    }
+  }
+
+  const model = metadata['model'];
+  if (typeof model === 'string' && model.length > 0) {
+    usage['model'] = model;
+  } else if (fallbackModelId !== undefined && fallbackModelId.length > 0) {
+    usage['model'] = fallbackModelId;
+  }
+
+  const createdAt = metadata['createdAt'];
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt)) {
+    usage['createdAt'] = createdAt;
+  }
+
+  return usage;
+}
+
+function hasPendingApproval(parts: UIMessage['parts']): boolean {
+  return parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function resolveSessionStatus(

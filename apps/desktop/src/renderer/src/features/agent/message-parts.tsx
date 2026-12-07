@@ -2,7 +2,7 @@ import { isToolUIPart } from 'ai';
 
 import { EvidenceCitations } from './evidence-citations';
 import { PlanTimeline } from './plan-timeline';
-import { ToolCallCard } from './tool-call-card';
+import { ToolCallCard, type ToolApprovalHandler } from './tool-call-card';
 import type { AgentUIMessage } from './types';
 
 type AgentMessagePart = AgentUIMessage['parts'][number];
@@ -42,7 +42,13 @@ function partKey(part: AgentMessagePart, messageId: string, index: number): stri
  * (files, step boundaries, custom provider content) are ignored rather than
  * rendered as placeholder noise.
  */
-export function MessageParts({ message }: { message: AgentUIMessage }) {
+export function MessageParts({
+  message,
+  onApprovalResponse,
+}: {
+  message: AgentUIMessage;
+  onApprovalResponse?: ToolApprovalHandler | undefined;
+}) {
   return (
     <div className="flex flex-col gap-2">
       {message.parts.map((part, index) => {
@@ -105,7 +111,9 @@ export function MessageParts({ message }: { message: AgentUIMessage }) {
           );
         }
 
-        return isToolUIPart(part) ? <ToolCallCard key={key} part={part} /> : null;
+        return isToolUIPart(part) ? (
+          <ToolCallCard key={key} part={part} onApprovalResponse={onApprovalResponse} />
+        ) : null;
       })}
     </div>
   );

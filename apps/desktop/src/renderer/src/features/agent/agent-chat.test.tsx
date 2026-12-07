@@ -252,6 +252,50 @@ describe('ToolCallCard', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('calls onApprovalResponse with the approval id when approved', async () => {
+    const user = userEvent.setup();
+    const onApprovalResponse = vi.fn();
+
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-open_listing',
+          toolCallId: 'c7',
+          state: 'approval-requested',
+          input: { listingId: '123' },
+          approval: { id: 'approval-7', requestReason: 'Opens an external page' },
+        }}
+        onApprovalResponse={onApprovalResponse}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+    expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-7', approved: true });
+  });
+
+  it('calls onApprovalResponse with the approval id when denied', async () => {
+    const user = userEvent.setup();
+    const onApprovalResponse = vi.fn();
+
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-open_listing',
+          toolCallId: 'c8',
+          state: 'approval-requested',
+          input: { listingId: '456' },
+          approval: { id: 'approval-8' },
+        }}
+        onApprovalResponse={onApprovalResponse}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+
+    expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-8', approved: false });
+  });
+
   it('reports approval-responded outcomes', () => {
     render(
       <>
@@ -393,6 +437,76 @@ describe('AgentChat', () => {
     await waitFor(() => {
       expect(screen.getByText('Late history message.')).toBeInTheDocument();
     });
+  });
+
+  it('sends an initial prompt exactly once when the chat is idle and empty', async () => {
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+
+    const { rerender } = render(
+      <AgentChat
+        sessionId="session-initial"
+        transport={transport}
+        initialPrompt="Research wall art on Etsy"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+
+    const request = sendMessages.mock.calls[0]?.[0];
+    expect(request?.messages.at(-1)?.role).toBe('user');
+    expect(JSON.stringify(request?.messages.at(-1)?.parts)).toContain('Research wall art on Etsy');
+
+    rerender(
+      <AgentChat
+        sessionId="session-initial"
+        transport={transport}
+        initialPrompt="Research wall art on Etsy"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('does not send an initial prompt when history is already loaded', async () => {
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+
+    render(
+      <AgentChat
+        sessionId="session-history"
+        transport={transport}
+        initialPrompt="Research wall art on Etsy"
+        initialMessages={[
+          {
+            id: 'history-1',
+            role: 'user',
+            parts: [{ type: 'text', text: 'An earlier research goal.' }],
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('An earlier research goal.')).toBeInTheDocument();
+    });
+    expect(sendMessages).not.toHaveBeenCalled();
   });
 
   it('sends typed text and clears the composer on success', async () => {
