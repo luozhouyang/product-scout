@@ -19,6 +19,7 @@ import {
   type FetchJsonOutcome,
 } from '../http.ts';
 import {
+  compareCodeUnits,
   displayKeyword,
   normalizeKeyword,
   normalizeMarket,
@@ -31,7 +32,7 @@ import {
   asRecord,
   parseDay,
   readNonEmptyString,
-  readNonNegativeNumber,
+  readTrendIndex,
 } from '../validation.ts';
 
 /**
@@ -55,6 +56,9 @@ import {
  * `tests/fixtures/connectors/pinterest.json` — `{ keyword?, market?,
  * interestOverTime: [{ week, interest }] }`. Each weekly point is mapped to a
  * Monday-start/7-day period, deduped by week (last row wins) and sorted.
+ * History responses are not clamped to `from`/`to`: the configured provider is
+ * trusted to honour the requested window. Values outside the documented 0–100
+ * index range are rejected as invalid.
  */
 
 const CONNECTOR_ID = 'pinterest';
@@ -119,7 +123,7 @@ function parsePoints(
     }
 
     const weekText = readNonEmptyString(record, 'week');
-    const interest = readNonNegativeNumber(record, 'interest');
+    const interest = readTrendIndex(record, 'interest');
     if (weekText === undefined || interest === undefined) {
       return undefined;
     }
@@ -142,7 +146,7 @@ function parsePoints(
     byWeek.set(weekStart.day, point);
   }
 
-  return [...byWeek.values()].sort((left, right) => left.day.localeCompare(right.day));
+  return [...byWeek.values()].sort((left, right) => compareCodeUnits(left.day, right.day));
 }
 
 function metadataFor(points: readonly TrendPoint[]) {
@@ -357,6 +361,7 @@ export class PinterestConnector implements TrendConnector {
         },
       },
       this.timeoutMs,
+      this.now,
     );
   }
 

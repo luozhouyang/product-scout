@@ -175,6 +175,88 @@ describe('GoogleTrendsConnector', () => {
     expect(result.error).toMatchObject({ code: 'INVALID_RESPONSE', retryable: false });
   });
 
+  it('maps transport errors to a retryable unavailable result', async () => {
+    const connector = new GoogleTrendsConnector({
+      endpoint: ENDPOINT,
+      now,
+      fetch: async () => {
+        throw new Error('socket hang up');
+      },
+    });
+
+    const result = await connector.searchKeywords({ keyword: 'wall art', market: 'US' });
+
+    expect(result.status).toBe('unavailable');
+    expect(result.data).toBeUndefined();
+    expect(result.error).toMatchObject({ retryable: true });
+  });
+
+  it('parses an HTTP-date Retry-After against the injected clock', async () => {
+    const connector = new GoogleTrendsConnector({
+      endpoint: ENDPOINT,
+      now,
+      fetch: async () => jsonResponse('', 429, { 'retry-after': 'Mon, 07 Dec 2026 12:00:05 GMT' }),
+    });
+
+    const result = await connector.searchKeywords({ keyword: 'wall art', market: 'US' });
+
+    expect(result.status).toBe('rate_limited');
+    expect(result.error?.message).toContain('5000ms');
+  });
+
+  it('rejects empty keywords and invalid endpoint configuration', async () => {
+    const emptyKeyword = await new GoogleTrendsConnector({
+      endpoint: ENDPOINT,
+      now,
+    }).searchKeywords({ keyword: '   ', market: 'US' });
+    expect(emptyKeyword.status).toBe('failed');
+    expect(emptyKeyword.error?.code).toBe('INVALID_INPUT');
+
+    const badEndpoint = await new GoogleTrendsConnector({
+      endpoint: 'not a url',
+      now,
+    }).searchKeywords({ keyword: 'wall art', market: 'US' });
+    expect(badEndpoint.status).toBe('failed');
+    expect(badEndpoint.error?.code).toBe('INVALID_CONFIGURATION');
+  });
+
+  it('returns an explicit empty success when the provider has no points', async () => {
+    const connector = new GoogleTrendsConnector({
+      endpoint: ENDPOINT,
+      now,
+      fetch: async () =>
+        jsonResponse(JSON.stringify({ keyword: 'wall art', market: 'US', points: [] })),
+    });
+
+    const result = await connector.searchKeywords({ keyword: 'wall art', market: 'US' });
+
+    expect(result.status).toBe('success');
+    expect(result.data).toEqual([]);
+    expect(result.metadata?.completeness).toBe(0);
+    expect(result.metadata?.warnings?.join(' ')).toMatch(/no trend points/i);
+  });
+
+  it('rejects relative index values outside 0..100', async () => {
+    const connector = new GoogleTrendsConnector({
+      endpoint: ENDPOINT,
+      now,
+      fetch: async () =>
+        jsonResponse(
+          JSON.stringify({
+            keyword: 'wall art',
+            market: 'US',
+            points: [{ periodStart: '2026-01-04', periodEnd: '2026-01-10', value: 101 }],
+          }),
+        ),
+    });
+
+    const result = await connector.searchKeywords({ keyword: 'wall art', market: 'US' });
+
+    expect(result.status).toBe('failed');
+    expect(result.data).toBeUndefined();
+    expect(result.error?.code).toBe('INVALID_RESPONSE');
+  });
+
   it('rejects a payload that belongs to a different keyword', async () => {
     const connector = new GoogleTrendsConnector({
       endpoint: ENDPOINT,

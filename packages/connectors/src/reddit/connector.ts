@@ -19,6 +19,7 @@ import {
   type FetchJsonFailure,
   type FetchJsonOutcome,
 } from '../http.ts';
+import { compareCodeUnits } from '../trend-utils.ts';
 import type { ConnectorRuntimeOptions, FetchLike } from '../types.ts';
 import {
   asArray,
@@ -41,7 +42,9 @@ import {
  *   empty success.
  * - Documented API rate limit: 100 queries per minute per OAuth client on the
  *   free tier. A descriptive `User-Agent` is required by Reddit's API rules.
- *   HTTP 429 is mapped to `rate_limited` using `Retry-After`.
+ *   The declared `burst` is a conservative local scheduling hint, not a
+ *   Reddit-published figure. HTTP 429 is mapped to `rate_limited` using
+ *   `Retry-After`.
  * - Non-post rows (comments), `[deleted]`/`[removed]` posts and duplicate ids
  *   are skipped/deduped deterministically.
  * - `sourceUrl` is the request URL only; the bearer token never enters evidence.
@@ -58,6 +61,10 @@ const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
 const REDDIT_ORIGIN = 'https://www.reddit.com';
 
+/**
+ * Reddit documents 100 QPM per OAuth client on the free tier. `burst` is a
+ * conservative local scheduling hint, not a Reddit-published limit.
+ */
 const DEFAULT_RATE_LIMIT: ConnectorRateLimit = {
   requestsPerMinute: 100,
   burst: 10,
@@ -102,12 +109,18 @@ function compareDiscussions(left: Discussion, right: Discussion): number {
     return scoreDelta;
   }
 
-  const createdAtDelta = (right.createdAt ?? '').localeCompare(left.createdAt ?? '');
+  const createdAtDelta = compareCodeUnits(right.createdAt ?? '', left.createdAt ?? '');
   if (createdAtDelta !== 0) {
     return createdAtDelta;
   }
 
-  return left.id.localeCompare(right.id);
+  return compareCodeUnits(left.id, right.id);
+}
+
+/** Only accept evidence URLs that actually point at Reddit. */
+function isRedditHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'redd.it' || host === 'reddit.com' || host.endsWith('.reddit.com');
 }
 
 function parseChild(child: JsonValue, collectedAt: string): ParsedChild {
@@ -143,7 +156,10 @@ function parseChild(child: JsonValue, collectedAt: string): ParsedChild {
   let url: string;
   try {
     const parsedUrl = new URL(permalink, REDDIT_ORIGIN);
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    if (
+      (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') ||
+      !isRedditHost(parsedUrl.hostname)
+    ) {
       return { kind: 'invalid' };
     }
     url = parsedUrl.toString();
@@ -167,7 +183,13 @@ function parseChild(child: JsonValue, collectedAt: string): ParsedChild {
     if (createdUtc === undefined || createdUtc < 0) {
       return { kind: 'invalid' };
     }
-    createdAt = new Date(createdUtc * 1000).toISOString();
+    const createdDate = new Date(createdUtc * 1000);
+    if (Number.isNaN(createdDate.getTime())) {
+      // Out-of-range epoch seconds (e.g. 1e300) must be an invalid payload,
+      // never an unhandled RangeError from toISOString().
+      return { kind: 'invalid' };
+    }
+    createdAt = createdDate.toISOString();
   }
 
   const discussion: Discussion = {
@@ -316,6 +338,10 @@ export class RedditConnector implements ConsumerResearchConnector {
     url.searchParams.set('sort', 'relevance');
     url.searchParams.set('type', 'link');
     url.searchParams.set('raw_json', '1');
+    const cursor = input.cursor?.trim();
+    if (cursor !== undefined && cursor !== '') {
+      url.searchParams.set('after', cursor);
+    }
     const requestUrl = url.toString();
 
     const outcome = await this.request(requestUrl, this.accessToken);
@@ -347,6 +373,9 @@ export class RedditConnector implements ConsumerResearchConnector {
     const data = filtered.sort(compareDiscussions).slice(0, limit);
     const metadata: ConnectorMetadata = {
       completeness: data.length === 0 ? 0 : 1,
+      ...(data.length === 0
+        ? { warnings: ['The source returned no discussions for this query.'] }
+        : {}),
     };
     if (listing.nextCursor !== undefined) {
       metadata.nextCursor = listing.nextCursor;
@@ -373,6 +402,7 @@ export class RedditConnector implements ConsumerResearchConnector {
         },
       },
       this.timeoutMs,
+      this.now,
     );
   }
 

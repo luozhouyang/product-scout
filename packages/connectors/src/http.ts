@@ -35,7 +35,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function parseRetryAfter(header: string | null): number | undefined {
+function parseRetryAfter(header: string | null, nowMs: number): number | undefined {
   if (header === null || header.trim() === '') {
     return undefined;
   }
@@ -49,7 +49,8 @@ function parseRetryAfter(header: string | null): number | undefined {
   if (Number.isNaN(timestamp)) {
     return undefined;
   }
-  return Math.max(0, timestamp - Date.now());
+  // Use the injected clock so absolute HTTP-date hints remain deterministic.
+  return Math.max(0, timestamp - nowMs);
 }
 
 /**
@@ -62,6 +63,7 @@ export async function fetchJson(
   url: string,
   init: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  now: () => Date = () => new Date(),
 ): Promise<FetchJsonOutcome> {
   let response: Response;
   try {
@@ -76,7 +78,7 @@ export async function fetchJson(
     };
   }
 
-  const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
+  const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'), now().getTime());
 
   if (response.status === 429) {
     return retryAfterMs === undefined

@@ -19,6 +19,7 @@ import {
   type FetchJsonOutcome,
 } from '../http.ts';
 import {
+  compareCodeUnits,
   displayKeyword,
   normalizeKeyword,
   normalizeMarket,
@@ -31,7 +32,7 @@ import {
   parseDay,
   readNonEmptyString,
   readNonNegativeInteger,
-  readNonNegativeNumber,
+  readTrendIndex,
 } from '../validation.ts';
 
 /**
@@ -57,7 +58,9 @@ import {
  * `tests/fixtures/connectors/google-trends.json` — `{ keyword?, market?,
  * timeframe?, points: [{ periodStart, periodEnd, value, searchVolume? }] }`.
  * Points are validated, deduped by `periodStart` (last row wins) and sorted by
- * period start before mapping.
+ * period start before mapping. History responses are not clamped to `from`/
+ * `to`: the configured provider is trusted to honour the requested window.
+ * Values outside the documented 0–100 index range are rejected as invalid.
  */
 
 const CONNECTOR_ID = 'google-trends';
@@ -124,7 +127,7 @@ function parsePoints(
 
     const startText = readNonEmptyString(record, 'periodStart');
     const endText = readNonEmptyString(record, 'periodEnd');
-    const value = readNonNegativeNumber(record, 'value');
+    const value = readTrendIndex(record, 'value');
     if (startText === undefined || endText === undefined || value === undefined) {
       return undefined;
     }
@@ -154,7 +157,7 @@ function parsePoints(
     byStartDay.set(start.day, point);
   }
 
-  return [...byStartDay.values()].sort((left, right) => left.day.localeCompare(right.day));
+  return [...byStartDay.values()].sort((left, right) => compareCodeUnits(left.day, right.day));
 }
 
 function metadataFor(points: readonly TrendPoint[]) {
@@ -372,6 +375,7 @@ export class GoogleTrendsConnector implements TrendConnector {
         },
       },
       this.timeoutMs,
+      this.now,
     );
   }
 

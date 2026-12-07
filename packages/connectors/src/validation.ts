@@ -1,4 +1,8 @@
-import { NonNegativeNumberSchema, type JsonValue } from '@product-intelligence/contracts';
+import {
+  NonNegativeNumberSchema,
+  ScoreSchema,
+  type JsonValue,
+} from '@product-intelligence/contracts';
 
 /**
  * Response-shape helpers. Connectors package does not depend on `zod`
@@ -53,6 +57,16 @@ export function readNonNegativeInteger(
 ): number | undefined {
   const value = readNonNegativeNumber(record, key);
   return value !== undefined && Number.isInteger(value) ? value : undefined;
+}
+
+/**
+ * Reads a relative trend index. Google Trends and Pinterest Trends both
+ * document interest as a 0–100 scale, so values outside that range indicate a
+ * broken or malicious provider response.
+ */
+export function readTrendIndex(record: Record<string, JsonValue>, key: string): number | undefined {
+  const parsed = ScoreSchema.safeParse(record[key]);
+  return parsed.success ? parsed.data : undefined;
 }
 
 export interface DayInfo {
