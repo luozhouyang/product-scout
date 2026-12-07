@@ -363,4 +363,62 @@ describe('IpcChatTransport', () => {
     expect(subscribe.subscribeCount()).toBe(1);
     expect(subscribe.unsubscribeCount()).toBe(1);
   });
+
+  it('cancels the live run when a resumed reader stops', async () => {
+    const { transport, calls, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [{ type: 'text-start', id: 't1' }],
+      },
+    });
+
+    const stream = await transport.reconnectToStream({ chatId: 's1' });
+    expect(stream).not.toBeNull();
+    await (stream as ReadableStream<UIMessageChunk>).cancel();
+
+    expect(calls).toContainEqual({
+      channel: 'agent.chat.cancel',
+      input: { sessionId: 's1', runId: 'run-1' },
+    });
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
+  it('does not cancel a run whose replay already ended', async () => {
+    const { transport, calls, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [{ type: 'start' }, { type: 'finish' }],
+      },
+    });
+
+    const stream = await transport.reconnectToStream({ chatId: 's1' });
+    expect(stream).not.toBeNull();
+    await (stream as ReadableStream<UIMessageChunk>).cancel();
+
+    expect(calls.some((call) => call.channel === 'agent.chat.cancel')).toBe(false);
+    expect(subscribe.unsubscribeCount()).toBe(0);
+  });
+
+  it('cancels the live run when a resumed stream is aborted', async () => {
+    const { transport, calls, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [],
+      },
+    });
+    const abortController = new AbortController();
+
+    const stream = await transport.reconnectToStream({
+      chatId: 's1',
+      abortSignal: abortController.signal,
+    });
+    expect(stream).not.toBeNull();
+    abortController.abort();
+
+    expect(calls).toContainEqual({
+      channel: 'agent.chat.cancel',
+      input: { sessionId: 's1', runId: 'run-1' },
+    });
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
 });

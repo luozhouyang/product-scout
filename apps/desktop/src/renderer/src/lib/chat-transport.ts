@@ -193,7 +193,13 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
       return null;
     }
 
-    const { subscribe } = this.options;
+    const { invoke, subscribe } = this.options;
+    // A replay that already contains a terminal chunk describes a finished run:
+    // stopping the renderer afterwards must not cancel anything in the main
+    // process. Only a replay without a terminal chunk is still live.
+    const runEnded = result.chunks.some((chunk) =>
+      TERMINAL_CHUNK_TYPES.has((chunk as UIMessageChunk).type),
+    );
     const abortSignal = input.abortSignal;
     let controller!: ReadableStreamDefaultController<UIMessageChunk>;
     let unsubscribe: (() => void) | undefined;
@@ -221,6 +227,18 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
         controller.close();
       } catch {
         // The stream may already have been cancelled by its reader.
+      }
+    };
+
+    // Stopping a resumed live run must reach the main process; closing only
+    // the renderer stream would leave the agent executing. Best-effort: a
+    // rejected invoke must not surface as an unhandled rejection.
+    const cancelRun = (): void => {
+      if (!release()) {
+        return;
+      }
+      if (!runEnded) {
+        void invoke('agent.chat.cancel', { sessionId: input.chatId, runId }).catch(() => {});
       }
     };
 
@@ -257,7 +275,7 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
         });
       },
       cancel: () => {
-        release();
+        cancelRun();
       },
     });
 
@@ -270,6 +288,9 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
           controller.close();
         } catch {
           // The stream may already have been cancelled by its reader.
+        }
+        if (!runEnded) {
+          void invoke('agent.chat.cancel', { sessionId: input.chatId, runId }).catch(() => {});
         }
       };
       abortListener = onAbort;

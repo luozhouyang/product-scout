@@ -135,6 +135,49 @@ describe('RunningResearchPage', () => {
     expect(screen.getByTestId('agent-chat')).toHaveTextContent('Found three promising niches.');
   });
 
+  it('waits for the session history before mounting the chat', () => {
+    window.location.hash = '#/research/running?sessionId=s1';
+    mockQueries({ session: { isLoading: true } });
+
+    const { rerender } = render(<RunningResearchPage />);
+
+    expect(screen.queryByTestId('agent-chat')).not.toBeInTheDocument();
+    expect(screen.getByText('Loading conversation…')).toBeInTheDocument();
+
+    mockQueries({
+      session: {
+        data: {
+          session: { id: 's1' },
+          messages: [
+            {
+              id: 'u1',
+              sessionId: 's1',
+              role: 'user',
+              content: 'Load this history first',
+              createdAt: '2026-12-05T10:00:01.000Z',
+            },
+          ],
+        },
+      },
+    });
+    rerender(<RunningResearchPage />);
+
+    expect(screen.getByTestId('agent-chat')).toHaveTextContent('Load this history first');
+  });
+
+  it('mounts the chat without history when the session query errors', () => {
+    window.location.hash = '#/research/running?sessionId=s1';
+    mockQueries({ session: { error: new Error('session unavailable') } });
+
+    render(<RunningResearchPage />);
+
+    // A failed history load must not hide an active run, so the chat still
+    // mounts (with no history) and can resume its live stream.
+    expect(screen.getByTestId('agent-chat').dataset['sessionId']).toBe('s1');
+    expect(screen.getByTestId('agent-chat')).toHaveTextContent('');
+    expect(screen.getByText('Conversation history unavailable')).toBeInTheDocument();
+  });
+
   it('shows task diagnostics beside the session only for an explicit task id', () => {
     window.location.hash = '#/research/running?sessionId=s1&taskId=t1';
     mockQueries({ detail: { data: { id: 't1' } } });

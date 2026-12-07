@@ -87,6 +87,31 @@ export function RunningResearchPage() {
 
   if (sessionId !== undefined) {
     const detailErrorCode = errorCodeOf(detailQuery.error);
+    // `useChat` resumes an in-flight run as soon as `AgentChat` mounts. On a
+    // cold reload that would flip the chat to `submitted`/`streaming` and
+    // create an assistant message before the persisted history arrives, so the
+    // history-sync effect would never apply it. Gate the mount on the session
+    // query: the chat must not exist without its history.
+    if (sessionQuery.isLoading && sessionQuery.data === undefined) {
+      return (
+        <PageShell>
+          <PageHeader
+            title="Research session"
+            description="Follow the agent's plan, tool calls and findings as they stream in."
+            eyebrow="Running session"
+          />
+          <EmptyState
+            title="Loading conversation…"
+            description="The persisted conversation is loading before the chat resumes."
+          />
+        </PageShell>
+      );
+    }
+
+    // A failed history load must not hide an active run: mount the chat without
+    // history so its resume effect can still reconnect to a live stream, and
+    // say honestly that the persisted conversation is unavailable.
+    const historyUnavailable = sessionQuery.data === undefined && sessionQuery.error !== null;
     return (
       <PageShell>
         <PageHeader
@@ -94,6 +119,12 @@ export function RunningResearchPage() {
           description="Follow the agent's plan, tool calls and findings as they stream in."
           eyebrow="Running session"
         />
+        {historyUnavailable ? (
+          <EmptyState
+            title="Conversation history unavailable"
+            description="The chat can still resume an active run, but earlier messages could not be loaded."
+          />
+        ) : null}
         <AgentChat
           key={sessionId}
           sessionId={sessionId}
