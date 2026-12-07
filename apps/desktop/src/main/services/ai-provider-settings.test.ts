@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { AiProviderSettingsStore } from './ai-provider-settings.ts';
+import { AiProviderSettingsStore, toProviderSettingsPort } from './ai-provider-settings.ts';
 
 let directory: string;
 let filePath: string;
@@ -92,10 +92,72 @@ describe('AiProviderSettingsStore', () => {
           baseUrl: 'https://api.anthropic.com/v1',
           model: 'claude-sonnet-4-5',
           enabled: true,
-          hasApiKey: false,
         },
       ],
     });
+  });
+
+  it('never persists hasApiKey and normalizes a file value to false', async () => {
+    const store = createStore();
+    await store.save({ id: 'p1', name: 'OpenAI', kind: 'openai', model: 'gpt-5.2' });
+    const raw = await readFile(filePath, 'utf8');
+    expect(raw).not.toContain('hasApiKey');
+
+    // An older or hand-edited file may contain a stale value; it must be ignored.
+    const document = JSON.parse(raw) as { providers: Record<string, unknown>[] };
+    document.providers[0] = { ...document.providers[0], hasApiKey: true };
+    await writeFile(filePath, JSON.stringify(document), 'utf8');
+
+    await expect(store.list()).resolves.toEqual([
+      expect.objectContaining({ id: 'p1', hasApiKey: false }),
+    ]);
+    const updated = await store.save({
+      id: 'p1',
+      name: 'OpenAI',
+      kind: 'openai',
+      model: 'gpt-5.2',
+    });
+    expect(updated.hasApiKey).toBe(false);
+    expect(await readFile(filePath, 'utf8')).not.toContain('hasApiKey');
+  });
+
+  it('preserves an omitted base URL on update', async () => {
+    const store = createStore();
+    await store.save({
+      id: 'compat',
+      name: 'Local',
+      kind: 'openai_compatible',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm',
+    });
+
+    const updated = await store.save({
+      id: 'compat',
+      name: 'Local',
+      kind: 'openai_compatible',
+      model: 'm2',
+    });
+
+    expect(updated).toMatchObject({
+      id: 'compat',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm2',
+    });
+    await expect(store.get('compat')).resolves.toMatchObject({
+      baseUrl: 'https://api.example.com/v1',
+    });
+  });
+
+  it('serializes concurrent saves so no provider is lost', async () => {
+    const store = createStore();
+    const ids = Array.from({ length: 10 }, (_, index) => `p${index}`);
+
+    await Promise.all(
+      ids.map((id) => store.save({ id, name: id, kind: 'openai', model: 'gpt-5.2' })),
+    );
+
+    const providers = await store.list();
+    expect(providers.map((provider) => provider.id).sort()).toEqual([...ids].sort());
   });
 
   it('updates an existing provider by id and preserves an omitted enabled flag', async () => {
@@ -187,6 +249,21 @@ describe('AiProviderSettingsStore', () => {
       code: 'INTERNAL_ERROR',
       message: 'Unable to read AI provider settings',
     });
+  });
+
+  it('adapts list/get to the provider service port with enriched hasApiKey', async () => {
+    const store = createStore();
+    await store.save({ id: 'p1', name: 'OpenAI', kind: 'openai', model: 'gpt-5.2' });
+    await store.save({ id: 'p2', name: 'Local', kind: 'ollama', model: 'llama3' });
+    const port = toProviderSettingsPort(store, { has: (key) => key === 'p1' });
+
+    const listed = await port.listProviders();
+    expect(listed.map((provider) => [provider.id, provider.hasApiKey])).toEqual([
+      ['p1', true],
+      ['p2', false],
+    ]);
+    await expect(port.getProvider('p1')).resolves.toMatchObject({ id: 'p1', hasApiKey: true });
+    await expect(port.getProvider('missing')).resolves.toBeUndefined();
   });
 
   it('writes the metadata file with mode 0600 where the platform supports it', async () => {

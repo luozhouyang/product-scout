@@ -1,10 +1,11 @@
-import type {
-  AiProvider,
-  AiProviderUpsert,
-  AiTestProviderInput,
-  AiTestProviderResult,
+import {
+  AiProviderUpsertSchema,
+  type AiProvider,
+  type AiProviderUpsert,
+  type AiTestProviderInput,
+  type AiTestProviderResult,
 } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
+import { AppError, newId } from '@product-intelligence/shared';
 
 /**
  * `ai.listProviders` / `ai.saveProvider` / `ai.testProvider` IPC handlers.
@@ -38,6 +39,7 @@ export interface AiProviderSettingsPort {
 export interface AiProviderSecretPort {
   has(key: string): Promise<boolean>;
   set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 /** The provider test surface these handlers need. */
@@ -60,6 +62,30 @@ function nonEmptySecret(value: string | undefined): string | undefined {
   return value.trim().length === 0 ? undefined : value;
 }
 
+function invalidProviderInput(): AppError {
+  // Never embed the input or a Zod issue list: it may contain the plaintext key.
+  return new AppError('INVALID_INPUT', 'Invalid AI provider settings');
+}
+
+/**
+ * Mirrors the store's normalization so schema-invalid input (for example a
+ * whitespace-only name) is rejected before the secret is written.
+ */
+function parseProviderInput(input: AiProviderUpsert, id: string) {
+  let baseUrl: string | undefined;
+  if (typeof input.baseUrl === 'string') {
+    const trimmed = input.baseUrl.trim();
+    baseUrl = trimmed.length === 0 ? undefined : trimmed;
+  }
+  return AiProviderUpsertSchema.safeParse({
+    ...input,
+    id,
+    name: input.name.trim(),
+    model: input.model.trim(),
+    baseUrl,
+  });
+}
+
 export function createAiProvidersIpcHandlers(
   dependencies: AiProvidersIpcDependencies,
 ): AiProvidersIpcHandlers {
@@ -79,15 +105,36 @@ export function createAiProvidersIpcHandlers(
 
     async saveProvider(input: AiProviderUpsert): Promise<AiProvider> {
       const id = input.id ?? createId();
-      const apiKey = nonEmptySecret(input.apiKey);
 
-      // Write the secret first. If encryption is unavailable the save fails
-      // before any metadata claims a key exists.
+      // Validate before touching the secret store: an invalid save must not
+      // leave an unreferenced ciphertext behind.
+      const parsed = parseProviderInput(input, id);
+      if (!parsed.success) {
+        throw invalidProviderInput();
+      }
+      const { apiKey: rawApiKey, ...metadata } = parsed.data;
+      const apiKey = nonEmptySecret(rawApiKey);
+
+      // Write the secret first so the UI never claims a key that failed to
+      // encrypt. Track whether the provider is new so a failed metadata write
+      // can roll the ciphertext back.
+      let existed = false;
       if (apiKey !== undefined) {
+        existed = (await settings.get(id)) !== undefined;
         await secretStore.set(id, apiKey);
       }
 
-      const saved = await settings.save({ ...input, id });
+      let saved: AiProvider;
+      try {
+        saved = await settings.save(metadata);
+      } catch (error) {
+        if (apiKey !== undefined && !existed) {
+          // Best effort: the metadata write failed, so this row does not exist.
+          await secretStore.delete(id).catch(() => undefined);
+        }
+        throw error;
+      }
+
       return {
         ...saved,
         hasApiKey: await secretStore.has(id),

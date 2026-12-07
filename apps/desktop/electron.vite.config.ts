@@ -1,8 +1,8 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
 import { productionContentSecurityPolicy } from './src/main/security/csp-policy';
@@ -49,9 +49,26 @@ const AI_RUNTIME_PACKAGES = [
 /** Everything `externalizeDepsPlugin` must keep inside the bundle. */
 const BUNDLED_RUNTIME_PACKAGES = [...WORKSPACE_RUNTIME_PACKAGES, ...AI_RUNTIME_PACKAGES];
 
-/** Matches an ESM import or a CJS require of a workspace runtime package. */
+/**
+ * Matches an ESM `from`/side-effect import, a dynamic `import(...)`, or a CJS
+ * `require(...)` of a workspace runtime package.
+ */
 const WORKSPACE_RUNTIME_IMPORT =
-  /(?:from\s*|import\s*\(\s*|require\s*\(\s*)["'](@product-intelligence\/[^"']+)/g;
+  /(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)["'](@product-intelligence\/[^"']+)/g;
+
+/**
+ * Every emitted main bundle, not just the entry: a split chunk can leak a
+ * workspace import even when `index.js` is clean.
+ */
+function mainBundleFiles(): string[] {
+  const directory = resolve('out/main');
+  if (!existsSync(directory)) {
+    throw new Error('desktop-no-workspace-runtime-imports: main output directory is missing');
+  }
+  return readdirSync(directory)
+    .filter((file) => file.endsWith('.js') || file.endsWith('.mjs'))
+    .map((file) => resolve(directory, file));
+}
 
 /**
  * Fails the main build if a workspace package is still an external runtime
@@ -63,17 +80,20 @@ function assertNoWorkspaceRuntimeImports(): Plugin {
     name: 'desktop-no-workspace-runtime-imports',
     apply: 'build',
     closeBundle() {
-      const mainBundle = resolve('out/main/index.js');
-      if (!existsSync(mainBundle)) {
+      const entry = resolve('out/main/index.js');
+      if (!existsSync(entry)) {
         throw new Error('desktop-no-workspace-runtime-imports: main bundle is missing');
       }
-      const source = readFileSync(mainBundle, 'utf8');
-      const leaked = [...source.matchAll(WORKSPACE_RUNTIME_IMPORT)].map((match) => match[1]);
-      if (leaked.length > 0) {
+      const leaks = new Set<string>();
+      for (const bundle of mainBundleFiles()) {
+        const source = readFileSync(bundle, 'utf8');
+        for (const match of source.matchAll(WORKSPACE_RUNTIME_IMPORT)) {
+          leaks.add(`${basename(bundle)}: ${match[1]}`);
+        }
+      }
+      if (leaks.size > 0) {
         throw new Error(
-          `desktop-no-workspace-runtime-imports: ${[...new Set(leaked)].join(
-            ', ',
-          )} externalized in out/main/index.js`,
+          `desktop-no-workspace-runtime-imports: ${[...leaks].join(', ')} externalized in out/main`,
         );
       }
     },

@@ -20,7 +20,14 @@ import { generateText } from 'ai';
 
 export type { AiModelConfig };
 
-/** Read-only view of the persisted provider settings owned by another service. */
+/**
+ * Read-only view of the persisted provider settings owned by another service.
+ *
+ * Task 7 must adapt `AiProviderSettingsStore`: it exposes `list()`/`get()`
+ * (not `listProviders()`/`getProvider()`) and always returns
+ * `hasApiKey: false`, so pass `toProviderSettingsPort(settingsStore,
+ * secretStore)` from `ai-provider-settings.ts` as this port to enrich it.
+ */
 export interface AiProviderSettingsPort {
   listProviders(): AiProvider[] | Promise<AiProvider[]>;
   getProvider?(id: string): AiProvider | undefined | Promise<AiProvider | undefined>;

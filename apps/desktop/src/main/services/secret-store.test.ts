@@ -161,6 +161,37 @@ describe('SecretStore', () => {
     await expect(stat(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('serializes concurrent writes so no entry is lost', async () => {
+    const store = createStore();
+    const keys = Array.from({ length: 12 }, (_, index) => `key-${index}`);
+
+    await Promise.all(keys.map((key) => store.set(key, `value-${key}`)));
+
+    const secrets = (JSON.parse(await store.readRaw()) as { secrets: Record<string, string> })
+      .secrets;
+    expect(Object.keys(secrets)).toHaveLength(keys.length);
+    for (const key of keys) {
+      await expect(store.get(key)).resolves.toBe(`value-${key}`);
+    }
+  });
+
+  it('serializes concurrent sets and deletes without dropping survivors', async () => {
+    const store = createStore();
+    await store.set('stale', 'old');
+
+    await Promise.all([
+      store.delete('stale'),
+      store.set('first', 'one'),
+      store.set('second', 'two'),
+      store.set('third', 'three'),
+    ]);
+
+    await expect(store.has('stale')).resolves.toBe(false);
+    await expect(store.get('first')).resolves.toBe('one');
+    await expect(store.get('second')).resolves.toBe('two');
+    await expect(store.get('third')).resolves.toBe('three');
+  });
+
   it('propagates a read failure as a sanitized error', async () => {
     const store = new SecretStore({
       filePath,

@@ -18,6 +18,9 @@ import { AppError } from '@product-intelligence/shared';
  *   silently falling back to plaintext.
  * - Writes use a same-directory temporary file plus `rename` (atomic on POSIX),
  *   and the resulting file is forced to `0600`.
+ * - Mutations run through a private promise queue, so concurrent `set`/`delete`
+ *   calls cannot read the same document and lose each other's entry. Reads are
+ *   not queued: every write replaces the file atomically.
  * - A corrupt file or undecryptable value raises a sanitized `INTERNAL_ERROR`
  *   rather than being overwritten with an empty document.
  */
@@ -119,6 +122,8 @@ export class SecretStore {
   readonly #filePath: string;
   readonly #safeStorage: SafeStorageLike;
   readonly #fs: SecretStoreFileSystem;
+  /** Tail of the mutation queue; always settles, so a failure cannot wedge it. */
+  #mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(options: SecretStoreOptions) {
     this.#filePath = options.filePath;
@@ -131,6 +136,54 @@ export class SecretStore {
    * unavailable; a plaintext fallback is never attempted.
    */
   async set(key: string, value: string): Promise<void> {
+    return this.#withMutation(() => this.#set(key, value));
+  }
+
+  /**
+   * Decrypts a stored secret. A missing key resolves to `undefined`; a
+   * corrupt file or a value that cannot be decrypted raises a sanitized error.
+   */
+  async get(key: string): Promise<string | undefined> {
+    const { secrets } = await this.#load();
+    const encoded = secrets[key];
+    if (encoded === undefined) {
+      return undefined;
+    }
+    try {
+      return this.#safeStorage.decryptString(Buffer.from(encoded, 'base64'));
+    } catch {
+      throw unreadable();
+    }
+  }
+
+  /** Removes a secret. Deleting an absent key is a no-op. */
+  async delete(key: string): Promise<void> {
+    return this.#withMutation(() => this.#delete(key));
+  }
+
+  /**
+   * Presence check without decryption. Used to enrich provider metadata with
+   * `hasApiKey`; a corrupt value still counts as present (reading it later
+   * fails loudly instead of pretending the provider has no key).
+   */
+  async has(key: string): Promise<boolean> {
+    const { secrets } = await this.#load();
+    return secrets[key] !== undefined;
+  }
+
+  /** Raw file contents for tests; `''` when the file does not exist yet. */
+  async readRaw(): Promise<string> {
+    try {
+      return await this.#fs.readFile(this.#filePath, 'utf8');
+    } catch (error) {
+      if (isEnoent(error)) {
+        return '';
+      }
+      throw unreadable();
+    }
+  }
+
+  async #set(key: string, value: string): Promise<void> {
     if (key.trim().length === 0) {
       throw new AppError('INVALID_INPUT', 'Secret key is required');
     }
@@ -157,25 +210,7 @@ export class SecretStore {
     await this.#persist({ version: FILE_VERSION, secrets });
   }
 
-  /**
-   * Decrypts a stored secret. A missing key resolves to `undefined`; a
-   * corrupt file or a value that cannot be decrypted raises a sanitized error.
-   */
-  async get(key: string): Promise<string | undefined> {
-    const { secrets } = await this.#load();
-    const encoded = secrets[key];
-    if (encoded === undefined) {
-      return undefined;
-    }
-    try {
-      return this.#safeStorage.decryptString(Buffer.from(encoded, 'base64'));
-    } catch {
-      throw unreadable();
-    }
-  }
-
-  /** Removes a secret. Deleting an absent key is a no-op. */
-  async delete(key: string): Promise<void> {
+  async #delete(key: string): Promise<void> {
     const document = await this.#load();
     if (document.secrets[key] === undefined) {
       return;
@@ -190,25 +225,17 @@ export class SecretStore {
   }
 
   /**
-   * Presence check without decryption. Used to enrich provider metadata with
-   * `hasApiKey`; a corrupt value still counts as present (reading it later
-   * fails loudly instead of pretending the provider has no key).
+   * Serializes a read-modify-write mutation. Without this, two concurrent
+   * `set`/`delete` calls could load the same document and the last atomic
+   * rename would silently drop the other entry.
    */
-  async has(key: string): Promise<boolean> {
-    const { secrets } = await this.#load();
-    return secrets[key] !== undefined;
-  }
-
-  /** Raw file contents for tests; `''` when the file does not exist yet. */
-  async readRaw(): Promise<string> {
-    try {
-      return await this.#fs.readFile(this.#filePath, 'utf8');
-    } catch (error) {
-      if (isEnoent(error)) {
-        return '';
-      }
-      throw unreadable();
-    }
+  async #withMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#mutationQueue.then(operation);
+    this.#mutationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   async #load(): Promise<SecretsDocument> {

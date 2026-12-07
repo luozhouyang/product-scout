@@ -117,8 +117,9 @@ describe('createAiProvidersIpcHandlers', () => {
     const metadata = await readFile(join(directory, 'ai-providers.json'), 'utf8');
     expect(metadata).not.toContain('sk-ipc-secret');
     expect(metadata).not.toContain('apiKey');
+    expect(metadata).not.toContain('hasApiKey');
     expect(JSON.parse(metadata)).toMatchObject({
-      providers: [{ id: 'generated-provider', hasApiKey: false }],
+      providers: [{ id: 'generated-provider' }],
     });
   });
 
@@ -172,6 +173,55 @@ describe('createAiProvidersIpcHandlers', () => {
       error: 'unauthorized',
     });
     expect(testProvider).toHaveBeenCalledWith('p1');
+  });
+
+  it('rejects invalid metadata before writing the secret', async () => {
+    const set = vi.fn(async () => undefined);
+    const ai = createAiProvidersIpcHandlers({
+      settings,
+      secretStore: { has: async () => false, set, delete: async () => undefined },
+      providerService: { testProvider: async () => ({ ok: true }) },
+    });
+
+    await expect(
+      ai.saveProvider({
+        name: '   ',
+        kind: 'openai',
+        model: 'gpt-5.2',
+        apiKey: 'sk-orphan-candidate',
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'Invalid AI provider settings',
+    });
+    expect(set).not.toHaveBeenCalled();
+    await expect(settings.list()).resolves.toEqual([]);
+  });
+
+  it('rolls back the secret when a new provider metadata write fails', async () => {
+    const ai = createAiProvidersIpcHandlers({
+      settings: {
+        list: async () => [],
+        get: async () => undefined,
+        save: async () => {
+          throw new Error('metadata write failed');
+        },
+      },
+      secretStore,
+      providerService: { testProvider: async () => ({ ok: true }) },
+      createId: () => 'new-provider',
+    });
+
+    await expect(
+      ai.saveProvider({
+        name: 'OpenAI',
+        kind: 'openai',
+        model: 'gpt-5.2',
+        apiKey: 'sk-ipc-secret',
+      }),
+    ).rejects.toThrow('metadata write failed');
+
+    await expect(secretStore.has('new-provider')).resolves.toBe(false);
   });
 
   it('rejects the save when the secret store cannot encrypt', async () => {
