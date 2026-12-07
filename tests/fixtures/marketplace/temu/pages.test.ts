@@ -1,0 +1,260 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import {
+  ListingDetailSchema,
+  NormalizedListingSchema,
+  NormalizedReviewSchema,
+  type ListingDetail,
+  type NormalizedListing,
+  type NormalizedReview,
+} from '@product-intelligence/contracts';
+import { JSDOM } from 'jsdom';
+import { describe, expect, it } from 'vitest';
+
+import type { ExtractionResult } from '../../../../apps/extension/adapters/base/adapter.ts';
+import {
+  TEMU_CAPABILITIES,
+  TemuAdapter,
+  detectTemuPageType,
+  temuAdapter,
+} from '../../../../apps/extension/adapters/temu/index.ts';
+
+type SearchResult = ExtractionResult<NormalizedListing>;
+type DetailResult = ExtractionResult<ListingDetail>;
+type ReviewResult = ExtractionResult<NormalizedReview>;
+
+const SEARCH_URL = 'https://www.temu.com/search_result.html?search_key=ceramic+mug';
+const PRODUCT_URL = 'https://www.temu.com/goods/601099500002.html';
+const REVIEWS_URL = 'https://www.temu.com/reviews/601099500002.html';
+const CAPTCHA_URL = 'https://www.temu.com/goods/601099500003.html';
+const FORBIDDEN_URL = 'https://www.temu.com/search_result.html?search_key=blocked';
+const EMPTY_URL = 'https://www.temu.com/search_result.html?search_key=no-such-product';
+
+function fixture(name: string, url: string): Document {
+  // The suite runs both from the repo root (`vp test --project node`) and from
+  // `apps/extension` (package-scoped test command), so resolve the fixture
+  // directory from either working directory.
+  const roots = [process.cwd(), resolve(process.cwd(), '../..')];
+  const path = roots
+    .map((root) => resolve(root, 'tests/fixtures/marketplace/temu', name))
+    .find((candidate) => existsSync(candidate));
+
+  if (path === undefined) {
+    throw new Error(`Temu fixture not found: ${name}`);
+  }
+
+  return new JSDOM(readFileSync(path, 'utf8'), { url }).window.document;
+}
+
+function searchFixture(): Document {
+  return fixture('search.html', SEARCH_URL);
+}
+
+function productFixture(): Document {
+  return fixture('product.html', PRODUCT_URL);
+}
+
+function reviewsFixture(): Document {
+  return fixture('reviews.html', REVIEWS_URL);
+}
+
+describe('TemuAdapter capabilities', () => {
+  it('declares exactly the supported marketplace capabilities', () => {
+    expect(TEMU_CAPABILITIES).toEqual({
+      searchProducts: true,
+      getProductDetail: true,
+      getSellerDetail: false,
+      getReviews: true,
+      getSearchMetrics: false,
+      getSalesMetrics: false,
+    });
+    expect(temuAdapter.capabilities).toEqual(TEMU_CAPABILITIES);
+  });
+});
+
+describe('TemuAdapter page detection', () => {
+  it('classifies search, product and review URLs', () => {
+    expect(detectTemuPageType(SEARCH_URL)).toBe('search');
+    expect(detectTemuPageType(PRODUCT_URL)).toBe('listing');
+    expect(detectTemuPageType(REVIEWS_URL)).toBe('reviews');
+    expect(detectTemuPageType('https://www.temu.com/store/7788.html')).toBe('seller');
+    expect(detectTemuPageType('https://www.temu.com/')).toBe('unknown');
+    expect(detectTemuPageType('https://not-temu.com/goods/1.html')).toBe('unknown');
+
+    expect(temuAdapter.detectPage(SEARCH_URL, searchFixture()).pageType).toBe('search');
+    expect(temuAdapter.detectPage(PRODUCT_URL, productFixture()).pageType).toBe('listing');
+    expect(temuAdapter.detectPage(REVIEWS_URL, reviewsFixture()).pageType).toBe('reviews');
+  });
+
+  it('detects the page type from the rendered DOM when the URL is ambiguous', () => {
+    expect(detectTemuPageType('https://www.temu.com/', searchFixture())).toBe('search');
+    expect(detectTemuPageType('https://www.temu.com/', productFixture())).toBe('listing');
+    expect(detectTemuPageType('https://www.temu.com/', reviewsFixture())).toBe('reviews');
+  });
+
+  it('flags captcha and forbidden pages instead of reporting a product page', () => {
+    const adapter = new TemuAdapter();
+
+    const captcha = adapter.detectPage(CAPTCHA_URL, fixture('captcha.html', CAPTCHA_URL));
+    expect(captcha.pageType).toBe('unknown');
+    expect(captcha.blockedReason).toBe('captcha');
+
+    const forbidden = adapter.detectPage(FORBIDDEN_URL, fixture('forbidden.html', FORBIDDEN_URL));
+    expect(forbidden.pageType).toBe('unknown');
+    expect(forbidden.blockedReason).toBe('forbidden');
+  });
+});
+
+describe('TemuAdapter search extraction', () => {
+  it('extracts at least four search results with prices, ratings and images', async () => {
+    const result: SearchResult = await temuAdapter.extractSearchResults(searchFixture());
+
+    expect(result.data.length).toBeGreaterThanOrEqual(4);
+    expect(result.sourceUrl).toBe(SEARCH_URL);
+    expect(result.extractedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.completeness).toBeGreaterThan(0);
+
+    const mug = result.data.find((item) => item.externalId === '601099500001');
+    expect(mug).toMatchObject({
+      platform: 'temu',
+      title: 'Handmade Speckled Ceramic Mug, 12 oz',
+      url: 'https://www.temu.com/goods/601099500001.html',
+      price: { amount: 12.99, currency: 'USD' },
+      rating: 4.7,
+      reviewCount: 1284,
+      seller: { externalId: 'seller-clay-co', name: 'Clay & Co' },
+    });
+    expect(mug?.images).toContain('https://img.kwcdn.com/product/fancy/ceramic-mug-main.jpg');
+    expect(mug?.images.some((image) => image.startsWith('data:'))).toBe(false);
+    expect(mug?.source.sourceUrl).toBe(SEARCH_URL);
+    expect(mug?.source.extractionMethod).toBe('dom');
+    expect(NormalizedListingSchema.safeParse(mug).success).toBe(true);
+  });
+
+  it('parses locale prices and never inflates a three-decimal price', async () => {
+    const result: SearchResult = await temuAdapter.extractSearchResults(searchFixture());
+
+    const apron = result.data.find((item) => item.externalId === '601099500011');
+    expect(apron?.price).toEqual({ amount: 24.5, currency: 'EUR' });
+
+    const organizer = result.data.find((item) => item.externalId === '601099500021');
+    expect(organizer?.price).toEqual({ amount: 31.75, currency: 'CAD' });
+    expect(organizer?.reviewCount).toBe(2400);
+
+    const bowls = result.data.find((item) => item.externalId === '601099500031');
+    expect(bowls?.price).toEqual({ amount: 19.999, currency: 'USD' });
+  });
+
+  it('warns about missing fields without inventing values', async () => {
+    const result: SearchResult = await temuAdapter.extractSearchResults(searchFixture());
+
+    const candle = result.data.find((item) => item.externalId === '601099500041');
+    expect(candle).toBeDefined();
+    expect(candle?.rating).toBeUndefined();
+    expect(candle?.reviewCount).toBeUndefined();
+    expect(result.warnings.join(' ')).toMatch(/rating/i);
+    expect(result.warnings.join(' ')).toMatch(/review count/i);
+    expect(result.completeness).toBeLessThan(1);
+  });
+
+  it('returns an empty partial result with a warning for an empty results page', async () => {
+    const result: SearchResult = await temuAdapter.extractSearchResults(
+      fixture('empty.html', EMPTY_URL),
+    );
+
+    expect(result.data).toEqual([]);
+    expect(result.completeness).toBe(0);
+    expect(result.warnings.join(' ')).toMatch(/no search results/i);
+  });
+});
+
+describe('TemuAdapter product detail extraction', () => {
+  it('extracts title, price, images, rating and review count', async () => {
+    const result: DetailResult = await temuAdapter.extractListingDetail(productFixture());
+
+    expect(result.data).toHaveLength(1);
+    const detail = result.data[0];
+    expect(detail).toMatchObject({
+      platform: 'temu',
+      externalId: '601099500002',
+      title: 'Handmade Speckled Ceramic Mug, 12 oz',
+      url: 'https://www.temu.com/goods/601099500002.html',
+      price: 24.5,
+      currency: 'USD',
+      rating: 4.6,
+      reviewCount: 2341,
+      seller: { externalId: 'store-7788', name: 'Clay & Co Studio' },
+    });
+    expect(detail?.description).toContain('stoneware mug');
+    expect(detail?.images).toEqual(
+      expect.arrayContaining([
+        'https://img.kwcdn.com/product/fancy/ceramic-mug-main.jpg',
+        'https://img.kwcdn.com/product/fancy/ceramic-mug-side.jpg',
+        'https://img.kwcdn.com/product/fancy/ceramic-mug-top.jpg',
+      ]),
+    );
+    expect(detail?.attributes['goodsId']).toBe('601099500002');
+    expect(ListingDetailSchema.safeParse(detail).success).toBe(true);
+    expect(result.completeness).toBe(1);
+    expect(result.warnings).toEqual([]);
+  });
+});
+
+describe('TemuAdapter review extraction', () => {
+  it('extracts ratings, content and dates from review cards', async () => {
+    const result: ReviewResult = await temuAdapter.extractReviews(reviewsFixture());
+
+    expect(result.data).toHaveLength(3);
+    expect(result.data[0]).toMatchObject({
+      listingId: '601099500002',
+      externalId: 'rvw-1001',
+      rating: 5,
+      content: 'The glaze is beautiful and the mug feels sturdy in the hand.',
+      country: 'US',
+      createdAt: '2026-01-15T00:00:00.000Z',
+    });
+    expect(result.data[1]?.rating).toBe(4);
+    expect(result.data[2]?.rating).toBe(5);
+    expect(result.data[2]?.language).toBe('en');
+    expect(result.data.every((review) => review.collectedAt.length > 0)).toBe(true);
+    expect(result.data.every((review) => NormalizedReviewSchema.safeParse(review).success)).toBe(
+      true,
+    );
+  });
+
+  it('skips an incomplete review and records a warning', async () => {
+    const result: ReviewResult = await temuAdapter.extractReviews(reviewsFixture());
+
+    expect(result.data.some((review) => review.externalId === 'rvw-1004')).toBe(false);
+    expect(result.warnings.join(' ')).toMatch(/rating/i);
+    expect(result.data.every((review) => review.rating >= 0 && review.rating <= 5)).toBe(true);
+    expect(result.completeness).toBeLessThan(1);
+  });
+});
+
+describe('TemuAdapter error pages', () => {
+  it('rejects a captcha page with EXTRACTION_FAILED', async () => {
+    const captured = fixture('captcha.html', CAPTCHA_URL);
+
+    await expect(temuAdapter.extractListingDetail(captured)).rejects.toMatchObject({
+      code: 'EXTRACTION_FAILED',
+    });
+  });
+
+  it('rejects a forbidden page with EXTRACTION_FAILED', async () => {
+    const forbidden = fixture('forbidden.html', FORBIDDEN_URL);
+
+    await expect(temuAdapter.extractSearchResults(forbidden)).rejects.toMatchObject({
+      code: 'EXTRACTION_FAILED',
+    });
+  });
+
+  it('rejects reviews on a blocked page without fabricating records', async () => {
+    const captured = fixture('captcha.html', CAPTCHA_URL);
+
+    await expect(temuAdapter.extractReviews(captured)).rejects.toMatchObject({
+      code: 'EXTRACTION_FAILED',
+    });
+  });
+});
