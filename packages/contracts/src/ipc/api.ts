@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-import {
-  AgentEventSchema,
-  AgentPlanSchema,
-  AgentSessionSchema,
-  AgentToolCallSchema,
-} from '../domain/agent.ts';
+import { AgentMessageSchema, AgentPlanSchema, AgentSessionSchema } from '../domain/agent.ts';
 import { EvidenceSchema } from '../domain/evidence.ts';
 import { MarketSchema, TrendObservationSchema } from '../domain/market.ts';
 import {
@@ -441,38 +436,57 @@ export const SkillSchema = z.object({
 
 export type Skill = z.infer<typeof SkillSchema>;
 
-export const AgentCreateSessionInputSchema = z.object({
-  goal: z.string().min(1),
-});
-
-export type AgentCreateSessionInput = z.infer<typeof AgentCreateSessionInputSchema>;
-
 export const AgentSessionIdInputSchema = z.object({
   sessionId: IdSchema,
 });
 
 export type AgentSessionIdInput = z.infer<typeof AgentSessionIdInputSchema>;
 
-export const AgentStartInputSchema = z.object({
+/** A single AI SDK `UIMessage`, kept loosely typed until the runtime validates it. */
+export const AgentChatMessageSchema = z.record(z.string(), z.unknown());
+
+export const AgentChatStartInputSchema = z.object({
   sessionId: IdSchema,
-  planId: IdSchema,
+  runId: IdSchema.optional(),
+  messages: z.array(AgentChatMessageSchema).min(1),
+  trigger: z.enum(['submit-message', 'regenerate-message']),
+  messageId: IdSchema.optional(),
 });
 
-export type AgentStartInput = z.infer<typeof AgentStartInputSchema>;
+export type AgentChatStartInput = z.infer<typeof AgentChatStartInputSchema>;
 
-export const AgentConfirmToolInputSchema = z.object({
+export const AgentChatCancelInputSchema = z.object({
   sessionId: IdSchema,
-  toolCallId: IdSchema,
-  approved: z.boolean(),
+  runId: IdSchema,
 });
 
-export type AgentConfirmToolInput = z.infer<typeof AgentConfirmToolInputSchema>;
+export type AgentChatCancelInput = z.infer<typeof AgentChatCancelInputSchema>;
 
-export const AgentEventsInputSchema = z.object({
-  sessionId: IdSchema,
+export const AgentChatReconnectInputSchema = z.object({ sessionId: IdSchema });
+
+export type AgentChatReconnectInput = z.infer<typeof AgentChatReconnectInputSchema>;
+
+export const AgentStreamEventSchema = z.object({
+  runId: IdSchema,
+  seq: z.number().int().nonnegative(),
+  chunk: z.record(z.string(), z.unknown()),
 });
 
-export type AgentEventsInput = z.infer<typeof AgentEventsInputSchema>;
+export type AgentStreamEvent = z.infer<typeof AgentStreamEventSchema>;
+
+export const AgentGetSessionOutputSchema = z.object({
+  session: AgentSessionSchema,
+  messages: z.array(AgentMessageSchema),
+});
+
+export type AgentGetSessionOutput = z.infer<typeof AgentGetSessionOutputSchema>;
+
+export const AgentChatReconnectOutputSchema = z.object({
+  runId: IdSchema.optional(),
+  chunks: z.array(AgentChatMessageSchema),
+});
+
+export type AgentChatReconnectOutput = z.infer<typeof AgentChatReconnectOutputSchema>;
 
 export const IpcMap = {
   'app.getInfo': { input: z.undefined(), output: AppInfoSchema },
@@ -560,15 +574,23 @@ export const IpcMap = {
   'ai.testProvider': { input: AiTestProviderInputSchema, output: AiTestProviderResultSchema },
   'ai.chat': { input: AiChatInputSchema, output: AiChatResultSchema },
   'skills.list': { input: z.undefined(), output: z.array(SkillSchema) },
-  'agent.createSession': {
-    input: AgentCreateSessionInputSchema,
-    output: AgentSessionSchema,
+  'agent.chat.start': {
+    input: AgentChatStartInputSchema,
+    output: z.object({ runId: IdSchema }),
   },
-  'agent.plan': { input: AgentSessionIdInputSchema, output: AgentPlanSchema },
-  'agent.start': { input: AgentStartInputSchema, output: AgentSessionSchema },
-  'agent.cancel': { input: AgentSessionIdInputSchema, output: AgentSessionSchema },
-  'agent.confirmTool': { input: AgentConfirmToolInputSchema, output: AgentToolCallSchema },
-  'agent.events': { input: AgentEventsInputSchema, output: z.array(AgentEventSchema) },
+  'agent.chat.cancel': {
+    input: AgentChatCancelInputSchema,
+    output: z.object({ cancelled: z.boolean() }),
+  },
+  'agent.chat.reconnect': {
+    input: AgentChatReconnectInputSchema,
+    output: AgentChatReconnectOutputSchema,
+  },
+  'agent.listSessions': { input: z.undefined(), output: z.array(AgentSessionSchema) },
+  'agent.getSession': {
+    input: AgentSessionIdInputSchema,
+    output: AgentGetSessionOutputSchema,
+  },
 } as const;
 
 export type IpcMap = typeof IpcMap;

@@ -28,6 +28,8 @@ export const AgentMessageSchema = z.object({
   role: AgentMessageRoleSchema,
   content: z.string(),
   toolCallId: IdSchema.optional(),
+  /** AI SDK UIMessage parts; persisted as JSON. */
+  parts: z.array(z.unknown()).optional(),
   createdAt: IsoDateSchema,
 });
 

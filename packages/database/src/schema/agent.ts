@@ -25,6 +25,7 @@ export const agentMessages = sqliteTable(
     role: text('role').notNull(),
     content: text('content').notNull(),
     toolCallId: text('tool_call_id'),
+    partsJson: text('parts_json'),
     createdAt: text('created_at').notNull(),
   },
   (table) => [

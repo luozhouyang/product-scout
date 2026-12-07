@@ -2,6 +2,7 @@ export * from './backup.ts';
 export * from './client.ts';
 export * from './schema/index.ts';
 
+export * from './repositories/agent-repository.ts';
 export * from './repositories/collection-chunk-repository.ts';
 export * from './repositories/evidence-repository.ts';
 export * from './repositories/fts-repository.ts';
