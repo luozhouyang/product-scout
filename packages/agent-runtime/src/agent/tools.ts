@@ -23,8 +23,9 @@ export function createAgentTools(provider: ToolProvider): ToolSet {
       tool({
         description: definition?.description ?? name,
         inputSchema: definition?.inputSchema ?? z.unknown(),
-        execute: async (input, { abortSignal }) =>
+        execute: async (input, { abortSignal, toolCallId }) =>
           provider.call(name, input, {
+            toolCallId,
             ...(abortSignal === undefined ? {} : { signal: abortSignal }),
             timeoutMs: definition?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
             stepId: name,

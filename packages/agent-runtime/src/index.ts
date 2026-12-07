@@ -2,21 +2,23 @@
  * Agent runtime package (spec §13.1–13.2, §13.5).
  *
  * The runtime wires four injected pieces together: a model-backed research
- * planner, a bounded plan executor, resumable session memory, and a tool
- * provider (the MCP in-process client in the desktop app). Nothing here reads
- * environment variables, opens a database, or calls a network API on its own.
+ * planner, a bounded plan executor running the AI SDK tool loop, resumable
+ * session memory, and a tool provider (the MCP in-process client in the desktop
+ * app). Nothing here reads environment variables, opens a database, or calls a
+ * network API on its own.
  */
 
+export { mapStreamToAgentEvents, type MapStreamOptions } from './agent/events.ts';
+export { createResearchAgent, type ResearchAgentOptions } from './agent/research-agent.ts';
+export { FINAL_TOOL, tokenBudgetStop } from './agent/stop-conditions.ts';
+export { createAgentTools } from './agent/tools.ts';
 export {
   AgentExecutor,
-  DEFAULT_BACKOFF_MS,
-  DEFAULT_MAX_TOOL_CALLS,
-  DEFAULT_NARRATION_TOKENS,
-  DEFAULT_RETRIES,
   DEFAULT_TOOL_TIMEOUT_MS,
   type AgentExecutorOptions,
   type AgentRunOptions,
   type ToolCallContext,
+  type ToolDefinition,
   type ToolProvider,
 } from './executor/task-executor.ts';
 export {
@@ -29,40 +31,16 @@ export {
   type SessionMemoryOptions,
   type SessionSnapshot,
 } from './memory/session-memory.ts';
-export {
-  AnthropicModelProvider,
-  DEFAULT_ANTHROPIC_MAX_OUTPUT_TOKENS,
-  DEFAULT_ANTHROPIC_MODEL,
-  type AnthropicClient,
-  type AnthropicModelProviderOptions,
-} from './model-providers/anthropic.ts';
-export {
-  DEFAULT_OPENAI_MAX_OUTPUT_TOKENS,
-  DEFAULT_OPENAI_MODEL,
-  OpenAiModelProvider,
-  type OpenAiClient,
-  type OpenAiModelProviderOptions,
-} from './model-providers/openai.ts';
+export { modelError, normalizeModelError, type ModelErrorOptions } from './model/errors.ts';
+export type { AiModelConfig, AiProviderKind } from './model/provider-config.ts';
+export { createLanguageModel } from './model/registry.ts';
 export {
   addModelUsage,
   EMPTY_MODEL_USAGE,
-  modelError,
-  normalizeModelError,
-  readUsage,
-  requireApiKey,
+  toModelUsage,
   totalModelTokens,
-  type AgentModelProvider,
-  type GenerateCapableProvider,
-  type ModelGenerateRequest,
-  type ModelGenerateResult,
-  type ModelMessage,
-  type ModelMessageRole,
-  type ModelProvider,
-  type ModelResponseFormat,
-  type ModelStreamEvent,
-  type ModelToolDefinition,
   type ModelUsage,
-} from './model-providers/provider.ts';
+} from './model/usage.ts';
 export {
   effectiveStepLimit,
   MAX_PLAN_STEPS,

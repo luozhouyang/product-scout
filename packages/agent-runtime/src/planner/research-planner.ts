@@ -16,7 +16,7 @@ import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
 import { generateText, Output, type LanguageModel } from 'ai';
 import { z } from 'zod';
 
-import { normalizeModelError } from '../model-providers/provider.ts';
+import { normalizeModelError } from '../model/errors.ts';
 import { toModelUsage, type ModelUsage } from '../model/usage.ts';
 import { effectiveStepLimit, normalizePlan, planError, sanitizeInteger } from '../planner/plan.ts';
 import { buildPlannerSystemPrompt } from '../prompts/system.ts';

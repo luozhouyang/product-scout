@@ -5,6 +5,8 @@ export interface ModelUsage {
   outputTokens: number;
 }
 
+export const EMPTY_MODEL_USAGE: ModelUsage = { inputTokens: 0, outputTokens: 0 };
+
 export function toModelUsage(usage: LanguageModelUsage | undefined): ModelUsage {
   return {
     inputTokens: usage?.inputTokens ?? 0,

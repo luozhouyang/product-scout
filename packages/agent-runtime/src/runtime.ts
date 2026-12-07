@@ -18,11 +18,7 @@ import { isAppError } from '@product-intelligence/shared';
 
 import type { AgentRunOptions, ToolProvider } from './executor/task-executor.ts';
 import { SessionMemory, type SessionSnapshot } from './memory/session-memory.ts';
-import {
-  EMPTY_MODEL_USAGE,
-  totalModelTokens,
-  type ModelUsage,
-} from './model-providers/provider.ts';
+import { EMPTY_MODEL_USAGE, totalModelTokens, type ModelUsage } from './model/usage.ts';
 import type { PlannerCallOptions, ResearchPlannerPort } from './planner/research-planner.ts';
 import { isAborted } from './utils/abort.ts';
 
