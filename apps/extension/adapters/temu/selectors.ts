@@ -15,7 +15,6 @@ export interface SelectorMap {
     resultCards: Selector;
     title: Selector;
     price: Selector;
-    originalPrice: Selector;
     rating: Selector;
     reviewCount: Selector;
     image: Selector;
@@ -26,7 +25,6 @@ export interface SelectorMap {
   product: {
     title: Selector;
     price: Selector;
-    originalPrice: Selector;
     rating: Selector;
     reviewCount: Selector;
     images: Selector;
@@ -49,11 +47,11 @@ export interface SelectorMap {
     content: Selector;
     date: Selector;
     country: Selector;
-    reviewId: Selector;
     canonical: Selector;
   };
   block: {
     elements: Selector;
+    errorElements: Selector;
   };
 }
 
@@ -81,7 +79,6 @@ export const TEMU_SELECTORS = {
       '[class*="price-value"]',
       '[class*="price"]',
     ],
-    originalPrice: ['del', 's', '[class*="original"]', '[class*="strike"]', '[class*="market"]'],
     rating: [
       '[data-rating]',
       '[data-testid="goods-rating"]',
@@ -115,7 +112,6 @@ export const TEMU_SELECTORS = {
       '[class*="price-value"]',
       '[class*="price"]',
     ],
-    originalPrice: ['del', 's', '[class*="original"]', '[class*="strike"]', '[class*="market"]'],
     rating: [
       '[data-rating]',
       '[data-testid="product-rating"]',
@@ -180,7 +176,6 @@ export const TEMU_SELECTORS = {
     content: ['[data-review-content]', '[class*="review-content"]', '[class*="comment"]', 'p'],
     date: ['time[datetime]', '[data-review-date]', 'time', '[class*="date"]'],
     country: ['[data-country]', '[class*="country"]'],
-    reviewId: ['[data-review-id]'],
     canonical: ['link[rel="canonical"]'],
   },
   block: {
@@ -190,6 +185,17 @@ export const TEMU_SELECTORS = {
       '[class*="captcha"]',
       '[id*="captcha"]',
       '[class*="robot-check"]',
+    ],
+    errorElements: [
+      '[data-error-code]',
+      '[data-status-code="403"]',
+      '[data-status-code="429"]',
+      '[data-testid*="forbidden"]',
+      '[data-testid*="access-denied"]',
+      '[class*="access-denied"]',
+      '[class*="blocked-page"]',
+      '[class*="error-page"]',
+      '[class*="interstitial"]',
     ],
   },
 } as const satisfies SelectorMap;

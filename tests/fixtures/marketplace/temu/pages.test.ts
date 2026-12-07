@@ -17,6 +17,7 @@ import {
   TEMU_CAPABILITIES,
   TemuAdapter,
   detectTemuPageType,
+  parseTemuPrice,
   temuAdapter,
 } from '../../../../apps/extension/adapters/temu/index.ts';
 
@@ -81,6 +82,8 @@ describe('TemuAdapter page detection', () => {
     expect(detectTemuPageType('https://www.temu.com/store/7788.html')).toBe('seller');
     expect(detectTemuPageType('https://www.temu.com/')).toBe('unknown');
     expect(detectTemuPageType('https://not-temu.com/goods/1.html')).toBe('unknown');
+    expect(detectTemuPageType('https://www.temu.com/goods/123.html?q=mug')).toBe('listing');
+    expect(detectTemuPageType('https://www.temu.com/?goods_id=123&q=mug')).toBe('listing');
 
     expect(temuAdapter.detectPage(SEARCH_URL, searchFixture()).pageType).toBe('search');
     expect(temuAdapter.detectPage(PRODUCT_URL, productFixture()).pageType).toBe('listing');
@@ -144,6 +147,10 @@ describe('TemuAdapter search extraction', () => {
 
     const bowls = result.data.find((item) => item.externalId === '601099500031');
     expect(bowls?.price).toEqual({ amount: 19.999, currency: 'USD' });
+
+    // EU display treats the third digit after the decimal comma as fractional.
+    expect(parseTemuPrice('€24,500')).toEqual({ amount: 24.5, currency: 'EUR' });
+    expect(parseTemuPrice('US$24,500')).toEqual({ amount: 24500, currency: 'USD' });
   });
 
   it('warns about missing fields without inventing values', async () => {
@@ -156,6 +163,16 @@ describe('TemuAdapter search extraction', () => {
     expect(result.warnings.join(' ')).toMatch(/rating/i);
     expect(result.warnings.join(' ')).toMatch(/review count/i);
     expect(result.completeness).toBeLessThan(1);
+  });
+
+  it('does not derive a review count from rating text alone', async () => {
+    const result: SearchResult = await temuAdapter.extractSearchResults(searchFixture());
+
+    const ratingOnly = result.data.find((item) => item.externalId === '601099500051');
+    expect(ratingOnly).toBeDefined();
+    expect(ratingOnly?.rating).toBe(4);
+    expect(ratingOnly?.reviewCount).toBeUndefined();
+    expect(result.warnings.join(' ')).toMatch(/Rating Without Count Mug: review count missing/i);
   });
 
   it('returns an empty partial result with a warning for an empty results page', async () => {
@@ -187,6 +204,7 @@ describe('TemuAdapter product detail extraction', () => {
       seller: { externalId: 'store-7788', name: 'Clay & Co Studio' },
     });
     expect(detail?.description).toContain('stoneware mug');
+    expect(detail?.description).toContain('403-B');
     expect(detail?.images).toEqual(
       expect.arrayContaining([
         'https://img.kwcdn.com/product/fancy/ceramic-mug-main.jpg',
@@ -198,6 +216,15 @@ describe('TemuAdapter product detail extraction', () => {
     expect(ListingDetailSchema.safeParse(detail).success).toBe(true);
     expect(result.completeness).toBe(1);
     expect(result.warnings).toEqual([]);
+  });
+
+  it('does not treat a 403 model number in the body as a blocked page', async () => {
+    const document = productFixture();
+
+    expect(temuAdapter.detectPage(PRODUCT_URL, document).blockedReason).toBeUndefined();
+    const result: DetailResult = await temuAdapter.extractListingDetail(document);
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0]?.description).toContain('403-B');
   });
 });
 
@@ -239,6 +266,7 @@ describe('TemuAdapter error pages', () => {
 
     await expect(temuAdapter.extractListingDetail(captured)).rejects.toMatchObject({
       code: 'EXTRACTION_FAILED',
+      retryable: true,
     });
   });
 
@@ -247,6 +275,7 @@ describe('TemuAdapter error pages', () => {
 
     await expect(temuAdapter.extractSearchResults(forbidden)).rejects.toMatchObject({
       code: 'EXTRACTION_FAILED',
+      retryable: false,
     });
   });
 

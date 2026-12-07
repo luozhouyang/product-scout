@@ -67,14 +67,8 @@ function classifyTemuPath(path: string, searchParams: URLSearchParams): PageType
   if (path.includes('/reviews')) {
     return 'reviews';
   }
-  if (
-    path.startsWith('/search') ||
-    path.includes('search_result') ||
-    searchParams.has('search_key') ||
-    searchParams.has('q')
-  ) {
-    return 'search';
-  }
+  // Product identity wins over search-context query parameters so a product
+  // URL carrying `q` is still treated as a listing.
   if (
     path.includes('/goods/') ||
     path.includes('/product/') ||
@@ -86,6 +80,14 @@ function classifyTemuPath(path: string, searchParams: URLSearchParams): PageType
   }
   if (path.startsWith('/store/') || path.startsWith('/shop/') || path.startsWith('/mall/')) {
     return 'seller';
+  }
+  if (
+    path.startsWith('/search') ||
+    path.includes('search_result') ||
+    searchParams.has('search_key') ||
+    searchParams.has('q')
+  ) {
+    return 'search';
   }
   return 'unknown';
 }
@@ -139,22 +141,57 @@ export function detectTemuPageType(url: string, document?: Document): PageType {
 }
 
 const CAPTCHA_TEXT =
-  /(verify (that )?you are (a )?human|are you a robot|security verification|slide to verify|complete the (slider|captcha)|unusual traffic)/i;
-const FORBIDDEN_TEXT = /(\b403\b|forbidden|access denied|request blocked|too many requests)/i;
+  /(captcha|verify (that )?you are (a )?human|are you a robot|security verification|slide to verify|complete the (slider|captcha)|unusual traffic)/i;
+const FORBIDDEN_TEXT =
+  /(forbidden|access denied|request blocked|too many requests|page (is )?blocked)/i;
+const FORBIDDEN_STATUS_TITLE = /^\s*(403|429)\b/i;
 
-/** Reads anti-bot / access-denied landmarks from the rendered page. */
-export function detectTemuBlockReason(document: Document): TemuBlockReason | undefined {
-  const title = collapseWhitespace(document.title ?? '');
-  const body = collapseWhitespace(document.body?.textContent ?? '');
-  const hasCaptchaElement = queryFirst(document, TEMU_SELECTORS.block.elements) !== undefined;
+function landmarkBlockReason(element: Element): TemuBlockReason | undefined {
+  const marker = collapseWhitespace(
+    [
+      element.getAttribute('data-error-code') ?? '',
+      element.getAttribute('data-status-code') ?? '',
+      element.getAttribute('data-testid') ?? '',
+      element.getAttribute('class') ?? '',
+      element.textContent ?? '',
+    ].join(' '),
+  );
 
-  if (hasCaptchaElement || CAPTCHA_TEXT.test(title) || CAPTCHA_TEXT.test(body)) {
+  if (CAPTCHA_TEXT.test(marker)) {
     return 'captcha';
   }
-  if (FORBIDDEN_TEXT.test(title) || FORBIDDEN_TEXT.test(body)) {
+  if (FORBIDDEN_TEXT.test(marker) || /\b(403|429)\b/.test(marker)) {
     return 'forbidden';
   }
   return undefined;
+}
+
+/**
+ * Reads title/heading and dedicated error landmarks from the rendered page.
+ * Body text is not scanned: a product model number or marketing phrase must
+ * not turn a legitimate page into a blocked page.
+ */
+export function detectTemuBlockReason(document: Document): TemuBlockReason | undefined {
+  const title = collapseWhitespace(document.title ?? '');
+  const heading = collapseWhitespace(queryFirst(document, 'h1')?.textContent ?? '');
+
+  if (CAPTCHA_TEXT.test(title) || CAPTCHA_TEXT.test(heading)) {
+    return 'captcha';
+  }
+  if (
+    FORBIDDEN_TEXT.test(title) ||
+    FORBIDDEN_STATUS_TITLE.test(title) ||
+    FORBIDDEN_TEXT.test(heading)
+  ) {
+    return 'forbidden';
+  }
+
+  if (queryFirst(document, TEMU_SELECTORS.block.elements) !== undefined) {
+    return 'captcha';
+  }
+
+  const errorLandmark = queryFirst(document, TEMU_SELECTORS.block.errorElements);
+  return errorLandmark === undefined ? undefined : landmarkBlockReason(errorLandmark);
 }
 
 function pageContext(url: string, document: Document): TemuPageContext {
@@ -177,6 +214,11 @@ function pageContext(url: string, document: Document): TemuPageContext {
   };
 }
 
+/**
+ * Extraction-time gate. `detectPage` reports blocked pages as `unknown` so the
+ * registry skips them; direct extractor callers get `EXTRACTION_FAILED`
+ * instead of empty or fabricated data. Captcha is treated as transient.
+ */
 function assertNotBlocked(document: Document): void {
   const reason = detectTemuBlockReason(document);
   if (reason === undefined) {
@@ -184,7 +226,7 @@ function assertNotBlocked(document: Document): void {
   }
 
   throw new AppError('EXTRACTION_FAILED', `Temu page is blocked (${reason})`, {
-    retryable: false,
+    retryable: reason === 'captcha',
     context: { reason },
   });
 }
@@ -419,6 +461,9 @@ function parseAmount(digits: string, currency: string): number | undefined {
       return Number.isFinite(amount) ? amount : undefined;
     }
 
+    // A three-digit group after the currency's decimal separator is fractional
+    // (`€24,500` -> 24.5 in EU display); the opposite separator is grouping
+    // (`$1,234` -> 1234).
     if (separator === decimalSeparatorFor(currency)) {
       const amount = Number(`${integer}.${fraction}`);
       return Number.isFinite(amount) ? amount : undefined;
@@ -612,18 +657,43 @@ function readReviewCount(
   reviewSelector: Selector,
   ratingSelector: Selector,
 ): number | undefined {
-  const direct = readAttribute(root, reviewSelector, 'data-review-count');
-  const directCount = parseReviewCount(direct);
+  const ratingElement = queryFirst(root, ratingSelector);
+  const reviewElement = queryFirst(root, reviewSelector);
+
+  const directCount = parseReviewCount(
+    reviewElement?.getAttribute('data-review-count') ?? undefined,
+  );
   if (directCount !== undefined) {
     return directCount;
   }
 
-  const directTextCount = parseReviewCount(readText(root, reviewSelector));
-  if (directTextCount !== undefined) {
-    return directTextCount;
+  // Do not read a count from the rating element through the broad review
+  // selector. A dedicated count element must either mention "review(s)" or
+  // contain only a count token.
+  if (reviewElement !== undefined && reviewElement !== ratingElement) {
+    const directText = elementText(reviewElement);
+    if (
+      directText !== undefined &&
+      (/reviews?/i.test(directText) || /^[\d.,]+[km]?$/i.test(directText))
+    ) {
+      const directTextCount = parseReviewCount(directText);
+      if (directTextCount !== undefined) {
+        return directTextCount;
+      }
+    }
   }
 
-  return parseReviewCount(elementText(queryFirst(root, ratingSelector)));
+  // A rating element is only a count source when its text explicitly mentions
+  // reviews and numbers the count next to that keyword. Otherwise the normal
+  // "review count missing" warning fires; a bare rating like "4.6" must never
+  // be rounded into a fake count.
+  const ratingText = elementText(ratingElement);
+  if (ratingText === undefined || !/reviews?/i.test(ratingText)) {
+    return undefined;
+  }
+
+  const adjacent = /([\d.,]+[km]?)\s*reviews?/i.exec(ratingText);
+  return parseReviewCount(adjacent?.[1]);
 }
 
 interface SellerRead {

@@ -142,6 +142,33 @@
           </div>
           <span class="seller-name" data-seller-id="seller-wick-works">Wick Works</span>
         </a>
+
+        <!-- Rating present, review count absent: the adapter must not round the
+             rating into a fabricated count. -->
+        <a
+          class="goods-card"
+          data-testid="search-result"
+          data-goods-id="601099500051"
+          href="https://www.temu.com/goods/601099500051.html"
+        >
+          <div class="goods-image">
+            <img
+              src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+              data-src="https://img.kwcdn.com/product/fancy/rating-only-mug.jpg"
+              alt="Rating-only mug"
+            />
+          </div>
+          <h3 class="goods-title">Rating Without Count Mug</h3>
+          <div class="goods-price" data-price="US$9.99" aria-label="US$9.99">
+            <span class="price-symbol">US$</span>
+            <span class="price-integer">9</span>
+            <span class="price-decimal">.99</span>
+          </div>
+          <div class="goods-rating" data-rating="4.0" aria-label="4 out of 5 stars">
+            <span class="rating-value">4.0</span>
+          </div>
+          <span class="seller-name" data-seller-id="seller-rating-only">Rating Only Co</span>
+        </a>
       </div>
     </main>
   </body>
