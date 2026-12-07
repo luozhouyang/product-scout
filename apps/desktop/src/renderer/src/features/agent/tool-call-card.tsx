@@ -1,0 +1,129 @@
+import { Badge } from '@product-intelligence/ui/components/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@product-intelligence/ui/components/card';
+
+import type { AgentUIMessage } from './types';
+
+/** Every static or dynamic tool part in an agent message. */
+export type AgentToolPart =
+  | Extract<AgentUIMessage['parts'][number], { type: `tool-${string}` }>
+  | Extract<AgentUIMessage['parts'][number], { type: 'dynamic-tool' }>;
+
+type ToolState = AgentToolPart['state'];
+type ToolBadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline';
+
+function stateBadgeVariant(state: ToolState): ToolBadgeVariant {
+  switch (state) {
+    case 'output-available':
+      return 'default';
+    case 'output-error':
+    case 'output-denied':
+      return 'destructive';
+    case 'approval-requested':
+    case 'approval-responded':
+      return 'outline';
+    case 'input-streaming':
+    case 'input-available':
+      return 'secondary';
+  }
+}
+
+/** Tool names are encoded in the part type for static tools. */
+function toolName(part: AgentToolPart): string {
+  return part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length);
+}
+
+function formatJson(value: unknown): string {
+  if (value === undefined) {
+    return '…';
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function ToolOutput({ part }: { part: AgentToolPart }) {
+  if (part.state === 'output-available') {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="font-medium text-foreground">Output</p>
+        <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
+          {formatJson(part.output)}
+        </pre>
+      </div>
+    );
+  }
+
+  if (part.state === 'output-error') {
+    return (
+      <p role="alert" className="text-destructive">
+        {part.errorText}
+      </p>
+    );
+  }
+
+  if (part.state === 'output-denied') {
+    return <p className="text-muted-foreground">The tool call was denied.</p>;
+  }
+
+  return null;
+}
+
+function ApprovalNotice({ part }: { part: AgentToolPart }) {
+  if (part.state === 'approval-requested') {
+    return (
+      <div role="status" className="rounded-md border border-border bg-muted/40 px-2 py-1.5">
+        <p className="font-medium text-foreground">Approval required</p>
+        <p className="text-muted-foreground">
+          This tool call is waiting for approval before it can run.
+        </p>
+        {part.approval.requestReason === undefined ? null : (
+          <p className="mt-1 text-muted-foreground">{part.approval.requestReason}</p>
+        )}
+      </div>
+    );
+  }
+
+  if (part.state === 'approval-responded') {
+    return (
+      <p role="status" className="text-muted-foreground">
+        {part.approval.approved ? 'Approval granted.' : 'Approval denied.'}
+      </p>
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Renders one tool invocation: name, lifecycle state, and the input/output
+ * payloads. Approval actions belong to the approval UI and are intentionally
+ * not rendered here.
+ */
+export function ToolCallCard({ part }: { part: AgentToolPart }) {
+  return (
+    <Card size="sm">
+      <CardHeader className="flex-row items-center justify-between gap-2">
+        <CardTitle className="min-w-0 truncate font-mono text-xs">{toolName(part)}</CardTitle>
+        <Badge variant={stateBadgeVariant(part.state)}>{part.state}</Badge>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2 text-xs">
+        <div className="flex flex-col gap-1">
+          <p className="font-medium text-foreground">Input</p>
+          {part.state === 'input-streaming' && part.input === undefined ? (
+            <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
+              {part.rawInput ?? 'Input streaming…'}
+            </pre>
+          ) : (
+            <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
+              {formatJson(part.input)}
+            </pre>
+          )}
+        </div>
+        <ToolOutput part={part} />
+        <ApprovalNotice part={part} />
+      </CardContent>
+    </Card>
+  );
+}
