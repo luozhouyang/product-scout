@@ -15,7 +15,7 @@ export {
   type ResearchAgentToolApproval,
 } from './agent/research-agent.ts';
 export { FINAL_TOOL, tokenBudgetStop } from './agent/stop-conditions.ts';
-export { createAgentTools } from './agent/tools.ts';
+export { createAgentTools, guardToolSet } from './agent/tools.ts';
 export {
   AgentExecutor,
   DEFAULT_TOOL_TIMEOUT_MS,

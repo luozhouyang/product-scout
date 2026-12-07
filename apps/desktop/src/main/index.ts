@@ -6,6 +6,7 @@ import {
   createLanguageModel,
   createResearchAgent,
   createToolApprovalPolicy,
+  guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-intelligence/agent-runtime';
 import { AgentRepository } from '@product-intelligence/database';
@@ -165,7 +166,7 @@ async function bootstrap(): Promise<void> {
     reportEngine: container.core.reportEngine,
   };
   const mcpClient = await createInProcessClient(mcpServices);
-  const researchTools = await mcpClient.tools();
+  const researchTools = guardToolSet(await mcpClient.tools());
   const toolApproval = createToolApprovalPolicy(
     new Map(
       mcpClient.definitions.map((definition) => [definition.name, { mutates: definition.mutates }]),
