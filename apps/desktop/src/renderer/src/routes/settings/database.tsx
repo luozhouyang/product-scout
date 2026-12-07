@@ -1,10 +1,5 @@
-import { RoutePlaceholder } from '../../components/page-shell';
+import { DatabaseSettings } from '../../features/settings/database-settings';
 
 export function DatabaseSettingsPage() {
-  return (
-    <RoutePlaceholder
-      title="Database"
-      description="Inspect local storage health, schema version and create backups."
-    />
-  );
+  return <DatabaseSettings />;
 }
