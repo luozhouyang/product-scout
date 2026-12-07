@@ -22,6 +22,7 @@ describe('validateMarket', () => {
     expect(metrics.estimatedSales).toBeUndefined();
     expect(metrics.estimatedRevenue).toBeUndefined();
     expect(metrics.confidence).toBeLessThan(1);
+    expect(metrics.warnings).toContain('estimated sales unavailable: no sales estimates provided');
   });
 
   it('computes median listing price from observed data', () => {
@@ -108,9 +109,7 @@ describe('validateMarket', () => {
     expect(metrics.estimatedSales).toBeUndefined();
     expect(metrics.estimatedRevenue).toBeUndefined();
     expect(metrics.confidence).toBeLessThan(1);
-    expect(metrics.warnings).toContain(
-      'estimated sales unavailable: no sourced sales estimate with methodology',
-    );
+    expect(metrics.warnings).toContain('estimated sales unavailable: no sales estimates provided');
   });
 
   it('omits metrics whose observations are missing required fields', () => {
@@ -130,9 +129,9 @@ describe('validateMarket', () => {
     expect(metrics.estimatedSales).toBeUndefined();
     expect(metrics.status).toBe('partial');
     expect(metrics.warnings).toContain(
-      'estimated sales unavailable: no sourced sales estimate with methodology',
+      'estimated sales unavailable: all estimates lack methodology',
     );
-    expect(metrics.warnings).toContain('sales estimate without methodology ignored');
+    expect(metrics.warnings).toContain('sales estimates without methodology ignored: 1');
     expect(metrics.warnings).toContain('price metrics unavailable: no observed listing prices');
   });
 });

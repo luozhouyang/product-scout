@@ -5,14 +5,28 @@
  * distinct calendar months. Anything shorter is a trend, not a seasonal
  * pattern, so `computeSeasonality` returns `undefined` and the engine records
  * a warning instead of inventing a shape.
+ *
+ * Input must also describe one comparable series: mixing `searchVolume` with
+ * `trendIndex`, or mixing source types, would create a seasonal shape from a
+ * unit change rather than a demand change. Mixed input is refused.
+ *
+ * Indexes use an observation-weighted overall average, so months with more
+ * observations carry more weight and the twelve monthly indexes need not
+ * average to exactly 1 when monthly sample counts are unequal.
  */
 
-import { clamp01, confidenceForSample } from './metrics.ts';
+import { clamp01, confidenceForSample, dedupeIds } from './metrics.ts';
 
 export interface SeasonalityObservation {
   observedAt: string;
 
   value: number;
+
+  /** Source family (e.g. `third_party`); mixed families are refused. */
+  sourceType?: string;
+
+  /** Value family (e.g. `searchVolume` or `trendIndex`); mixed kinds are refused. */
+  kind?: string;
 
   evidenceIds?: string[];
 }
@@ -23,7 +37,7 @@ export interface MonthSeasonality {
 
   average: number;
 
-  /** Month average divided by the overall average; 1 means an average month. */
+  /** Month average divided by the observation-weighted overall average. */
   index: number;
 
   sampleCount: number;
@@ -36,8 +50,11 @@ export interface SeasonalityResult {
 
   troughMonth: number;
 
-  /** Peak index divided by trough index. */
-  amplitude: number;
+  /**
+   * Peak index divided by trough index. Omitted when the trough index is not
+   * positive, because no finite amplitude exists.
+   */
+  amplitude?: number;
 
   sampleSize: number;
 
@@ -46,20 +63,45 @@ export interface SeasonalityResult {
   methodology: string;
 
   confidence: number;
+
+  evidenceIds: string[];
 }
+
+/** Why `computeSeasonality` refused its input; lets callers warn accurately. */
+export type SeasonalityFailure =
+  | 'no_valid_observations'
+  | 'mixed_value_kinds'
+  | 'mixed_source_types'
+  | 'insufficient_months'
+  | 'non_positive_baseline';
 
 export const MIN_SEASONALITY_MONTHS = 12;
 
 /** Observations needed before a seasonal read is treated as fully sampled. */
 const SUFFICIENT_SAMPLE = MIN_SEASONALITY_MONTHS * 2;
 
-export function computeSeasonality(
-  observations: readonly SeasonalityObservation[],
-): SeasonalityResult | undefined {
+const UNKNOWN_GROUP = 'unknown';
+
+interface CollectedSeasonality {
+  byMonth: Map<number, number[]>;
+  kinds: Set<string>;
+  sourceTypes: Set<string>;
+  evidenceIds: string[];
+  sampleSize: number;
+  overallAverage: number;
+}
+
+function collectSeasonality(observations: readonly SeasonalityObservation[]): CollectedSeasonality {
   const byMonth = new Map<number, number[]>();
+  const kinds = new Set<string>();
+  const sourceTypes = new Set<string>();
+  const evidenceIds: string[] = [];
+  let total = 0;
+  let sampleSize = 0;
 
   for (const observation of observations) {
-    if (!Number.isFinite(observation.value)) {
+    // Negative values cannot contribute to a demand index.
+    if (!Number.isFinite(observation.value) || observation.value < 0) {
       continue;
     }
 
@@ -75,39 +117,65 @@ export function computeSeasonality(
     } else {
       bucket.push(observation.value);
     }
+
+    kinds.add(observation.kind ?? UNKNOWN_GROUP);
+    sourceTypes.add(observation.sourceType ?? UNKNOWN_GROUP);
+    evidenceIds.push(...(observation.evidenceIds ?? []));
+    total += observation.value;
+    sampleSize += 1;
   }
 
-  if (byMonth.size < MIN_SEASONALITY_MONTHS) {
+  return {
+    byMonth,
+    kinds,
+    sourceTypes,
+    evidenceIds,
+    sampleSize,
+    overallAverage: sampleSize > 0 ? total / sampleSize : 0,
+  };
+}
+
+function failureOf(collected: CollectedSeasonality): SeasonalityFailure | undefined {
+  if (collected.sampleSize === 0) {
+    return 'no_valid_observations';
+  }
+  if (collected.kinds.size > 1) {
+    return 'mixed_value_kinds';
+  }
+  if (collected.sourceTypes.size > 1) {
+    return 'mixed_source_types';
+  }
+  if (collected.byMonth.size < MIN_SEASONALITY_MONTHS) {
+    return 'insufficient_months';
+  }
+  if (!(collected.overallAverage > 0)) {
+    return 'non_positive_baseline';
+  }
+  return undefined;
+}
+
+export function seasonalityFailureReason(
+  observations: readonly SeasonalityObservation[],
+): SeasonalityFailure | undefined {
+  return failureOf(collectSeasonality(observations));
+}
+
+export function computeSeasonality(
+  observations: readonly SeasonalityObservation[],
+): SeasonalityResult | undefined {
+  const collected = collectSeasonality(observations);
+  if (failureOf(collected) !== undefined) {
     return undefined;
   }
 
-  let total = 0;
-  let sampleSize = 0;
-  for (const bucket of byMonth.values()) {
-    for (const value of bucket) {
-      total += value;
-      sampleSize += 1;
-    }
-  }
-
-  if (!(sampleSize > 0)) {
-    return undefined;
-  }
-
-  const overallAverage = total / sampleSize;
-  if (!(overallAverage > 0)) {
-    // A zero (or negative) baseline cannot produce a meaningful index.
-    return undefined;
-  }
-
-  const months = [...byMonth.keys()].sort((a, b) => a - b);
+  const months = [...collected.byMonth.keys()].sort((a, b) => a - b);
   const monthlyIndex: MonthSeasonality[] = months.map((month) => {
-    const bucket = byMonth.get(month) ?? [];
+    const bucket = collected.byMonth.get(month) ?? [];
     const average = bucket.reduce((sum, value) => sum + value, 0) / bucket.length;
     return {
       month,
       average,
-      index: average / overallAverage,
+      index: average / collected.overallAverage,
       sampleCount: bucket.length,
     };
   });
@@ -123,10 +191,11 @@ export function computeSeasonality(
     monthlyIndex,
     peakMonth: peak.month,
     troughMonth: trough.month,
-    amplitude: trough.index > 0 ? peak.index / trough.index : peak.index,
-    sampleSize,
+    ...(trough.index > 0 ? { amplitude: peak.index / trough.index } : {}),
+    sampleSize: collected.sampleSize,
     monthsObserved: months.length,
-    methodology: `monthly average relative to the overall average (${sampleSize} observations across ${months.length} months)`,
-    confidence: clamp01(confidenceForSample(sampleSize, SUFFICIENT_SAMPLE)),
+    methodology: `observation-weighted monthly average relative to the overall average (${collected.sampleSize} observations across ${months.length} months)`,
+    confidence: clamp01(confidenceForSample(collected.sampleSize, SUFFICIENT_SAMPLE)),
+    evidenceIds: dedupeIds(collected.evidenceIds),
   };
 }
