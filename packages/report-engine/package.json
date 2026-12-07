@@ -13,7 +13,7 @@
   "dependencies": {
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
-    "xlsx": "^0.18.5"
+    "exceljs": "^4.4.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",
