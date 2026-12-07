@@ -1,3 +1,4 @@
+import { createLanguageModel, type AiModelConfig } from '@product-intelligence/agent-runtime';
 import type {
   AiProvider,
   AiProviderKind,
@@ -17,22 +18,7 @@ import { generateText } from 'ai';
  * and never logs or serializes a key.
  */
 
-/**
- * Structurally identical to `AiModelConfig` in
- * `@product-intelligence/agent-runtime`; redeclared here so the desktop
- * service can be tested without importing the runtime's full module graph.
- */
-export interface AiModelConfig {
-  /** Stable id used for logs and error context; never an API key. */
-  providerId: string;
-  kind: AiProviderKind;
-  model: string;
-  /** Decrypted in the main process and passed in. Never read from env. */
-  apiKey?: string;
-  /** Required for openai_compatible; optional override for hosted providers. */
-  baseUrl?: string;
-  headers?: Record<string, string>;
-}
+export type { AiModelConfig };
 
 /** Read-only view of the persisted provider settings owned by another service. */
 export interface AiProviderSettingsPort {
@@ -131,7 +117,7 @@ export class AiProviderService {
 
     const startedAt = this.now();
     try {
-      const model = await this.buildModel(config);
+      const model = this.buildModel(config);
       await this.generateTest(model);
       return { ok: true, latencyMs: this.latencySince(startedAt) };
     } catch (error) {
@@ -197,21 +183,8 @@ export class AiProviderService {
     };
   }
 
-  private async buildModel(config: AiModelConfig): Promise<LanguageModel> {
-    if (this.createModelOverride !== undefined) {
-      return this.createModelOverride(config);
-    }
-    // Resolved lazily so the desktop service stays importable while the runtime
-    // package is being assembled, and so tests can inject a model factory.
-    const runtime: unknown = await import('@product-intelligence/agent-runtime');
-    const factory = (runtime as Record<string, unknown>)['createLanguageModel'];
-    if (typeof factory !== 'function') {
-      throw new AppError(
-        'INTERNAL_ERROR',
-        'createLanguageModel is not exported by @product-intelligence/agent-runtime',
-      );
-    }
-    return (factory as ModelFactory)(config);
+  private buildModel(config: AiModelConfig): LanguageModel {
+    return this.createModelOverride?.(config) ?? createLanguageModel(config);
   }
 
   private latencySince(startedAt: number): number {

@@ -261,9 +261,24 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@ai-sdk/anthropic':
+        specifier: 4.0.115
+        version: 4.0.115(zod@4.6.7)
+      '@ai-sdk/mcp':
+        specifier: 2.0.110
+        version: 2.0.110(zod@4.6.7)
+      '@ai-sdk/openai':
+        specifier: 4.0.130
+        version: 4.0.130(zod@4.6.7)
+      '@ai-sdk/openai-compatible':
+        specifier: 3.0.100
+        version: 3.0.100(zod@4.6.7)
       '@ai-sdk/react':
         specifier: 4.0.196
         version: 4.0.196(react@19.3.1)(zod@4.6.7)
+      '@product-intelligence/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
       '@product-intelligence/connectors':
         specifier: workspace:*
         version: link:../../packages/connectors
@@ -291,6 +306,9 @@ importers:
       ai:
         specifier: 7.1.1
         version: 7.1.1(zod@4.6.7)
+      ollama-ai-provider-v2:
+        specifier: 4.1.0
+        version: 4.1.0(ai@7.1.1(zod@4.6.7))(zod@4.6.7)
       pino:
         specifier: ^10.4.0
         version: 10.4.0

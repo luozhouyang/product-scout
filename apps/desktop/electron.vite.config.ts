@@ -11,14 +11,47 @@ import { productionContentSecurityPolicy } from './src/main/security/csp-policy'
  * Workspace packages export raw TypeScript from `src/`. Externalizing them
  * would ship `.ts` files inside `app/node_modules` where Electron's Node
  * runtime cannot load them, so main/preload must bundle every one of them.
+ *
+ * The list covers every workspace package reachable from the main process,
+ * including transitive ones (`connector-sdk`, `data-engine`, ...), because
+ * bundling a parent package does not externalize its imports.
  */
 const WORKSPACE_RUNTIME_PACKAGES = [
+  '@product-intelligence/agent-runtime',
+  '@product-intelligence/connector-sdk',
+  '@product-intelligence/connectors',
   '@product-intelligence/contracts',
   '@product-intelligence/core',
+  '@product-intelligence/data-engine',
   '@product-intelligence/database',
+  '@product-intelligence/intelligence',
+  '@product-intelligence/profit-engine',
+  '@product-intelligence/report-engine',
   '@product-intelligence/shared',
+  '@product-intelligence/task-engine',
   '@product-intelligence/ui',
 ];
+
+/**
+ * The agent runtime imports the AI SDK statically. These packages are bundled
+ * too: an external `from "ai"` would resolve against the app's hoisted
+ * `node_modules`, which is not part of the packaged main bundle contract.
+ */
+const AI_RUNTIME_PACKAGES = [
+  '@ai-sdk/anthropic',
+  '@ai-sdk/mcp',
+  '@ai-sdk/openai',
+  '@ai-sdk/openai-compatible',
+  'ai',
+  'ollama-ai-provider-v2',
+];
+
+/** Everything `externalizeDepsPlugin` must keep inside the bundle. */
+const BUNDLED_RUNTIME_PACKAGES = [...WORKSPACE_RUNTIME_PACKAGES, ...AI_RUNTIME_PACKAGES];
+
+/** Matches an ESM import or a CJS require of a workspace runtime package. */
+const WORKSPACE_RUNTIME_IMPORT =
+  /(?:from\s*|import\s*\(\s*|require\s*\(\s*)["'](@product-intelligence\/[^"']+)/g;
 
 /**
  * Fails the main build if a workspace package is still an external runtime
@@ -35,16 +68,12 @@ function assertNoWorkspaceRuntimeImports(): Plugin {
         throw new Error('desktop-no-workspace-runtime-imports: main bundle is missing');
       }
       const source = readFileSync(mainBundle, 'utf8');
-      const leaked = WORKSPACE_RUNTIME_PACKAGES.find(
-        (packageName) =>
-          source.includes(`from "${packageName}`) ||
-          source.includes(`from '${packageName}`) ||
-          source.includes(`import("${packageName}`) ||
-          source.includes(`import('${packageName}`),
-      );
-      if (leaked !== undefined) {
+      const leaked = [...source.matchAll(WORKSPACE_RUNTIME_IMPORT)].map((match) => match[1]);
+      if (leaked.length > 0) {
         throw new Error(
-          `desktop-no-workspace-runtime-imports: ${leaked} is externalized in out/main/index.js`,
+          `desktop-no-workspace-runtime-imports: ${[...new Set(leaked)].join(
+            ', ',
+          )} externalized in out/main/index.js`,
         );
       }
     },
@@ -124,7 +153,7 @@ export default defineConfig({
       // Bundle workspace TS, but keep native modules external so Electron can
       // load the addon that pnpm hoists beside the app.
       externalizeDepsPlugin({
-        exclude: WORKSPACE_RUNTIME_PACKAGES,
+        exclude: BUNDLED_RUNTIME_PACKAGES,
         include: ['better-sqlite3'],
       }),
       mainEntryWithJsExtension(),
@@ -135,7 +164,7 @@ export default defineConfig({
   preload: {
     plugins: [
       externalizeDepsPlugin({
-        exclude: WORKSPACE_RUNTIME_PACKAGES,
+        exclude: BUNDLED_RUNTIME_PACKAGES,
         include: ['better-sqlite3'],
       }),
     ],

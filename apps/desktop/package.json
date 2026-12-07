@@ -15,7 +15,12 @@
     "package:dir": "node build/assert-native-host.mjs && electron-vite build && electron-builder --dir"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.115",
+    "@ai-sdk/mcp": "2.0.110",
+    "@ai-sdk/openai": "4.0.130",
+    "@ai-sdk/openai-compatible": "3.0.100",
     "@ai-sdk/react": "4.0.196",
+    "@product-intelligence/agent-runtime": "workspace:*",
     "@product-intelligence/connectors": "workspace:*",
     "@product-intelligence/contracts": "workspace:*",
     "@product-intelligence/core": "workspace:*",
@@ -25,6 +30,7 @@
     "@product-intelligence/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.6",
     "ai": "7.1.1",
+    "ollama-ai-provider-v2": "4.1.0",
     "pino": "^10.4.0",
     "pino-roll": "^4.0.0",
     "react": "^19.3.1",
