@@ -150,8 +150,12 @@ export function matchProducts(
 
   const sameExternalId =
     source.externalId.trim().length > 0 && source.externalId.trim() === target.externalId.trim();
+  const samePlatform =
+    source.platform === undefined ||
+    target.platform === undefined ||
+    source.platform === target.platform;
 
-  if (sameExternalId) {
+  if (sameExternalId && samePlatform) {
     return {
       id: newId(),
       sourceListingId,

@@ -61,4 +61,45 @@ describe('assessQuality', () => {
     expect(quality.freshness).toBe(1);
     expect(quality.completeness).toBe(1);
   });
+
+  it('never reports high confidence for empty or blank records', () => {
+    const empty = assessQuality({
+      requiredFields: [],
+      presentFields: [],
+      salesEstimateConfidence: 1,
+    });
+    expect(empty.confidence).toBe(0);
+
+    const blank = assessQuality({
+      requiredFields: ['title'],
+      presentFields: ['title'],
+      blankFields: ['title'],
+      fieldConfidences: { title: 1 },
+      salesEstimateConfidence: 1,
+    });
+    expect(blank.completeness).toBe(0);
+    expect(blank.confidence).toBe(0);
+    expect(blank.warnings).toContain('blank required field: title');
+
+    const partial = assessQuality({
+      requiredFields: ['title', 'price'],
+      presentFields: ['title'],
+      fieldConfidences: { title: 1 },
+      salesEstimateConfidence: 1,
+    });
+    expect(partial.completeness).toBe(0.5);
+    expect(partial.confidence).toBeLessThanOrEqual(0.5);
+  });
+
+  it('does not treat missing timestamps as perfectly fresh', () => {
+    const quality = assessQuality({
+      requiredFields: ['title'],
+      presentFields: ['title'],
+      fieldConfidences: { title: 1 },
+      salesEstimateConfidence: 1,
+    });
+
+    expect(quality.freshness).toBeLessThan(1);
+    expect(quality.warnings).toContain('freshness unknown');
+  });
 });

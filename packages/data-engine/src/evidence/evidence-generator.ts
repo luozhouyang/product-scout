@@ -23,6 +23,8 @@ export interface EvidenceGenerationInput {
   raw?: AdapterListing | Record<string, unknown>;
   sourceType?: EvidenceSourceType;
   sourceId?: string;
+  /** Collection source URL; defaults to `listing.source.sourceUrl`. */
+  sourceUrl?: string;
   observedAt?: string;
   collectedAt?: string;
   fieldConfidences?: Record<string, number>;
@@ -57,7 +59,11 @@ function rawField(raw: EvidenceGenerationInput['raw'], field: string): unknown {
   if (raw === undefined) {
     return undefined;
   }
-  return (raw as Record<string, unknown>)[field];
+  const record = raw as Record<string, unknown>;
+  if (field === 'images' && record.images === undefined && record.imageUrls !== undefined) {
+    return record.imageUrls;
+  }
+  return record[field];
 }
 
 function formatRaw(value: unknown): string | undefined {
@@ -141,7 +147,7 @@ export function generateEvidence(input: EvidenceGenerationInput): Evidence[] {
       id: newId(),
       sourceType,
       ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
-      sourceUrl: listing.url,
+      sourceUrl: input.sourceUrl ?? listing.source.sourceUrl,
       ...(input.observedAt === undefined ? {} : { observedAt: input.observedAt }),
       collectedAt,
       fieldPath: field,

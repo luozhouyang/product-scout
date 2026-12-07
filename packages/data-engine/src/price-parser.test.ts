@@ -21,6 +21,21 @@ describe('parsePrice', () => {
     expect(parsePrice('19.99', 'eur')).toEqual({ amount: 19.99, currency: 'EUR' });
   });
 
+  it('does not inflate ambiguous three-decimal amounts', () => {
+    expect(parsePrice('$19.999')).toEqual({ amount: 19.999, currency: 'USD' });
+    expect(parsePrice('$99.999')).toEqual({ amount: 99.999, currency: 'USD' });
+    expect(parsePrice('1.234', 'usd')).toEqual({ amount: 1.234, currency: 'USD' });
+    // For EUR the dot is a thousands separator, so the same text is 1234.
+    expect(parsePrice('1.234', 'eur')).toEqual({ amount: 1234, currency: 'EUR' });
+  });
+
+  it('still recognises proven thousands grouping', () => {
+    expect(parsePrice('$1,234')).toEqual({ amount: 1234, currency: 'USD' });
+    expect(parsePrice('$1.234.567')).toEqual({ amount: 1234567, currency: 'USD' });
+    expect(parsePrice('1.234.567', 'usd')).toEqual({ amount: 1234567, currency: 'USD' });
+    expect(parsePrice('¥1.200')).toEqual({ amount: 1200, currency: 'JPY' });
+  });
+
   it('rejects negative and malformed amounts', () => {
     expect(parsePrice('$-5.00')).toBeUndefined();
     expect(parsePrice('')).toBeUndefined();

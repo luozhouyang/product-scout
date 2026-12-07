@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type {
+  DataQuality,
   Evidence,
   EvidenceSourceType,
   JsonObject,
@@ -12,6 +13,7 @@ import { newId } from '@product-intelligence/shared';
 import { deduplicateListings, deduplicateReviews } from './deduplication/deduplicator.ts';
 import { generateEvidence } from './evidence/evidence-generator.ts';
 import { normalizeListing, type AdapterListing } from './normalization/listing-normalizer.ts';
+import { assessQuality } from './quality/quality-assessor.ts';
 
 /**
  * Collection result pipeline (Spec §10.1):
@@ -118,12 +120,19 @@ export interface PipelineDeps {
   now?: string;
 }
 
+export interface PipelineQuality {
+  platform: string;
+  externalId: string;
+  quality: DataQuality;
+}
+
 export interface PipelineResult {
   chunkId: string;
   skipped: boolean;
   listings: NormalizedListing[];
   reviews: NormalizedReview[];
   evidence: Evidence[];
+  quality: PipelineQuality[];
   warnings: string[];
   counts: {
     listings: number;
@@ -160,6 +169,7 @@ export async function runDataPipeline(
       listings: [],
       reviews: [],
       evidence: [],
+      quality: [],
       warnings: [],
       counts: { listings: 0, observations: 0, reviews: 0, evidence: 0 },
     };
@@ -181,6 +191,7 @@ export async function runDataPipeline(
   const persisted: Array<{ listing: NormalizedListing; id: string; raw?: AdapterListing }> = [];
   const allEvidence: Evidence[] = [];
   const allReviews: NormalizedReview[] = [];
+  const quality: PipelineQuality[] = [];
   let observationCount = 0;
 
   for (const listing of deduplicated) {
@@ -217,6 +228,49 @@ export async function runDataPipeline(
       collectedAt,
     });
     allEvidence.push(...listingEvidence);
+
+    const presentFields = ['title', 'url'];
+    if (listing.price !== undefined) {
+      presentFields.push('price');
+    }
+    if (listing.description !== undefined) {
+      presentFields.push('description');
+    }
+    if (listing.rating !== undefined) {
+      presentFields.push('rating');
+    }
+    if (listing.reviewCount !== undefined) {
+      presentFields.push('reviewCount');
+    }
+    if (listing.seller !== undefined) {
+      presentFields.push('seller');
+    }
+    if (listing.images.length > 0) {
+      presentFields.push('images');
+    }
+    if (listing.category !== undefined) {
+      presentFields.push('category');
+    }
+
+    const fieldConfidences: Record<string, number> = {};
+    for (const entry of listingEvidence) {
+      if (entry.fieldPath !== undefined && entry.confidence !== undefined) {
+        fieldConfidences[entry.fieldPath] = entry.confidence;
+      }
+    }
+
+    quality.push({
+      platform: listing.platform,
+      externalId: listing.externalId,
+      quality: assessQuality({
+        requiredFields: ['title', 'price', 'url'],
+        presentFields,
+        fieldConfidences,
+        sourceType: deps.sourceType ?? 'marketplace',
+        lastUpdatedAt: collectedAt,
+        now: collectedAt,
+      }),
+    });
 
     if (deps.observations !== undefined) {
       const priceEvidence = listingEvidence.find((entry) => entry.fieldPath === 'price');
@@ -304,6 +358,7 @@ export async function runDataPipeline(
     listings: persisted.map((entry) => entry.listing),
     reviews: uniqueReviews,
     evidence: allEvidence,
+    quality,
     warnings,
     counts: {
       listings: persisted.length,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 import type { StoredImage } from '@product-intelligence/contracts';
@@ -16,6 +16,7 @@ import { eq } from 'drizzle-orm';
  */
 
 const TEN_MEGABYTES = 10 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
 
 const MIME_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -29,6 +30,8 @@ const MIME_EXTENSIONS: Record<string, string> = {
 export type ImageStoreErrorCode =
   | 'invalid_url'
   | 'insecure_url'
+  | 'insecure_redirect'
+  | 'too_many_redirects'
   | 'download_failed'
   | 'invalid_content_type'
   | 'too_large'
@@ -48,7 +51,8 @@ export interface ImageResponse {
   ok: boolean;
   status: number;
   headers: { get(name: string): string | null };
-  arrayBuffer(): Promise<ArrayBuffer>;
+  body?: ReadableStream<Uint8Array> | null;
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }
 
 export type ImageFetch = (url: string) => Promise<ImageResponse>;
@@ -64,6 +68,7 @@ export interface ImageStoreOptions {
 
 export interface CleanupResult {
   removed: number;
+  orphanRemoved: number;
   freedBytes: number;
   remainingBytes: number;
 }
@@ -109,7 +114,7 @@ export class ImageStore {
       options.fetchImpl ??
       ((url) => {
         const signal = AbortSignal.timeout(30_000);
-        return fetch(url, { signal }) as unknown as Promise<ImageResponse>;
+        return fetch(url, { redirect: 'manual', signal }) as unknown as Promise<ImageResponse>;
       });
   }
 
@@ -122,6 +127,95 @@ export class ImageStore {
     const drained = [...this.warnings];
     this.warnings.length = 0;
     return drained;
+  }
+
+  /**
+   * Follows redirects manually so an https URL can never be downgraded to
+   * http. Each hop is re-validated and the chain is capped.
+   */
+  private async download(sourceUrl: string): Promise<ImageResponse> {
+    let current = sourceUrl;
+
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const response = await this.fetchImpl(current);
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (location === null || location.length === 0) {
+          throw new ImageStoreError('download_failed', `redirect without location: ${current}`);
+        }
+
+        let next: URL;
+        try {
+          next = new URL(location, current);
+        } catch {
+          throw new ImageStoreError('download_failed', `invalid redirect location: ${location}`);
+        }
+
+        if (next.protocol !== 'https:') {
+          this.warnings.push(`image redirect rejected: non-https location (${next.toString()})`);
+          throw new ImageStoreError(
+            'insecure_redirect',
+            `image redirect must use https: ${next.toString()}`,
+          );
+        }
+
+        current = next.toString();
+        continue;
+      }
+
+      return response;
+    }
+
+    throw new ImageStoreError(
+      'too_many_redirects',
+      `too many redirects (max ${MAX_REDIRECTS}): ${sourceUrl}`,
+    );
+  }
+
+  /** Reads a response body with a hard byte cap, without buffering past it. */
+  private async readBody(response: ImageResponse, sourceUrl: string): Promise<Buffer> {
+    if (response.body !== null && response.body !== undefined) {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (value === undefined) {
+            continue;
+          }
+
+          total += value.byteLength;
+          if (total > this.maxBytes) {
+            this.warnings.push(`image skipped: exceeds ${this.maxBytes} bytes (${sourceUrl})`);
+            await reader.cancel().catch(() => undefined);
+            throw new ImageStoreError('too_large', `image exceeds size limit: ${sourceUrl}`);
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      return Buffer.concat(chunks, total);
+    }
+
+    if (response.arrayBuffer === undefined) {
+      throw new ImageStoreError('download_failed', `image response has no body: ${sourceUrl}`);
+    }
+
+    // Last resort for custom fetch implementations that cannot stream.
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.byteLength > this.maxBytes) {
+      this.warnings.push(`image skipped: exceeds ${this.maxBytes} bytes (${sourceUrl})`);
+      throw new ImageStoreError('too_large', `image exceeds size limit: ${sourceUrl}`);
+    }
+    return buffer;
   }
 
   async store(rawUrl: string): Promise<StoredImage> {
@@ -155,7 +249,7 @@ export class ImageStore {
       return toStoredImage({ ...existing, downloadedAt: now });
     }
 
-    const response = await this.fetchImpl(sourceUrl);
+    const response = await this.download(sourceUrl);
     if (!response.ok) {
       throw new ImageStoreError(
         'download_failed',
@@ -184,11 +278,7 @@ export class ImageStore {
       );
     }
 
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > this.maxBytes) {
-      this.warnings.push(`image skipped: exceeds ${this.maxBytes} bytes (${sourceUrl})`);
-      throw new ImageStoreError('too_large', `image exceeds size limit: ${sourceUrl}`);
-    }
+    const bytes = await this.readBody(response, sourceUrl);
     if (bytes.byteLength === 0) {
       throw new ImageStoreError('download_failed', `empty image response: ${sourceUrl}`);
     }
@@ -318,8 +408,35 @@ export class ImageStore {
       freedBytes += size;
     }
 
+    // Reclaim orphan files left by failed writes or a restored database.
+    const referenced = new Set(
+      this.db
+        .select()
+        .from(storedImages)
+        .all()
+        .map((row) => row.localPath)
+        .filter((path): path is string => path !== null),
+    );
+    const entries = await readdir(this.imagesDir, { withFileTypes: true }).catch(() => []);
+    let orphanRemoved = 0;
+
+    for (const entry of entries) {
+      if (!entry.isFile()) {
+        continue;
+      }
+      const path = resolve(join(this.imagesDir, entry.name));
+      if (referenced.has(path) || !isInside(this.imagesDir, path)) {
+        continue;
+      }
+      const fileStat = await stat(path).catch(() => undefined);
+      await unlink(path).catch(() => undefined);
+      orphanRemoved += 1;
+      freedBytes += fileStat?.size ?? 0;
+    }
+
     return {
       removed,
+      orphanRemoved,
       freedBytes,
       remainingBytes: Math.max(0, totalBytes),
     };

@@ -60,7 +60,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  service.database.close();
+  try {
+    service.database.close();
+  } catch {
+    // A failed-restore test may already have closed the handle.
+  }
   await rm(root, { recursive: true, force: true });
 });
 
@@ -129,5 +133,85 @@ describe('BackupService', () => {
       await readFile(join(backupsDir, preRestore ?? '', 'manifest.json'), 'utf8'),
     );
     expect(preManifest.reason).toBe('pre-restore');
+  });
+
+  it('rejects a manifest database path that escapes the backup directory', async () => {
+    const malicious = join(root, 'malicious-backup');
+    await mkdir(malicious, { recursive: true });
+    await writeFile(
+      join(malicious, 'manifest.json'),
+      JSON.stringify({
+        version: 1,
+        createdAt: '2026-12-07T00:00:00.000Z',
+        reason: 'manual',
+        databaseFile: '../outside.sqlite',
+        hasSettings: false,
+        skillsFiles: 0,
+      }),
+    );
+    await writeFile(join(root, 'outside.sqlite'), 'not a database');
+
+    await expect(service.restore(malicious, { confirm: true })).rejects.toMatchObject({
+      code: 'invalid_backup',
+    });
+
+    expect(
+      new ListingRepository(service.database.db).findByPlatformExternalId('etsy', '123')?.title,
+    ).toBe('Original listing');
+  });
+
+  it('validates the backup database before replacing the live one', async () => {
+    const corrupt = join(root, 'corrupt-backup');
+    await mkdir(corrupt, { recursive: true });
+    await writeFile(
+      join(corrupt, 'manifest.json'),
+      JSON.stringify({
+        version: 1,
+        createdAt: '2026-12-07T00:00:00.000Z',
+        reason: 'manual',
+        databaseFile: 'main.sqlite',
+        hasSettings: false,
+        skillsFiles: 0,
+      }),
+    );
+    await writeFile(join(corrupt, 'main.sqlite'), 'definitely not sqlite');
+
+    await expect(service.restore(corrupt, { confirm: true })).rejects.toMatchObject({
+      code: 'invalid_backup',
+    });
+
+    expect(
+      new ListingRepository(service.database.db).findByPlatformExternalId('etsy', '123')?.title,
+    ).toBe('Original listing');
+  });
+
+  it('rolls back to the original database when reopening fails', async () => {
+    const backup = await service.backup();
+
+    const failing = new BackupService({
+      databasePath,
+      backupsDir,
+      settingsPath,
+      skillsDir,
+      handle,
+      openDatabase: () => {
+        throw new Error('reopen failed');
+      },
+      now: () => new Date('2026-12-07T00:00:01.000Z'),
+    });
+
+    await expect(failing.restore(backup.directory, { confirm: true })).rejects.toMatchObject({
+      code: 'io_error',
+    });
+
+    const verify = createDatabase({ path: databasePath });
+    try {
+      expect(new ListingRepository(verify.db).findByPlatformExternalId('etsy', '123')?.title).toBe(
+        'Original listing',
+      );
+      expect(verify.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
+    } finally {
+      verify.close();
+    }
   });
 });

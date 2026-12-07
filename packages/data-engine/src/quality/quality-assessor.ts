@@ -7,11 +7,16 @@ import type { DataQuality, EvidenceSourceType } from '@product-intelligence/cont
  * used as a proxy for confidence in derived figures (sales estimates, market
  * size, consumer personas), so confidence is computed independently from
  * field-level confidences and the sales-estimate confidence.
+ *
+ * Empty and blank records must never receive a high confidence: a field only
+ * contributes to confidence when it is present *and* non-blank.
  */
 
 export interface QualityAssessmentInput {
   requiredFields: string[];
   presentFields: string[];
+  /** Present fields whose value is blank; they are treated as missing. */
+  blankFields?: string[];
   fieldConfidences?: Record<string, number>;
   /** Undefined means no sales estimate exists (never assume one is reliable). */
   salesEstimateConfidence?: number | undefined;
@@ -32,6 +37,7 @@ const SOURCE_RELIABILITY: Record<EvidenceSourceType, number> = {
 };
 
 const UNKNOWN_SOURCE_RELIABILITY = 0.5;
+const UNKNOWN_FRESHNESS = 0.5;
 const FRESHNESS_WINDOW_DAYS = 90;
 
 function clamp01(value: number): number {
@@ -43,7 +49,9 @@ function clamp01(value: number): number {
 
 function computeFreshness(input: QualityAssessmentInput, warnings: string[]): number {
   if (input.lastUpdatedAt === undefined) {
-    return 1;
+    // Unknown age is not the same as fresh data.
+    warnings.push('freshness unknown');
+    return UNKNOWN_FRESHNESS;
   }
 
   const updated = Date.parse(input.lastUpdatedAt);
@@ -67,7 +75,8 @@ function computeFieldScore(
   fieldConfidences: Record<string, number>,
 ): number {
   if (presentFields.length === 0) {
-    return 1;
+    // No usable data means no evidence of quality, not perfect quality.
+    return 0;
   }
 
   let total = 0;
@@ -82,15 +91,20 @@ export function assessQuality(input: QualityAssessmentInput): DataQuality {
   const warnings: string[] = [];
 
   const required = input.requiredFields;
-  const present = new Set(input.presentFields);
-  const presentRequired = required.filter((field) => present.has(field));
+  const blank = new Set(input.blankFields ?? []);
+  const usable = new Set(
+    input.presentFields.filter((field) => !blank.has(field) && field.trim().length > 0),
+  );
 
   for (const field of required) {
-    if (!present.has(field)) {
+    if (blank.has(field)) {
+      warnings.push(`blank required field: ${field}`);
+    } else if (!usable.has(field)) {
       warnings.push(`missing required field: ${field}`);
     }
   }
 
+  const presentRequired = required.filter((field) => usable.has(field));
   const completeness =
     required.length === 0 ? 1 : clamp01(presentRequired.length / required.length);
 
@@ -101,7 +115,8 @@ export function assessQuality(input: QualityAssessmentInput): DataQuality {
       ? UNKNOWN_SOURCE_RELIABILITY
       : SOURCE_RELIABILITY[input.sourceType];
 
-  const fieldScore = computeFieldScore(input.presentFields, input.fieldConfidences ?? {});
+  const usableFields = [...usable];
+  const fieldScore = computeFieldScore(usableFields, input.fieldConfidences ?? {});
 
   let confidence: number;
   if (input.salesEstimateConfidence === undefined) {
@@ -114,6 +129,11 @@ export function assessQuality(input: QualityAssessmentInput): DataQuality {
       warnings.push('low-confidence sales estimate');
     }
     confidence = fieldScore * (0.65 + 0.35 * clamp01(input.salesEstimateConfidence));
+  }
+
+  // Incomplete required data cannot be fully trusted either.
+  if (required.length > 0) {
+    confidence *= completeness;
   }
 
   return {

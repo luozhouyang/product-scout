@@ -89,4 +89,20 @@ describe('normalizeListing', () => {
     expect(listing.reviewCount).toBeUndefined();
     expect(listing.price).toBeUndefined();
   });
+
+  it('synthesizes a stable external id when the adapter omits one', () => {
+    const first = normalizeListing({ ...raw, externalId: '   ' });
+    const second = normalizeListing({ ...raw, externalId: '' });
+    const repriced = normalizeListing({ ...raw, externalId: '', price: 99 });
+    const other = normalizeListing({
+      ...raw,
+      externalId: '',
+      url: 'https://www.etsy.com/listing/999',
+    });
+
+    expect(first.externalId).toMatch(/^synth-[a-f0-9]{32}$/);
+    expect(second.externalId).toBe(first.externalId);
+    expect(repriced.externalId).toBe(first.externalId);
+    expect(other.externalId).not.toBe(first.externalId);
+  });
 });

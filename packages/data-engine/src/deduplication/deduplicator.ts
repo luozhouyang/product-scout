@@ -21,10 +21,9 @@ function hash(parts: Array<string | number | undefined>): string {
 export function listingContentHash(listing: NormalizedListing): string {
   return hash([
     listing.platform,
-    listing.title,
+    listing.title.trim().toLowerCase(),
     listing.url,
-    listing.price?.amount,
-    listing.price?.currency,
+    listing.seller?.externalId,
   ]);
 }
 

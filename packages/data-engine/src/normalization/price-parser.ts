@@ -82,11 +82,26 @@ function currencyFromSymbol(text: string): string | undefined {
   return undefined;
 }
 
+const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW']);
+
+/** Currencies whose conventional decimal separator is a comma. */
+const COMMA_DECIMAL_CURRENCIES = new Set(['EUR', 'BRL', 'TRY', 'PLN', 'SEK', 'NOK', 'DKK', 'RUB']);
+
+function decimalSeparatorFor(currency: string): '.' | ',' {
+  return COMMA_DECIMAL_CURRENCIES.has(currency) ? ',' : '.';
+}
+
 /**
  * Splits a numeric string into an integer part and a decimal part based on the
  * last separator. `1,234.56`, `1.234,56` and `1234.56` all become 1234.56.
+ *
+ * A single separator followed by exactly three digits is ambiguous. It is
+ * treated as a decimal fraction only when the separator matches the currency's
+ * decimal convention (so `$19.999` is 19.999, not 19999); a repeated separator
+ * or the opposite convention proves thousands grouping (`$1,234` ->
+ * 1234, `1.234 €` -> 1234, `$1.234.567` -> 1234567).
  */
-function parseAmount(digits: string): number | undefined {
+function parseAmount(digits: string, currency: string): number | undefined {
   const cleaned = digits.replace(/[^\d.,]/g, '');
   if (!/\d/.test(cleaned)) {
     return undefined;
@@ -94,35 +109,73 @@ function parseAmount(digits: string): number | undefined {
 
   const lastDot = cleaned.lastIndexOf('.');
   const lastComma = cleaned.lastIndexOf(',');
-  const separatorIndex = Math.max(lastDot, lastComma);
 
+  if (lastDot !== -1 && lastComma !== -1) {
+    const separatorIndex = Math.max(lastDot, lastComma);
+    const separator = cleaned.charAt(separatorIndex);
+    const fraction = cleaned.slice(separatorIndex + 1);
+    const integer = cleaned.slice(0, separatorIndex).replace(/[.,]/g, '');
+
+    if (fraction.length === 0 || fraction.length > 4) {
+      return undefined;
+    }
+
+    const amount = Number(`${integer}.${fraction}`);
+    return Number.isFinite(amount) ? amount : undefined;
+  }
+
+  const separatorIndex = Math.max(lastDot, lastComma);
   if (separatorIndex === -1) {
-    return Number(cleaned);
+    const amount = Number(cleaned);
+    return Number.isFinite(amount) ? amount : undefined;
   }
 
   const separator = cleaned.charAt(separatorIndex);
   const fraction = cleaned.slice(separatorIndex + 1);
-  const integer = cleaned.slice(0, separatorIndex).replace(/[.,]/g, '');
   const groups = cleaned.split(separator);
 
-  const isGroupedThousands =
-    fraction.length === 3 &&
-    // `1.234` or `1,234` are thousands groups; `1.234.567` clearly too.
-    (integer.length <= 3 || groups.length > 2 || groups.slice(1).every((g) => g.length === 3));
-
-  // A single separator followed by exactly three digits is ambiguous. Treat it
-  // as a thousands separator only when it looks like a valid grouping.
-  if (isGroupedThousands && (groups.length > 2 || /^[1-9]\d{0,2}$/.test(integer))) {
-    return Number(integer + fraction);
-  }
-
-  if (fraction.length === 0 || fraction.length > 4) {
+  if (groups.length > 2) {
+    // Repeated separators can only be thousands grouping.
+    if (groups.slice(1).every((group) => group.length === 3)) {
+      const amount = Number(groups.join(''));
+      return Number.isFinite(amount) ? amount : undefined;
+    }
     return undefined;
   }
 
-  const combined = `${integer}.${fraction}`;
-  const amount = Number(combined);
-  return Number.isFinite(amount) ? amount : undefined;
+  const integer = groups[0] ?? '';
+
+  if (fraction.length === 0) {
+    const amount = Number(integer);
+    return Number.isFinite(amount) ? amount : undefined;
+  }
+
+  if (fraction.length <= 2) {
+    const amount = Number(`${integer}.${fraction}`);
+    return Number.isFinite(amount) ? amount : undefined;
+  }
+
+  if (fraction.length === 3) {
+    if (ZERO_DECIMAL_CURRENCIES.has(currency)) {
+      const amount = Number(`${integer}${fraction}`);
+      return Number.isFinite(amount) ? amount : undefined;
+    }
+
+    if (separator === decimalSeparatorFor(currency)) {
+      const amount = Number(`${integer}.${fraction}`);
+      return Number.isFinite(amount) ? amount : undefined;
+    }
+
+    const amount = Number(`${integer}${fraction}`);
+    return Number.isFinite(amount) ? amount : undefined;
+  }
+
+  if (fraction.length > 3 && fraction.length <= 4) {
+    const amount = Number(`${integer}.${fraction}`);
+    return Number.isFinite(amount) ? amount : undefined;
+  }
+
+  return undefined;
 }
 
 export function parsePrice(raw: string, currencyHint?: string): ParsedPrice | undefined {
@@ -156,14 +209,14 @@ export function parsePrice(raw: string, currencyHint?: string): ParsedPrice | un
     return undefined;
   }
 
-  const amount = parseAmount(amountText);
+  const amount = parseAmount(amountText, currency);
 
   if (amount === undefined || !Number.isFinite(amount) || amount < 0) {
     return undefined;
   }
 
   return {
-    amount: Math.round(amount * 100) / 100,
+    amount,
     currency,
   };
 }

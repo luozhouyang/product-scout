@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -152,5 +152,68 @@ describe('ImageStore', () => {
     expect(await stat(first.localPath ?? '').catch(() => undefined)).toBeUndefined();
     expect((await stat(second.localPath ?? '')).size).toBe(secondSize);
     expect(handle.db.select().from(storedImages).all()).toHaveLength(1);
+  });
+
+  it('reclaims orphan files that have no metadata row', async () => {
+    const images = store();
+    await images.store('https://images.example/a.png');
+    const orphan = join(directory, 'product-images', 'orphan.png');
+    await writeFile(orphan, Buffer.alloc(17));
+
+    const result = await images.cleanup(Number.MAX_SAFE_INTEGER);
+
+    expect(result.orphanRemoved).toBe(1);
+    expect(await stat(orphan).catch(() => undefined)).toBeUndefined();
+  });
+
+  it('rejects https-to-http redirects before following them', async () => {
+    const visits: string[] = [];
+    const images = new ImageStore({
+      db: handle,
+      appPaths: { files: directory },
+      fetchImpl: async (url) => {
+        visits.push(url);
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://cdn.example/a.png' },
+        }) as unknown as ImageResponse;
+      },
+    });
+
+    await expect(images.store('https://images.example/a.png')).rejects.toMatchObject({
+      code: 'insecure_redirect',
+    });
+    expect(visits).toEqual(['https://images.example/a.png']);
+  });
+
+  it('stops reading a streaming body once the limit is crossed', async () => {
+    let pulled = 0;
+    const images = new ImageStore({
+      db: handle,
+      appPaths: { files: directory },
+      maxBytes: 64,
+      fetchImpl: async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += 32;
+            if (pulled > 32 * 100) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(new Uint8Array(32));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        }) as unknown as ImageResponse;
+      },
+    });
+
+    await expect(images.store('https://images.example/stream.png')).rejects.toMatchObject({
+      code: 'too_large',
+    });
+    expect(pulled).toBeLessThan(32 * 10);
+    expect(images.getWarnings().join(' ')).toContain('exceeds 64 bytes');
   });
 });

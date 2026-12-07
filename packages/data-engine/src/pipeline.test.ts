@@ -43,12 +43,11 @@ describe('deduplicateListings', () => {
     ]);
   });
 
-  it('falls back to a content hash when external id is missing', () => {
+  it('merges records whose external id was synthesized', () => {
     const a = normalizeListing({ ...baseRaw, externalId: '' });
     const b = normalizeListing({ ...baseRaw, externalId: '   ' });
 
-    // normalizeListing keeps the raw external id when blank; the deduplicator
-    // hashes the content so untrusted/synthetic listings still merge.
+    // normalizeListing derives the same stable synthetic id for both records.
     expect(deduplicateListings([a, b])).toHaveLength(1);
   });
 });
@@ -57,13 +56,22 @@ describe('matchProducts', () => {
   it('matches identical external ids as the same product', () => {
     const match = matchProducts(
       { listingId: 'l1', platform: 'etsy', externalId: 'p1', title: 'Botanical Wall Art' },
-      { listingId: 'l2', platform: 'ebay', externalId: 'p1', title: 'Something else' },
+      { listingId: 'l2', platform: 'etsy', externalId: 'p1', title: 'Something else' },
     );
 
     expect(match?.matchType).toBe('same_product');
     expect(match?.confidence).toBe(1);
     expect(match?.sourceListingId).toBe('l1');
     expect(match?.targetListingId).toBe('l2');
+  });
+
+  it('does not treat platform-scoped ids as global identifiers', () => {
+    expect(
+      matchProducts(
+        { listingId: 'l1', platform: 'etsy', externalId: '123', title: 'Ceramic mug' },
+        { listingId: 'l2', platform: 'ebay', externalId: '123', title: 'Leather wallet' },
+      ),
+    ).toBeUndefined();
   });
 
   it('matches similar titles above the Jaccard threshold', () => {
@@ -169,6 +177,9 @@ describe('runDataPipeline', () => {
     expect(observations).toHaveLength(1);
     expect(reviews).toHaveLength(1);
     expect(evidence.length).toBeGreaterThan(0);
+    expect(first.quality).toHaveLength(1);
+    expect(first.quality[0]?.quality.completeness).toBe(1);
+    expect(first.quality[0]?.quality.warnings).toContain('sales estimate unavailable');
 
     const second = await runDataPipeline(raw, deps);
 
@@ -176,5 +187,52 @@ describe('runDataPipeline', () => {
     expect(listings.size).toBe(1);
     expect(observations).toHaveLength(1);
     expect(reviews).toHaveLength(1);
+  });
+
+  it('synthesizes distinct external ids instead of collapsing blanks', async () => {
+    const listings = new Map<string, { id: string }>();
+    const observations: Array<{ id: string; listingId: string }> = [];
+
+    const deps: PipelineDeps = {
+      listings: {
+        upsert(input) {
+          const key = `${input.platformId}:${input.externalId}`;
+          const existing = listings.get(key);
+          if (existing) {
+            return existing;
+          }
+          const record = { id: input.id };
+          listings.set(key, record);
+          return record;
+        },
+      },
+      observations: {
+        insert: (input) => observations.push({ id: input.id, listingId: input.listingId }),
+      },
+      now: '2026-12-07T00:00:00.000Z',
+    };
+
+    const result = await runDataPipeline(
+      {
+        items: [
+          { ...baseRaw, externalId: '  ', price: 'Free shipping' },
+          {
+            ...baseRaw,
+            externalId: '',
+            title: 'Geometric Wall Art',
+            url: 'https://www.etsy.com/listing/other',
+          },
+        ],
+      },
+      deps,
+    );
+
+    expect(result.listings).toHaveLength(2);
+    const externalIds = result.listings.map((listing) => listing.externalId);
+    expect(new Set(externalIds).size).toBe(2);
+    expect(externalIds.every((id) => id.startsWith('synth-'))).toBe(true);
+    expect(observations).toHaveLength(2);
+    expect(observations[0]?.id).not.toBe(observations[1]?.id);
+    expect(result.quality[0]?.quality.completeness).toBeCloseTo(2 / 3);
   });
 });

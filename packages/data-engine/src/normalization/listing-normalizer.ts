@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { JsonObject, NormalizedListing } from '@product-intelligence/contracts';
 import { canonicalizeUrl } from '@product-intelligence/shared';
 
@@ -139,12 +141,30 @@ function normalizeSeller(raw: AdapterListing): { externalId: string; name?: stri
   return name === undefined ? { externalId } : { externalId, name };
 }
 
+/**
+ * Derives a stable identity for adapters that omit `externalId`. Only stable
+ * identity fields are hashed (platform, canonical URL, title and seller) so a
+ * price change does not create a new record. The `synth-` prefix flags the id
+ * as derived rather than platform-issued.
+ */
+export function syntheticExternalId(raw: AdapterListing): string {
+  const identity = [
+    collapseWhitespace(raw.platform).toLowerCase(),
+    canonicalizeUrl(raw.url),
+    collapseWhitespace(raw.title).toLowerCase(),
+    collapseWhitespace(raw.seller?.externalId ?? ''),
+  ].join('\u0001');
+
+  return `synth-${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
+}
+
 export function normalizeListing(
   raw: AdapterListing,
   options: NormalizeOptions = {},
 ): NormalizedListing {
   const platform = collapseWhitespace(raw.platform).toLowerCase();
-  const externalId = collapseWhitespace(raw.externalId);
+  const suppliedExternalId = collapseWhitespace(raw.externalId);
+  const externalId = suppliedExternalId.length > 0 ? suppliedExternalId : syntheticExternalId(raw);
   const title = collapseWhitespace(raw.title) || externalId || 'Untitled';
   const url = canonicalizeUrl(raw.url);
   const description = optionalText(raw.description);

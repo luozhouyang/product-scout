@@ -1,7 +1,9 @@
 import {
   copyFile,
   cp,
+  lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
@@ -9,9 +11,13 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
-import { backupDatabase, type DatabaseHandle } from '@product-intelligence/database';
+import {
+  backupDatabase,
+  createDatabase,
+  type DatabaseHandle,
+} from '@product-intelligence/database';
 
 /**
  * Backup and restore (Spec §16.3).
@@ -25,10 +31,12 @@ import { backupDatabase, type DatabaseHandle } from '@product-intelligence/datab
  *     skills/
  *
  * Restore always takes a pre-restore backup first and refuses to run without
- * explicit user confirmation.
+ * explicit user confirmation. The backup database is validated before the live
+ * file is touched and the swap is staged/rolled back atomically.
  */
 
 const BACKUP_VERSION = 1;
+const SQLITE_HEADER = 'SQLite format 3\u0000';
 
 export interface BackupManifest {
   version: number;
@@ -107,6 +115,23 @@ function timestamp(date: Date): string {
   return date.toISOString().replace(/[:.]/g, '-');
 }
 
+function isInside(base: string, candidate: string): boolean {
+  const normalizedBase = base.endsWith(sep) ? base : `${base}${sep}`;
+  return candidate === base || candidate.startsWith(normalizedBase);
+}
+
+function isPlainFileName(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value === basename(value) &&
+    !isAbsolute(value) &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    value !== '.' &&
+    value !== '..'
+  );
+}
+
 export class BackupService {
   private readonly databasePath: string;
   private readonly backupsDir: string;
@@ -181,6 +206,8 @@ export class BackupService {
 
       return { directory, manifest };
     } catch (error) {
+      // Do not leave a half-written bundle behind.
+      await rm(directory, { recursive: true, force: true }).catch(() => undefined);
       if (error instanceof BackupServiceError) {
         throw error;
       }
@@ -199,6 +226,21 @@ export class BackupService {
     const source = resolve(directory);
     const manifest = await this.readManifest(source);
 
+    if (!isPlainFileName(manifest.databaseFile)) {
+      throw new BackupServiceError(
+        'invalid_backup',
+        `manifest databaseFile must be a plain file name: ${manifest.databaseFile}`,
+      );
+    }
+
+    const backupDatabasePath = resolve(join(source, manifest.databaseFile));
+    if (!isInside(source, backupDatabasePath)) {
+      throw new BackupServiceError(
+        'invalid_backup',
+        `manifest databaseFile escapes the backup directory: ${manifest.databaseFile}`,
+      );
+    }
+
     if (this.openDatabase === undefined) {
       throw new BackupServiceError(
         'restore_unavailable',
@@ -206,7 +248,6 @@ export class BackupService {
       );
     }
 
-    const backupDatabasePath = join(source, manifest.databaseFile);
     if (!(await exists(backupDatabasePath))) {
       throw new BackupServiceError(
         'invalid_backup',
@@ -214,27 +255,66 @@ export class BackupService {
       );
     }
 
+    const databaseStat = await lstat(backupDatabasePath);
+    if (!databaseStat.isFile() || databaseStat.isSymbolicLink()) {
+      throw new BackupServiceError(
+        'invalid_backup',
+        `backup database is not a regular file: ${backupDatabasePath}`,
+      );
+    }
+
+    const stagedDatabase = `${this.databasePath}.restore-${process.pid}-${Date.now()}`;
+    await this.stageAndValidate(backupDatabasePath, stagedDatabase);
+
     // Never overwrite the live database without a fresh copy of it.
     const preRestore = await this.backup('pre-restore');
 
+    const rollbackPath = `${this.databasePath}.pre-restore-${process.pid}-${Date.now()}`;
+    const hadLiveDatabase = await exists(this.databasePath);
     let reopened: DatabaseHandle;
-    const stagedDatabase = `${this.databasePath}.restore-staged`;
+    let swapped = false;
+
     try {
       this.handle.close();
-      await mkdir(dirname(this.databasePath), { recursive: true });
-      // Stage first so a failed copy never leaves the live path empty.
-      await copyFile(backupDatabasePath, stagedDatabase);
-      await rm(this.databasePath, { force: true });
+      if (hadLiveDatabase) {
+        await rename(this.databasePath, rollbackPath);
+      }
       await rm(`${this.databasePath}-wal`, { force: true });
       await rm(`${this.databasePath}-shm`, { force: true });
-      await rename(stagedDatabase, this.databasePath);
+      await mkdir(dirname(this.databasePath), { recursive: true });
+
+      try {
+        await rename(stagedDatabase, this.databasePath);
+        swapped = true;
+      } catch (error) {
+        if (hadLiveDatabase) {
+          await rename(rollbackPath, this.databasePath).catch(() => undefined);
+        }
+        throw error;
+      }
+
       reopened = this.openDatabase(this.databasePath);
     } catch (error) {
-      await rm(stagedDatabase, { force: true });
+      if (swapped) {
+        await rm(this.databasePath, { force: true });
+        if (hadLiveDatabase) {
+          await rename(rollbackPath, this.databasePath).catch(() => undefined);
+        }
+      }
+      await rm(stagedDatabase, { force: true }).catch(() => undefined);
+
+      // Best effort: reopen whatever remains so the service is not left dead.
+      try {
+        this.handle = this.openDatabase(this.databasePath);
+      } catch {
+        // The caller can restart the app; the pre-restore bundle still exists.
+      }
+
       throw new BackupServiceError('io_error', `restore failed: ${(error as Error).message}`);
     }
 
     this.handle = reopened;
+    await rm(rollbackPath, { force: true }).catch(() => undefined);
 
     let settingsRestored = false;
     const backupSettings = join(source, 'settings.json');
@@ -261,11 +341,78 @@ export class BackupService {
     };
   }
 
+  /**
+   * Copies the candidate database beside the live one and verifies both the
+   * SQLite header and `PRAGMA integrity_check` before anything is swapped.
+   */
+  private async stageAndValidate(source: string, stagedDatabase: string): Promise<void> {
+    try {
+      await copyFile(source, stagedDatabase);
+
+      const file = await open(stagedDatabase, 'r');
+      try {
+        const header = Buffer.alloc(16);
+        await file.read(header, 0, header.length, 0);
+        if (header.toString('utf8') !== SQLITE_HEADER) {
+          throw new BackupServiceError(
+            'invalid_backup',
+            `backup database is not a SQLite file: ${source}`,
+          );
+        }
+      } finally {
+        await file.close();
+      }
+
+      const candidate = createDatabase({ path: stagedDatabase });
+      try {
+        const integrity = candidate.sqlite.pragma('integrity_check', { simple: true });
+        if (integrity !== 'ok') {
+          throw new BackupServiceError(
+            'invalid_backup',
+            `backup database failed integrity_check: ${String(integrity)}`,
+          );
+        }
+
+        const table = candidate.sqlite
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'platform_listings'",
+          )
+          .get();
+        if (table === undefined) {
+          throw new BackupServiceError(
+            'invalid_backup',
+            'backup database is missing the platform_listings table',
+          );
+        }
+      } finally {
+        candidate.close();
+      }
+
+      await rm(`${stagedDatabase}-wal`, { force: true });
+      await rm(`${stagedDatabase}-shm`, { force: true });
+    } catch (error) {
+      await rm(stagedDatabase, { force: true }).catch(() => undefined);
+      await rm(`${stagedDatabase}-wal`, { force: true }).catch(() => undefined);
+      await rm(`${stagedDatabase}-shm`, { force: true }).catch(() => undefined);
+      if (error instanceof BackupServiceError) {
+        throw error;
+      }
+      throw new BackupServiceError(
+        'invalid_backup',
+        `cannot validate backup database: ${(error as Error).message}`,
+      );
+    }
+  }
+
   private async readManifest(directory: string): Promise<BackupManifest> {
     const manifestPath = join(directory, 'manifest.json');
     let parsed: unknown;
 
     try {
+      const fileStat = await lstat(manifestPath);
+      if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+        throw new Error('manifest is not a regular file');
+      }
       parsed = JSON.parse(await readFile(manifestPath, 'utf8'));
     } catch (error) {
       throw new BackupServiceError(
