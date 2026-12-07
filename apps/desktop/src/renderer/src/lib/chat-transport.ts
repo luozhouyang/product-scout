@@ -54,7 +54,14 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
     input: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0],
   ): Promise<ReadableStream<UIMessageChunk>> {
     const runId = crypto.randomUUID();
-    const { invoke, subscribe, sessionId } = this.options;
+    // The runtime may report a different id for the started run; cancellation
+    // must target whichever id is authoritative at the time it fires.
+    let activeRunId: string = runId;
+    let startIssued = false;
+    const { invoke, subscribe } = this.options;
+    // `useChat`'s chat id is the agent session id; fall back to the session id
+    // the transport was constructed with.
+    const sessionId = input.chatId || this.options.sessionId;
     const abortSignal = input.abortSignal;
     // Correlate on the run id we request plus the id the runtime reports for
     // the started run (normally the same id).
@@ -93,7 +100,9 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
       if (!release()) {
         return;
       }
-      void invoke('agent.chat.cancel', { sessionId, runId });
+      // Cancellation is best-effort; a rejected invoke must not surface as an
+      // unhandled rejection.
+      void invoke('agent.chat.cancel', { sessionId, runId: activeRunId }).catch(() => {});
     };
 
     const onAbort = (): void => {
@@ -107,7 +116,11 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
       } catch {
         // The stream may already have been cancelled by its reader.
       }
-      void invoke('agent.chat.cancel', { sessionId, runId });
+      // Only cancel a run that was actually started; aborting before
+      // `agent.chat.start` was issued must not send a spurious cancel.
+      if (startIssued) {
+        void invoke('agent.chat.cancel', { sessionId, runId: activeRunId }).catch(() => {});
+      }
     };
 
     const stream = new ReadableStream<UIMessageChunk>({
@@ -141,6 +154,7 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
     }
 
     if (!settled) {
+      startIssued = true;
       try {
         const started = await invoke('agent.chat.start', {
           sessionId,
@@ -151,6 +165,7 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
           trigger: input.trigger,
           ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
         });
+        activeRunId = started.runId;
         runIds.add(started.runId);
       } catch (error) {
         if (release()) {

@@ -167,19 +167,32 @@ describe('IpcChatTransport', () => {
     expect(await readChunkTypes(stream)).toEqual(['start', 'text-start', 'text-delta', 'finish']);
   });
 
-  it('cancels the run and unsubscribes when the stream reader cancels', async () => {
+  it('cancels the started run and unsubscribes when the stream reader cancels', async () => {
     const { transport, calls, subscribe } = createHarness();
 
     const stream = await transport.sendMessages(sendInput());
     await stream.cancel();
 
-    const start = calls.find((call) => call.channel === 'agent.chat.start');
-    expect(start).toBeDefined();
     expect(calls).toContainEqual({
       channel: 'agent.chat.cancel',
-      input: { sessionId: 's1', runId: (start?.input as { runId: string }).runId },
+      input: { sessionId: 's1', runId: 'run-1' },
     });
     expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
+  it('cancels using the run id returned by agent.chat.start', async () => {
+    const { transport, calls } = createHarness({ runId: 'run-returned' });
+
+    const stream = await transport.sendMessages(sendInput());
+    await stream.cancel();
+
+    const start = calls.find((call) => call.channel === 'agent.chat.start');
+    const requestedRunId = (start?.input as { runId: string }).runId;
+    expect(requestedRunId).not.toBe('run-returned');
+    expect(calls).toContainEqual({
+      channel: 'agent.chat.cancel',
+      input: { sessionId: 's1', runId: 'run-returned' },
+    });
   });
 
   it('cancels the run and unsubscribes when the abort signal fires', async () => {
@@ -189,13 +202,65 @@ describe('IpcChatTransport', () => {
     const stream = await transport.sendMessages(sendInput(abortController.signal));
     abortController.abort();
 
-    const start = calls.find((call) => call.channel === 'agent.chat.start');
     expect(calls).toContainEqual({
       channel: 'agent.chat.cancel',
-      input: { sessionId: 's1', runId: (start?.input as { runId: string }).runId },
+      input: { sessionId: 's1', runId: 'run-1' },
     });
     expect(subscribe.unsubscribeCount()).toBe(1);
     expect(await readChunkTypes(stream)).toEqual([]);
+  });
+
+  it('does not start or cancel when the signal is already aborted', async () => {
+    const { transport, calls, subscribe } = createHarness();
+    const abortController = new AbortController();
+    abortController.abort();
+
+    const stream = await transport.sendMessages(sendInput(abortController.signal));
+
+    expect(calls.some((call) => call.channel === 'agent.chat.start')).toBe(false);
+    expect(calls.some((call) => call.channel === 'agent.chat.cancel')).toBe(false);
+    expect(subscribe.unsubscribeCount()).toBe(1);
+    expect(await readChunkTypes(stream)).toEqual([]);
+  });
+
+  it('does not cancel after the run finishes normally', async () => {
+    const { transport, calls, subscribe } = createHarness();
+    const abortController = new AbortController();
+
+    const stream = await transport.sendMessages(sendInput(abortController.signal));
+    subscribe.emit({ runId: 'run-1', seq: 0, chunk: { type: 'finish' } });
+    abortController.abort();
+
+    expect(await readChunkTypes(stream)).toEqual(['finish']);
+    expect(calls.some((call) => call.channel === 'agent.chat.cancel')).toBe(false);
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
+  it('settles once when a second terminal chunk arrives', async () => {
+    const { transport, calls, subscribe } = createHarness();
+
+    const stream = await transport.sendMessages(sendInput());
+    subscribe.emit({ runId: 'run-1', seq: 0, chunk: { type: 'start' } });
+    subscribe.emit({ runId: 'run-1', seq: 1, chunk: { type: 'finish' } });
+    subscribe.emit({ runId: 'run-1', seq: 2, chunk: { type: 'finish' } });
+
+    expect(await readChunkTypes(stream)).toEqual(['start', 'finish']);
+    expect(calls.some((call) => call.channel === 'agent.chat.cancel')).toBe(false);
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
+  it('uses the chat id as the session id for start and cancel', async () => {
+    const { transport, calls } = createHarness();
+
+    const stream = await transport.sendMessages({ ...sendInput(), chatId: 'chat-9' });
+    await stream.cancel();
+
+    const start = calls.find((call) => call.channel === 'agent.chat.start');
+    expect(start?.input).toMatchObject({ sessionId: 'chat-9' });
+    expect(calls).toContainEqual({
+      channel: 'agent.chat.cancel',
+      input: { sessionId: 'chat-9', runId: 'run-1' },
+    });
   });
 
   it('unsubscribes and rethrows when agent.chat.start rejects', async () => {
