@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -30,6 +30,8 @@ export interface NativeMessagingServerOptions {
   /** Inbound budget (extension -> host); defaults to 4 MB. */
   maxBytes?: number;
   onError?: (error: unknown) => void;
+  /** Called when an authenticated host disconnects or errors. */
+  onDisconnect?: () => void;
 }
 
 export interface NativeMessagingServer {
@@ -47,6 +49,56 @@ function tokensMatch(expected: string, actual: string): boolean {
   return (
     expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer)
   );
+}
+
+/**
+ * Refuses to steal a live socket from another app instance. A stale socket
+ * (left behind by a crash) fails to connect and is removed by the caller.
+ */
+async function assertSocketAvailable(socketPath: string): Promise<void> {
+  try {
+    await stat(socketPath);
+  } catch {
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const probe = net.createConnection(socketPath);
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      probe.destroy();
+      reject(new AppError('INTERNAL_ERROR', `Native messaging socket is in use: ${socketPath}`));
+    }, 500);
+    timer.unref();
+
+    const finish = (action: () => void): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      probe.destroy();
+      action();
+    };
+
+    probe.once('connect', () => {
+      finish(() => {
+        reject(
+          new AppError(
+            'INTERNAL_ERROR',
+            `Native messaging socket is already in use: ${socketPath}`,
+          ),
+        );
+      });
+    });
+    probe.once('error', () => {
+      finish(resolve);
+    });
+  });
 }
 
 /**
@@ -69,6 +121,7 @@ export async function startNativeMessagingServer(
     const directory = path.dirname(options.socketPath);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await chmod(directory, 0o700);
+    await assertSocketAvailable(options.socketPath);
     await rm(options.socketPath, { force: true });
   }
 
@@ -76,12 +129,28 @@ export async function startNativeMessagingServer(
     socket.setNoDelay(true);
     const decoder = new FrameDecoder({ maxBytes });
     let authenticated = false;
+    let disconnecting = false;
+
+    const notifyDisconnect = (): void => {
+      if (disconnecting || !authenticated) {
+        return;
+      }
+      disconnecting = true;
+      sockets.delete(socket);
+      try {
+        options.onDisconnect?.();
+      } catch (error) {
+        reportError(error);
+      }
+    };
 
     socket.on('data', (chunk: Buffer) => {
       let messages: unknown[];
       try {
         messages = decoder.push(chunk);
       } catch (error) {
+        // Framing/protocol violations are unrecoverable: the byte stream is
+        // no longer trustworthy, so close the connection.
         reportError(error);
         socket.destroy();
         return;
@@ -90,7 +159,11 @@ export async function startNativeMessagingServer(
       for (const message of messages) {
         if (!authenticated) {
           const hello = HostHelloSchema.safeParse(message);
-          if (!hello.success || !tokensMatch(options.token, hello.data.token)) {
+          if (
+            !hello.success ||
+            hello.data.protocolVersion !== protocolVersion ||
+            !tokensMatch(options.token, hello.data.token)
+          ) {
             socket.destroy();
             return;
           }
@@ -114,13 +187,14 @@ export async function startNativeMessagingServer(
 
         const envelope = MessageEnvelopeSchema.safeParse(message);
         if (!envelope.success) {
+          // A malformed envelope from one buggy extension should not kill the
+          // transport; report it and keep reading valid frames.
           reportError(
             new AppError('INVALID_DATA', 'Native messaging envelope failed validation', {
               cause: envelope.error,
             }),
           );
-          socket.destroy();
-          return;
+          continue;
         }
 
         try {
@@ -132,12 +206,12 @@ export async function startNativeMessagingServer(
     });
 
     socket.on('close', () => {
-      sockets.delete(socket);
+      notifyDisconnect();
     });
 
     socket.on('error', (error) => {
-      sockets.delete(socket);
       reportError(error);
+      notifyDisconnect();
     });
   });
 

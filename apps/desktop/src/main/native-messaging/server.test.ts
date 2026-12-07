@@ -173,4 +173,98 @@ describe('startNativeMessagingServer', () => {
     expect(frames[1]).toEqual({ type: 'collect.task', taskId: 'task-1' });
     socket.destroy();
   });
+
+  it('notifies onDisconnect once when an authenticated host closes', async () => {
+    const socketPath = await makeSocketPath();
+    let disconnects = 0;
+    const server = await startNativeMessagingServer({
+      socketPath,
+      token: TOKEN,
+      onEnvelope: () => undefined,
+      onDisconnect: () => {
+        disconnects += 1;
+      },
+    });
+    servers.push(server);
+
+    const socket = await connect(socketPath);
+    const frames: unknown[] = [];
+    const decoder = new FrameDecoder();
+    socket.on('data', (chunk: Buffer) => {
+      frames.push(...decoder.push(chunk));
+    });
+
+    socket.write(encodeFrame(hello(TOKEN)));
+    await waitUntil(() => frames.length === 1);
+    expect(server.connectionCount).toBe(1);
+
+    socket.destroy();
+    await waitUntil(() => disconnects === 1);
+    expect(server.connectionCount).toBe(0);
+  });
+
+  it('keeps the bridge alive after an invalid envelope', async () => {
+    const socketPath = await makeSocketPath();
+    const received: MessageEnvelope[] = [];
+    const errors: unknown[] = [];
+    const server = await startNativeMessagingServer({
+      socketPath,
+      token: TOKEN,
+      onEnvelope: (message) => {
+        received.push(message);
+      },
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    servers.push(server);
+
+    const socket = await connect(socketPath);
+    const frames: unknown[] = [];
+    const decoder = new FrameDecoder();
+    socket.on('data', (chunk: Buffer) => {
+      frames.push(...decoder.push(chunk));
+    });
+
+    socket.write(encodeFrame(hello(TOKEN)));
+    await waitUntil(() => frames.length === 1);
+
+    socket.write(encodeFrame({ type: 'not-an-envelope' }));
+    await waitUntil(() => errors.length === 1);
+    expect(errors[0]).toMatchObject({ code: 'INVALID_DATA' });
+
+    socket.write(encodeFrame(envelope()));
+    await waitUntil(() => received.length === 1);
+    expect(received[0]).toEqual(envelope());
+    expect(server.connectionCount).toBe(1);
+
+    socket.destroy();
+  });
+
+  it('rejects a host with a mismatched protocol version', async () => {
+    const socketPath = await makeSocketPath();
+    const received: MessageEnvelope[] = [];
+    const server = await startNativeMessagingServer({
+      socketPath,
+      token: TOKEN,
+      onEnvelope: (message) => {
+        received.push(message);
+      },
+    });
+    servers.push(server);
+
+    const socket = await connect(socketPath);
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    socket.write(
+      encodeFrame({
+        type: 'host.hello',
+        token: TOKEN,
+        protocolVersion: 2,
+        extensionVersion: '0.1.0',
+      }),
+    );
+
+    await closed;
+    expect(received).toHaveLength(0);
+  });
 });

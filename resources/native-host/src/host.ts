@@ -1,6 +1,5 @@
 import { once } from 'node:events';
 import net from 'node:net';
-import { pathToFileURL } from 'node:url';
 import type { Readable, Writable } from 'node:stream';
 
 import { MessageEnvelopeSchema, type NativeHostConfig } from '@product-intelligence/contracts';
@@ -16,7 +15,7 @@ import {
 
 export const NATIVE_HOST_EXTENSION_VERSION = '0.1.0';
 
-export interface RunNativeHostOptions {
+export interface StartHostOptions {
   configPath?: string;
   userDataDir?: string;
   platform?: NodeJS.Platform;
@@ -30,7 +29,7 @@ export interface RunNativeHostOptions {
   exit?: (code: number) => void;
 }
 
-function toConfigOptions(options: RunNativeHostOptions): NativeHostConfigOptions {
+function toConfigOptions(options: StartHostOptions): NativeHostConfigOptions {
   const result: NativeHostConfigOptions = {};
   if (options.configPath !== undefined) {
     result.configPath = options.configPath;
@@ -55,12 +54,23 @@ function writeStderr(stderr: Writable, message: string): void {
   stderr.write(`[native-host] ${message}\n`);
 }
 
+function isHandshakeMessage(message: unknown): boolean {
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    (message as { type?: unknown }).type === 'host.hello.ack'
+  );
+}
+
 /**
  * Runs the Chrome Native Messaging stdio host: reads frames from stdin,
  * forwards validated envelopes to the Electron socket, and writes frames
  * received from the socket back to stdout.
+ *
+ * The entry point (`src/index.ts`) calls this exactly once; importing the
+ * module has no side effects.
  */
-export async function runNativeHost(options: RunNativeHostOptions = {}): Promise<number> {
+export async function startHost(options: StartHostOptions = {}): Promise<number> {
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
@@ -101,7 +111,30 @@ export async function runNativeHost(options: RunNativeHostOptions = {}): Promise
   const fromExtensionDecoder = new FrameDecoder({ maxBytes: EXTENSION_TO_HOST_MAX_BYTES });
 
   let finished = false;
-  const result = new Promise<number>((resolve) => {
+  // Serialize stdout writes and keep their completion callbacks so shutdown
+  // never truncates a frame that is still queued in the pipe.
+  let stdoutChain: Promise<void> = Promise.resolve();
+
+  const enqueueStdout = (frame: Buffer): void => {
+    stdoutChain = stdoutChain.then(
+      () =>
+        new Promise<void>((resolve) => {
+          try {
+            stdout.write(frame, (error?: Error | null) => {
+              if (error !== undefined && error !== null) {
+                writeStderr(stderr, `stdout write failed: ${error.message}`);
+              }
+              resolve();
+            });
+          } catch (error) {
+            writeStderr(stderr, error instanceof Error ? error.message : String(error));
+            resolve();
+          }
+        }),
+    );
+  };
+
+  return new Promise<number>((resolve) => {
     const finish = (code: number, reason?: string): void => {
       if (finished) {
         return;
@@ -112,15 +145,21 @@ export async function runNativeHost(options: RunNativeHostOptions = {}): Promise
       }
       stdin.removeAllListeners('data');
       stdin.removeAllListeners('end');
+      stdin.removeAllListeners('error');
       socket.destroy();
-      exit(code);
-      resolve(code);
+      void stdoutChain.then(() => {
+        exit(code);
+        resolve(code);
+      });
     };
 
     socket.on('data', (chunk: Buffer) => {
       try {
         for (const message of toExtensionDecoder.push(chunk)) {
-          stdout.write(encodeFrame(message, { maxBytes: HOST_TO_EXTENSION_MAX_BYTES }));
+          if (isHandshakeMessage(message)) {
+            continue;
+          }
+          enqueueStdout(encodeFrame(message, { maxBytes: HOST_TO_EXTENSION_MAX_BYTES }));
         }
       } catch (error) {
         finish(1, error instanceof Error ? error.message : String(error));
@@ -173,15 +212,4 @@ export async function runNativeHost(options: RunNativeHostOptions = {}): Promise
       finish(1, error instanceof Error ? error.message : String(error));
     }
   });
-
-  return result;
-}
-
-function isMainModule(): boolean {
-  const entry = process.argv[1];
-  return entry !== undefined && import.meta.url === pathToFileURL(entry).href;
-}
-
-if (isMainModule()) {
-  void runNativeHost();
 }

@@ -56,6 +56,8 @@ function pathApi(platform: NodeJS.Platform): typeof path.posix {
   return platform === 'win32' ? path.win32 : path.posix;
 }
 
+const EXTENSION_ID_PATTERN = /^[a-p]{32}$/u;
+
 function normalizeExtensionId(value: string): string {
   return value
     .trim()
@@ -71,6 +73,11 @@ export function buildNativeHostManifest(
   if (hostPath === '') {
     throw new AppError('INVALID_INPUT', 'Native host path is required');
   }
+  if (!path.posix.isAbsolute(hostPath) && !path.win32.isAbsolute(hostPath)) {
+    throw new AppError('INVALID_INPUT', 'Native host path must be absolute', {
+      context: { hostPath },
+    });
+  }
 
   const extensionIds = [
     ...new Set(
@@ -81,6 +88,14 @@ export function buildNativeHostManifest(
   ];
   if (extensionIds.length === 0) {
     throw new AppError('INVALID_INPUT', 'At least one allowed extension id is required');
+  }
+  const invalidExtensionId = extensionIds.find(
+    (extensionId) => !EXTENSION_ID_PATTERN.test(extensionId),
+  );
+  if (invalidExtensionId !== undefined) {
+    throw new AppError('INVALID_INPUT', 'Extension id must be 32 characters in the a-p range', {
+      context: { extensionId: invalidExtensionId },
+    });
   }
 
   return {

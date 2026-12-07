@@ -44,7 +44,11 @@ export function resolveUserDataDir(options: UserDataDirOptions = {}): string {
   const home = options.home ?? homedir();
 
   const override = env[PI_USER_DATA_DIR_ENV];
-  if (override !== undefined && override.trim() !== '') {
+  const overrideAllowed =
+    env.NODE_ENV === 'test' ||
+    env.NODE_ENV === 'development' ||
+    env['PI_ALLOW_USER_DATA_DIR_OVERRIDE'] === '1';
+  if (overrideAllowed && override !== undefined && override.trim() !== '') {
     return path.resolve(override);
   }
 
@@ -94,7 +98,10 @@ export function resolveSocketPath(options: SocketPathOptions = {}): string {
     // Prefer a real SID when the caller provides one; USERNAME is only a
     // stable-per-user fallback for environments that do not expose it.
     const identity =
-      env['PI_USER_SID'] ?? env['USER_SID'] ?? env.USERNAME ?? String(options.uid ?? process.pid);
+      env['PI_USER_SID'] ??
+      env['USER_SID'] ??
+      env.USERNAME ??
+      String(options.uid ?? userInfo().username);
     const hash = createStableHash(`${userDataDir}:${identity}`);
     return `\\\\.\\pipe\\product-intelligence-${hash}`;
   }

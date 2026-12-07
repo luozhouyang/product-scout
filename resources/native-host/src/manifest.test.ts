@@ -31,6 +31,15 @@ describe('native messaging manifest', () => {
     );
   });
 
+  it('rejects malformed extension ids and relative host paths', () => {
+    expect(() =>
+      buildNativeHostManifest({ hostPath: '/tmp/host', extensionIds: ['not-an-extension-id'] }),
+    ).toThrow('32 characters');
+    expect(() =>
+      buildNativeHostManifest({ hostPath: 'relative/native-host', extensionIds: [EXTENSION_ID] }),
+    ).toThrow('absolute');
+  });
+
   it('resolves macOS browser manifest paths', () => {
     const home = '/Users/tester';
     expect(resolveNativeHostManifestPath({ browser: 'chrome', platform: 'darwin', home })).toBe(

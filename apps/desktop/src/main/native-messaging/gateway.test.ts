@@ -180,4 +180,34 @@ describe('ExtensionGateway', () => {
     });
     expect(events.at(-1)).toEqual({ type: 'task.failed', taskId, error: 'captcha required' });
   });
+
+  it('rejects accepted tasks when the native host disconnects', async () => {
+    const sent: MessageEnvelope[] = [];
+    const gateway = new ExtensionGateway({
+      send: (message) => {
+        sent.push(message);
+      },
+      acceptTimeoutMs: 200,
+    });
+    gateways.push(gateway);
+
+    const pending = gateway.sendTask({
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=wallet',
+    });
+    const taskId = (sent[0]!.payload as { taskId: string }).taskId;
+
+    gateway.handleEnvelope(makeEnvelope('event-1', 'task.accepted', { taskId }));
+    expect(gateway.pendingCount).toBe(1);
+
+    gateway.handleDisconnect();
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'BROWSER_DISCONNECTED',
+      retryable: true,
+      message: 'Native host disconnected',
+    });
+    expect(gateway.pendingCount).toBe(0);
+  });
 });

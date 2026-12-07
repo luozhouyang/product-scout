@@ -201,38 +201,38 @@ export class ExtensionGateway {
     }
 
     const event = eventResult.data;
-    this.#emitEvent(event);
-
     const pending = this.#pending.get(event.taskId);
-    if (pending === undefined) {
-      return;
+    if (pending !== undefined) {
+      switch (event.type) {
+        case 'task.accepted': {
+          pending.accepted = true;
+          clearTimeout(pending.timer);
+          break;
+        }
+        case 'task.failed': {
+          this.#failTask(
+            event.taskId,
+            new AppError('EXTRACTION_FAILED', event.error, {
+              retryable: true,
+              context: { taskId: event.taskId },
+            }),
+          );
+          break;
+        }
+        case 'task.completed': {
+          this.#completeTask(pending);
+          break;
+        }
+        case 'task.progress':
+        case 'task.result': {
+          break;
+        }
+      }
     }
 
-    switch (event.type) {
-      case 'task.accepted': {
-        pending.accepted = true;
-        clearTimeout(pending.timer);
-        break;
-      }
-      case 'task.failed': {
-        this.#failTask(
-          event.taskId,
-          new AppError('EXTRACTION_FAILED', event.error, {
-            retryable: true,
-            context: { taskId: event.taskId },
-          }),
-        );
-        break;
-      }
-      case 'task.completed': {
-        this.#completeTask(pending);
-        break;
-      }
-      case 'task.progress':
-      case 'task.result': {
-        break;
-      }
-    }
+    // Settle the pending task before notifying subscribers so a throwing
+    // listener cannot leave a promise unresolved.
+    this.#emitEvent(event);
   }
 
   /** Rejects every in-flight task after the native host disconnects. */

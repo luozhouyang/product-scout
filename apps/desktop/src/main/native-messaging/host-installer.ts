@@ -44,9 +44,9 @@ export interface NativeHostInstallation {
   manifests: InstalledNativeHostManifest[];
 }
 
-function platformTag(platform: NodeJS.Platform): 'darwin' | 'win' | 'linux' {
+function platformTag(platform: NodeJS.Platform): 'macos' | 'win' | 'linux' {
   if (platform === 'darwin') {
-    return 'darwin';
+    return 'macos';
   }
   if (platform === 'win32') {
     return 'win';
@@ -63,6 +63,7 @@ export function resolvePackagedNativeHostPath(
 ): string {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
+  // pkg names macOS outputs `macos`, not the Node `darwin` platform string.
   const executable = `native-host-${platformTag(platform)}-${arch}${
     platform === 'win32' ? '.exe' : ''
   }`;

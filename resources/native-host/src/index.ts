@@ -1,3 +1,3 @@
-import { runNativeHost } from './host.ts';
+import { startHost } from './host.ts';
 
-await runNativeHost();
+await startHost();
