@@ -1,0 +1,126 @@
+import { createDatabase } from '@product-intelligence/database';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { SqliteTaskStore } from './sqlite-task-store.ts';
+
+let handle: ReturnType<typeof createDatabase>;
+let store: SqliteTaskStore;
+
+beforeEach(() => {
+  handle = createDatabase({ path: ':memory:', runMigrations: true });
+  store = new SqliteTaskStore(handle.db);
+});
+
+afterEach(() => {
+  handle.close();
+});
+
+describe('SqliteTaskStore', () => {
+  it('round-trips task and step JSON through the contracts boundary', () => {
+    const task = store.createTask({
+      id: 'task-1',
+      name: 'Wall art research',
+      input: {
+        goal: 'find wall art opportunities',
+        platforms: ['etsy', 'temu'],
+        targetProfitMargin: 0.35,
+        competitionPreference: 'low',
+        timeRange: { from: '2026-01-01T00:00:00.000Z' },
+      },
+    });
+
+    expect(task.status).toBe('pending');
+    expect(task.input).toMatchObject({
+      goal: 'find wall art opportunities',
+      platforms: ['etsy', 'temu'],
+      targetProfitMargin: 0.35,
+      competitionPreference: 'low',
+    });
+    expect(task.platforms).toEqual(['etsy', 'temu']);
+
+    const step = store.createStep({
+      id: 'step-1',
+      taskId: 'task-1',
+      name: 'collect',
+      input: { query: 'wall art', page: 2 },
+    });
+
+    store.updateStep('step-1', {
+      status: 'completed',
+      output: { listings: [{ id: 'l1' }], nested: { ok: true } },
+      completedAt: '2026-12-07T01:00:00.000Z',
+    });
+
+    const reloaded = store.listSteps('task-1')[0];
+    expect(step.input).toEqual({ query: 'wall art', page: 2 });
+    expect(reloaded?.output).toEqual({ listings: [{ id: 'l1' }], nested: { ok: true } });
+    expect(reloaded?.status).toBe('completed');
+  });
+
+  it('updates task fields and reads them back', () => {
+    store.createTask({
+      id: 'task-1',
+      name: 'Research',
+      input: { goal: 'goal', platforms: ['etsy'] },
+    });
+
+    store.updateTask('task-1', {
+      status: 'running',
+      progress: 0.5,
+      startedAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    expect(store.getTask('task-1')).toMatchObject({
+      id: 'task-1',
+      status: 'running',
+      progress: 0.5,
+      startedAt: '2026-12-07T00:00:00.000Z',
+    });
+    expect(store.getTask('missing')).toBeUndefined();
+  });
+
+  it('claims pending steps exactly once, oldest first', () => {
+    store.createTask({
+      id: 'task-1',
+      name: 'Research',
+      input: { goal: 'goal', platforms: ['etsy'] },
+    });
+    store.createStep({ id: 'step-1', taskId: 'task-1', name: 'first' });
+    store.createStep({ id: 'step-2', taskId: 'task-1', name: 'second' });
+
+    const first = store.claimNextStep('task-1');
+    const second = store.claimNextStep('task-1');
+    const third = store.claimNextStep('task-1');
+
+    expect(first?.id).toBe('step-1');
+    expect(first?.status).toBe('running');
+    expect(second?.id).toBe('step-2');
+    expect(third).toBeUndefined();
+    expect(store.listSteps('task-1').map((step) => step.status)).toEqual(['running', 'running']);
+  });
+
+  it('lists non-terminal tasks as runnable in creation order', () => {
+    for (const [id, status] of [
+      ['pending-1', 'pending'],
+      ['running-1', 'running'],
+      ['waiting-1', 'waiting_for_browser'],
+      ['paused-1', 'paused'],
+      ['completed-1', 'completed'],
+      ['failed-1', 'failed'],
+    ] as const) {
+      store.createTask({
+        id,
+        name: id,
+        status,
+        input: { goal: 'goal', platforms: ['etsy'] },
+      });
+    }
+
+    expect(store.listRunnableTasks().map((task) => task.id)).toEqual([
+      'pending-1',
+      'running-1',
+      'waiting-1',
+      'paused-1',
+    ]);
+  });
+});
