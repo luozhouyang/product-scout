@@ -1,0 +1,414 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { backupDatabase } from './backup.ts';
+import { createDatabase } from './client.ts';
+import { EvidenceRepository } from './repositories/evidence-repository.ts';
+import { FtsRepository } from './repositories/fts-repository.ts';
+import { ListingRepository } from './repositories/listing-repository.ts';
+import { ObservationRepository } from './repositories/observation-repository.ts';
+import { OpportunityRepository } from './repositories/opportunity-repository.ts';
+import { PlatformRepository } from './repositories/platform-repository.ts';
+import { ProfitRepository } from './repositories/profit-repository.ts';
+import { ResearchRepository } from './repositories/research-repository.ts';
+
+let handle: ReturnType<typeof createDatabase>;
+
+beforeEach(() => {
+  handle = createDatabase({ path: ':memory:', runMigrations: true });
+});
+
+afterEach(() => {
+  handle.close();
+});
+
+describe('database', () => {
+  it('enforces unique platform listing', () => {
+    const platforms = new PlatformRepository(handle.db);
+    platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });
+
+    const listings = new ListingRepository(handle.db);
+    const input = {
+      id: 'listing-1',
+      platformId: 'etsy',
+      externalId: '123',
+      url: 'https://www.etsy.com/listing/123',
+      title: 'Wall art',
+      imageUrls: [],
+      attributes: {},
+      firstSeenAt: '2026-12-07T00:00:00.000Z',
+      lastSeenAt: '2026-12-07T00:00:00.000Z',
+    };
+    listings.upsert(input);
+    listings.upsert({ ...input, id: 'listing-2', title: 'Updated' });
+
+    expect(listings.findByPlatformExternalId('etsy', '123')?.title).toBe('Updated');
+    expect(listings.findByPlatformExternalId('etsy', '123')?.id).toBe('listing-1');
+  });
+
+  it('searches listing FTS', () => {
+    const listings = new ListingRepository(handle.db);
+    listings.upsert({
+      id: 'listing-1',
+      platformId: 'etsy',
+      externalId: '123',
+      url: 'https://www.etsy.com/listing/123',
+      title: 'Minimalist wall art',
+      description: 'Printable botanical poster',
+      imageUrls: [],
+      attributes: {},
+      firstSeenAt: '2026-12-07T00:00:00.000Z',
+      lastSeenAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    expect(listings.search('botanical')).toHaveLength(1);
+    expect(listings.search('"botanical"')).toHaveLength(1);
+    expect(() => listings.search('botanical OR')).not.toThrow();
+    expect(listings.search('nonexistent')).toHaveLength(0);
+  });
+
+  it('appends historical listing observations without overwriting', () => {
+    const listings = new ListingRepository(handle.db);
+    listings.upsert({
+      id: 'listing-1',
+      platformId: 'etsy',
+      externalId: '123',
+      url: 'https://www.etsy.com/listing/123',
+      title: 'Wall art',
+      imageUrls: [],
+      attributes: {},
+      firstSeenAt: '2026-12-01T00:00:00.000Z',
+      lastSeenAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    const observations = new ObservationRepository(handle.db);
+    observations.insert({
+      id: 'obs-1',
+      listingId: 'listing-1',
+      observedAt: '2026-12-01T00:00:00.000Z',
+      price: 10,
+      currency: 'USD',
+      sourceId: 'etsy',
+    });
+    observations.insert({
+      id: 'obs-2',
+      listingId: 'listing-1',
+      observedAt: '2026-12-07T00:00:00.000Z',
+      price: 12,
+      currency: 'USD',
+      sourceId: 'etsy',
+    });
+
+    const history = observations.listByListing('listing-1');
+    expect(history).toHaveLength(2);
+    expect(history.map((entry) => entry.price)).toEqual([10, 12]);
+    expect(observations.latestForListing('listing-1')?.price).toBe(12);
+    expect(
+      observations.listByListing('listing-1', { from: '2026-12-05T00:00:00.000Z' }),
+    ).toHaveLength(1);
+    expect(() =>
+      observations.insert({
+        id: 'obs-1',
+        listingId: 'listing-1',
+        observedAt: '2026-12-08T00:00:00.000Z',
+        sourceId: 'etsy',
+      }),
+    ).toThrow();
+  });
+
+  it('batch-writes evidence and reads it back', () => {
+    const evidence = new EvidenceRepository(handle.db);
+    const inserted = evidence.insertMany([
+      {
+        id: 'ev-1',
+        sourceType: 'marketplace',
+        sourceId: 'etsy',
+        sourceUrl: 'https://www.etsy.com/listing/123',
+        collectedAt: '2026-12-07T00:00:00.000Z',
+        fieldPath: 'price',
+        rawValue: '$12.00',
+        normalizedValue: '12.00',
+        confidence: 0.9,
+        metadata: { connector: 'etsy' },
+      },
+      {
+        id: 'ev-2',
+        sourceType: 'estimated',
+        collectedAt: '2026-12-07T00:00:00.000Z',
+        confidence: 0.4,
+      },
+    ]);
+
+    expect(inserted).toHaveLength(2);
+    expect(evidence.findByIds(inserted.map((entry) => entry.id))).toHaveLength(2);
+  });
+
+  it('manages research tasks, steps and reports', () => {
+    const research = new ResearchRepository(handle.db);
+    research.createTask({
+      id: 'task-1',
+      name: 'Find wall art niches',
+      input: {
+        goal: 'Find low competition wall art',
+        platforms: ['etsy'],
+      },
+    });
+    research.updateTask('task-1', { status: 'running', progress: 0.5 });
+    research.createStep({
+      id: 'step-1',
+      taskId: 'task-1',
+      name: 'collect',
+      input: { query: 'wall art' },
+    });
+    research.updateStep('step-1', { status: 'completed', output: { count: 12 } });
+
+    expect(research.findTask('task-1')?.status).toBe('running');
+    expect(research.findTask('task-1')?.progress).toBe(0.5);
+    expect(research.listSteps('task-1')).toHaveLength(1);
+    expect(research.findStep('step-1')?.output).toEqual({ count: 12 });
+
+    research.saveReport({
+      id: 'report-1',
+      taskId: 'task-1',
+      opportunityIds: ['opp-1'],
+      format: 'markdown',
+      filePath: '/tmp/report.md',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      evidenceIds: ['ev-1'],
+    });
+    expect(research.listReports('task-1')).toHaveLength(1);
+  });
+
+  it('upserts opportunity scores and evidence links', () => {
+    const opportunities = new OpportunityRepository(handle.db);
+    opportunities.upsert({
+      id: 'opp-1',
+      name: 'Botanical wall art',
+      targetMarkets: ['US'],
+      platforms: ['etsy'],
+      status: 'scored',
+      score: 78,
+      confidence: 0.7,
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+    opportunities.saveScore({
+      id: 'score-1',
+      opportunityId: 'opp-1',
+      dimension: 'demand',
+      score: 80,
+      confidence: 0.8,
+    });
+    opportunities.saveScore({
+      id: 'score-2',
+      opportunityId: 'opp-1',
+      dimension: 'demand',
+      score: 85,
+    });
+    opportunities.addEvidence({ opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand' });
+    opportunities.addEvidence({ opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand' });
+
+    expect(opportunities.listScores('opp-1')).toHaveLength(1);
+    expect(opportunities.listScores('opp-1')[0]?.score).toBe(85);
+    expect(opportunities.listEvidence('opp-1')).toHaveLength(1);
+  });
+
+  it('round-trips profit scenarios and profiles', () => {
+    const profit = new ProfitRepository(handle.db);
+    profit.upsertSupplier({
+      id: 'supplier-1',
+      name: 'Printful',
+      verificationStatus: 'verified',
+      metadata: {},
+    });
+    profit.upsertQuote({
+      id: 'quote-1',
+      supplierId: 'supplier-1',
+      unitPrice: 4.5,
+      currency: 'USD',
+      minimumOrderQuantity: 1,
+    });
+    profit.upsertCostProfile({
+      id: 'cost-1',
+      profile: {
+        purchaseCost: 4.5,
+        productionCost: 0,
+        packagingCost: 0.5,
+        inboundShipping: 0,
+        outboundShipping: 3,
+        platformFees: 0.5,
+        paymentFees: 0.3,
+        advertisingCost: 1,
+        refundAllowance: 0.2,
+        taxCost: 0.4,
+        otherCosts: 0,
+        currency: 'USD',
+      },
+    });
+    profit.saveScenario({
+      id: 'scenario-1',
+      name: 'Base case',
+      input: {
+        sellingPrice: 24,
+        quantity: 1,
+        costs: {
+          purchaseCost: 4.5,
+          productionCost: 0,
+          packagingCost: 0.5,
+          inboundShipping: 0,
+          outboundShipping: 3,
+          platformFees: 0.5,
+          paymentFees: 0.3,
+          advertisingCost: 1,
+          refundAllowance: 0.2,
+          taxCost: 0.4,
+          otherCosts: 0,
+          currency: 'USD',
+        },
+        feeRule: { platform: 'etsy', market: 'US', effectiveFrom: '2026-01-01T00:00:00.000Z' },
+      },
+      result: {
+        revenue: 24,
+        totalVariableCost: 10.4,
+        grossProfit: 13.6,
+        netProfit: 13.6,
+        grossMargin: 0.5667,
+        netMargin: 0.5667,
+        breakEvenPrice: 10.4,
+      },
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    expect(profit.findSupplier('supplier-1')?.name).toBe('Printful');
+    expect(profit.listQuotes('supplier-1')).toHaveLength(1);
+    expect(profit.findCostProfile('cost-1')?.purchaseCost).toBe(4.5);
+    expect(profit.findScenario('scenario-1')?.result.revenue).toBe(24);
+  });
+
+  it('indexes reviews, sellers, niches and keywords with FTS5', () => {
+    handle.sqlite
+      .prepare(
+        `INSERT INTO sellers (id, platform, external_id, name, created_at, updated_at)
+         VALUES ('seller-1', 'etsy', 'shop-1', 'Botanical Studio', '2026-12-07T00:00:00.000Z', '2026-12-07T00:00:00.000Z')`,
+      )
+      .run();
+    handle.sqlite
+      .prepare(
+        `INSERT INTO niches (id, name, description, created_at)
+         VALUES ('niche-1', 'Botanical wall art', 'Printable posters', '2026-12-07T00:00:00.000Z')`,
+      )
+      .run();
+    handle.sqlite
+      .prepare(
+        `INSERT INTO keywords (id, term, normalized_term, created_at)
+         VALUES ('kw-1', 'botanical print', 'botanical print', '2026-12-07T00:00:00.000Z')`,
+      )
+      .run();
+    handle.sqlite
+      .prepare(
+        `INSERT INTO reviews (id, listing_id, external_id, rating, content, created_at, collected_at)
+         VALUES ('review-1', 'listing-1', 'review-ext-1', 5, 'Beautiful botanical print', '2026-12-07T00:00:00.000Z', '2026-12-07T00:00:00.000Z')`,
+      )
+      .run();
+
+    const fts = new FtsRepository(handle.db);
+    expect(fts.searchSellers('botanical')).toHaveLength(1);
+    expect(fts.searchNiches('posters')).toHaveLength(1);
+    expect(fts.searchKeywords('botanical')).toHaveLength(1);
+    expect(fts.searchReviews('beautiful')).toHaveLength(1);
+    expect(fts.search('seller', 'missing')).toHaveLength(0);
+  });
+
+  it('creates every business table and FTS index', () => {
+    const tables = handle.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all()
+      .map((row) => (row as { name: string }).name);
+
+    const expected = [
+      'agent_messages',
+      'agent_sessions',
+      'agent_tool_calls',
+      'connector_configs',
+      'cost_profiles',
+      'data_sources',
+      'evidence',
+      'fee_profiles',
+      'keyword_observations',
+      'keywords',
+      'listing_observations',
+      'markets',
+      'niche_keywords',
+      'niches',
+      'opportunities',
+      'opportunity_evidence',
+      'opportunity_scores',
+      'platform_listings',
+      'platforms',
+      'product_categories',
+      'product_matches',
+      'products',
+      'profit_scenarios',
+      'research_reports',
+      'research_task_steps',
+      'research_tasks',
+      'reviews',
+      'seller_observations',
+      'sellers',
+      'skill_executions',
+      'stored_images',
+      'supplier_quotes',
+      'suppliers',
+      'trend_observations',
+    ];
+
+    expect(tables).toEqual(expect.arrayContaining(expected));
+
+    const ftsTables = tables.filter((name) => name.endsWith('_fts'));
+    expect(ftsTables.sort()).toEqual([
+      'keyword_fts',
+      'listing_fts',
+      'niche_fts',
+      'review_fts',
+      'seller_fts',
+    ]);
+  });
+
+  it('backs up a live database with the sqlite backup API', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'product-intelligence-'));
+    const sourcePath = join(directory, 'source.sqlite');
+    const backupPath = join(directory, 'backup.sqlite');
+    const source = createDatabase({ path: sourcePath, runMigrations: true });
+
+    try {
+      new ListingRepository(source.db).upsert({
+        id: 'listing-1',
+        platformId: 'etsy',
+        externalId: '123',
+        url: 'https://www.etsy.com/listing/123',
+        title: 'Backed up listing',
+        imageUrls: [],
+        attributes: {},
+        firstSeenAt: '2026-12-07T00:00:00.000Z',
+        lastSeenAt: '2026-12-07T00:00:00.000Z',
+      });
+
+      await backupDatabase(source, backupPath);
+
+      const restored = createDatabase({ path: backupPath });
+      try {
+        expect(
+          new ListingRepository(restored.db).findByPlatformExternalId('etsy', '123')?.title,
+        ).toBe('Backed up listing');
+        expect(restored.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
+      } finally {
+        restored.close();
+      }
+    } finally {
+      source.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});

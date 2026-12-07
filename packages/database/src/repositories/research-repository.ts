@@ -1,0 +1,265 @@
+import { asc, desc, eq } from 'drizzle-orm';
+
+import type {
+  ReportFormat,
+  ResearchReport,
+  ResearchTask,
+  ResearchTaskInput,
+  ResearchTaskStep,
+  TaskStatus,
+} from '@product-intelligence/contracts';
+
+import type { DatabaseClient } from '../client.ts';
+import { researchReports, researchTaskSteps, researchTasks } from '../schema/index.ts';
+import { nowIso, parseJson, stringifyJson } from './json.ts';
+
+export interface CreateResearchTaskInput {
+  id: string;
+  name: string;
+  status?: TaskStatus | undefined;
+  input: ResearchTaskInput;
+  platforms?: string[] | undefined;
+  progress?: number | undefined;
+  startedAt?: string | undefined;
+  completedAt?: string | undefined;
+  createdAt?: string | undefined;
+}
+
+export interface UpdateResearchTaskInput {
+  name?: string | undefined;
+  status?: TaskStatus | undefined;
+  input?: ResearchTaskInput | undefined;
+  platforms?: string[] | undefined;
+  progress?: number | undefined;
+  startedAt?: string | undefined;
+  completedAt?: string | undefined;
+}
+
+export interface CreateResearchTaskStepInput {
+  id: string;
+  taskId: string;
+  name: string;
+  status?: TaskStatus | undefined;
+  input?: unknown;
+  output?: unknown;
+  startedAt?: string | undefined;
+  completedAt?: string | undefined;
+  error?: string | undefined;
+  retryCount?: number | undefined;
+  createdAt?: string | undefined;
+}
+
+export interface UpdateResearchTaskStepInput {
+  name?: string | undefined;
+  status?: TaskStatus | undefined;
+  input?: unknown;
+  output?: unknown;
+  startedAt?: string | undefined;
+  completedAt?: string | undefined;
+  error?: string | undefined;
+  retryCount?: number | undefined;
+}
+
+export interface SaveResearchReportInput {
+  id: string;
+  taskId: string;
+  opportunityIds: string[];
+  format: ReportFormat;
+  filePath: string;
+  generatedAt: string;
+  evidenceIds: string[];
+  createdAt?: string | undefined;
+}
+
+type ResearchTaskRow = typeof researchTasks.$inferSelect;
+type ResearchTaskStepRow = typeof researchTaskSteps.$inferSelect;
+type ResearchReportRow = typeof researchReports.$inferSelect;
+
+export class ResearchRepository {
+  constructor(private readonly db: DatabaseClient) {}
+
+  createTask(input: CreateResearchTaskInput): ResearchTask {
+    const row = this.db
+      .insert(researchTasks)
+      .values({
+        id: input.id,
+        name: input.name,
+        status: input.status ?? 'pending',
+        inputJson: stringifyJson(input.input),
+        platformsJson: JSON.stringify(input.platforms ?? input.input.platforms),
+        progress: input.progress ?? 0,
+        startedAt: input.startedAt ?? null,
+        completedAt: input.completedAt ?? null,
+        createdAt: input.createdAt ?? nowIso(),
+      })
+      .returning()
+      .get();
+
+    return toTask(row);
+  }
+
+  updateTask(id: string, patch: UpdateResearchTaskInput): void {
+    const set: Record<string, unknown> = {};
+    if (patch.name !== undefined) set['name'] = patch.name;
+    if (patch.status !== undefined) set['status'] = patch.status;
+    if (patch.input !== undefined) set['inputJson'] = stringifyJson(patch.input);
+    if (patch.platforms !== undefined) set['platformsJson'] = JSON.stringify(patch.platforms);
+    if (patch.progress !== undefined) set['progress'] = patch.progress;
+    if (patch.startedAt !== undefined) set['startedAt'] = patch.startedAt;
+    if (patch.completedAt !== undefined) set['completedAt'] = patch.completedAt;
+
+    if (Object.keys(set).length === 0) {
+      return;
+    }
+
+    this.db.update(researchTasks).set(set).where(eq(researchTasks.id, id)).run();
+  }
+
+  findTask(id: string): ResearchTask | undefined {
+    const row = this.db.select().from(researchTasks).where(eq(researchTasks.id, id)).get();
+    return row ? toTask(row) : undefined;
+  }
+
+  listTasks(limit = 50): ResearchTask[] {
+    return this.db
+      .select()
+      .from(researchTasks)
+      .orderBy(desc(researchTasks.createdAt))
+      .limit(limit)
+      .all()
+      .map(toTask);
+  }
+
+  createStep(input: CreateResearchTaskStepInput): ResearchTaskStep {
+    const row = this.db
+      .insert(researchTaskSteps)
+      .values({
+        id: input.id,
+        taskId: input.taskId,
+        name: input.name,
+        status: input.status ?? 'pending',
+        inputJson: input.input === undefined ? null : JSON.stringify(input.input),
+        outputJson: input.output === undefined ? null : JSON.stringify(input.output),
+        startedAt: input.startedAt ?? null,
+        completedAt: input.completedAt ?? null,
+        error: input.error ?? null,
+        retryCount: input.retryCount ?? 0,
+        createdAt: input.createdAt ?? nowIso(),
+      })
+      .returning()
+      .get();
+
+    return toStep(row);
+  }
+
+  updateStep(id: string, patch: UpdateResearchTaskStepInput): void {
+    const set: Record<string, unknown> = {};
+    if (patch.name !== undefined) set['name'] = patch.name;
+    if (patch.status !== undefined) set['status'] = patch.status;
+    if (patch.input !== undefined) set['inputJson'] = JSON.stringify(patch.input);
+    if (patch.output !== undefined) set['outputJson'] = JSON.stringify(patch.output);
+    if (patch.startedAt !== undefined) set['startedAt'] = patch.startedAt;
+    if (patch.completedAt !== undefined) set['completedAt'] = patch.completedAt;
+    if (patch.error !== undefined) set['error'] = patch.error;
+    if (patch.retryCount !== undefined) set['retryCount'] = patch.retryCount;
+
+    if (Object.keys(set).length === 0) {
+      return;
+    }
+
+    this.db.update(researchTaskSteps).set(set).where(eq(researchTaskSteps.id, id)).run();
+  }
+
+  findStep(id: string): ResearchTaskStep | undefined {
+    const row = this.db.select().from(researchTaskSteps).where(eq(researchTaskSteps.id, id)).get();
+    return row ? toStep(row) : undefined;
+  }
+
+  listSteps(taskId: string): ResearchTaskStep[] {
+    return this.db
+      .select()
+      .from(researchTaskSteps)
+      .where(eq(researchTaskSteps.taskId, taskId))
+      .orderBy(asc(researchTaskSteps.createdAt))
+      .all()
+      .map(toStep);
+  }
+
+  saveReport(input: SaveResearchReportInput): ResearchReport {
+    const row = this.db
+      .insert(researchReports)
+      .values({
+        id: input.id,
+        taskId: input.taskId,
+        opportunityIdsJson: JSON.stringify(input.opportunityIds),
+        format: input.format,
+        filePath: input.filePath,
+        generatedAt: input.generatedAt,
+        evidenceIdsJson: JSON.stringify(input.evidenceIds),
+        createdAt: input.createdAt ?? nowIso(),
+      })
+      .returning()
+      .get();
+
+    return toReport(row);
+  }
+
+  findReport(id: string): ResearchReport | undefined {
+    const row = this.db.select().from(researchReports).where(eq(researchReports.id, id)).get();
+    return row ? toReport(row) : undefined;
+  }
+
+  listReports(taskId: string): ResearchReport[] {
+    return this.db
+      .select()
+      .from(researchReports)
+      .where(eq(researchReports.taskId, taskId))
+      .orderBy(desc(researchReports.generatedAt))
+      .all()
+      .map(toReport);
+  }
+}
+
+function toTask(row: ResearchTaskRow): ResearchTask {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status as TaskStatus,
+    input: parseJson<ResearchTaskInput>(row.inputJson, {
+      goal: '',
+      platforms: [],
+    }),
+    platforms: parseJson<string[]>(row.platformsJson, []),
+    progress: row.progress,
+    startedAt: row.startedAt ?? undefined,
+    completedAt: row.completedAt ?? undefined,
+    createdAt: row.createdAt,
+  };
+}
+
+function toStep(row: ResearchTaskStepRow): ResearchTaskStep {
+  return {
+    id: row.id,
+    taskId: row.taskId,
+    name: row.name,
+    status: row.status as TaskStatus,
+    input: parseJson<unknown>(row.inputJson, undefined),
+    output: parseJson<unknown>(row.outputJson, undefined),
+    startedAt: row.startedAt ?? undefined,
+    completedAt: row.completedAt ?? undefined,
+    error: row.error ?? undefined,
+    retryCount: row.retryCount,
+  };
+}
+
+function toReport(row: ResearchReportRow): ResearchReport {
+  return {
+    id: row.id,
+    taskId: row.taskId,
+    opportunityIds: parseJson<string[]>(row.opportunityIdsJson, []),
+    format: row.format as ReportFormat,
+    filePath: row.filePath,
+    generatedAt: row.generatedAt,
+    evidenceIds: parseJson<string[]>(row.evidenceIdsJson, []),
+  };
+}

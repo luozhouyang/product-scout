@@ -1,0 +1,5 @@
+# Local development database files
+.data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
