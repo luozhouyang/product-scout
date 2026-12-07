@@ -3,9 +3,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { checkBoundaries, type WorkspacePackage } from './index.ts';
-
-const WORKSPACE_PREFIX = '@product-intelligence/';
+import {
+  checkBoundaries,
+  DEPENDENCY_FIELDS,
+  WORKSPACE_PREFIX,
+  type WorkspacePackage,
+} from './index.ts';
 
 /** Directories that never contain workspace packages worth checking. */
 const IGNORED_DIRECTORIES = new Set([
@@ -51,17 +54,43 @@ function toWorkspacePackage(manifest: unknown): WorkspacePackage | null {
     return null;
   }
 
-  const dependencies: Record<string, string> = {};
-  const rawDependencies = record['dependencies'];
-  if (typeof rawDependencies === 'object' && rawDependencies !== null) {
+  const workspacePackage: WorkspacePackage = { name };
+
+  for (const field of DEPENDENCY_FIELDS) {
+    const rawDependencies = record[field];
+    if (typeof rawDependencies !== 'object' || rawDependencies === null) {
+      continue;
+    }
+
+    const dependencies: Record<string, string> = {};
     for (const [dependency, specifier] of Object.entries(rawDependencies)) {
       if (typeof specifier === 'string') {
         dependencies[dependency] = specifier;
       }
     }
+    workspacePackage[field] = dependencies;
   }
 
-  return { name, dependencies };
+  return workspacePackage;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function readManifest(file: string): Promise<unknown> {
+  let contents: string;
+  try {
+    contents = await readFile(file, 'utf8');
+  } catch (error) {
+    throw new Error(`check-boundaries: failed to read ${file}: ${errorMessage(error)}`);
+  }
+
+  try {
+    return JSON.parse(contents);
+  } catch (error) {
+    throw new Error(`check-boundaries: invalid JSON in ${file}: ${errorMessage(error)}`);
+  }
 }
 
 async function readWorkspacePackages(root: string): Promise<WorkspacePackage[]> {
@@ -69,7 +98,7 @@ async function readWorkspacePackages(root: string): Promise<WorkspacePackage[]> 
   const packages: WorkspacePackage[] = [];
 
   for (const file of files) {
-    const parsed = toWorkspacePackage(JSON.parse(await readFile(file, 'utf8')));
+    const parsed = toWorkspacePackage(await readManifest(file));
     if (parsed) {
       packages.push(parsed);
     }

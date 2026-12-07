@@ -13,7 +13,8 @@
     "test": "vp test"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "5.1.2"
+    "vitest": "catalog:"
   }
 }
