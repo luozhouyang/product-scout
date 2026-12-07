@@ -3,37 +3,64 @@ import type {
   ConnectorMetadata,
   ConnectorResult,
   ConnectorSource,
+  ConnectorSourceType,
   ConnectorStatus,
 } from './types.ts';
 
 /**
- * Shared options for connector result factories. `sourceType` defaults to
- * `'connector'`; callers should pass `'marketplace'`, `'trend'`, `'sourcing'`
- * or `'consumer_research'` to describe the data source accurately.
+ * Context for a successful or partially successful connector result. The
+ * `sourceType` is required so every result declares one of the documented
+ * connector categories instead of falling back to an invented default.
  */
 export interface ConnectorResultContext {
-  sourceType?: string;
+  sourceType: ConnectorSourceType;
   sourceUrl?: string;
   retrievedAt?: string;
   metadata?: ConnectorMetadata;
 }
 
-export interface ConnectorUnavailableOptions extends ConnectorResultContext {
+/**
+ * Source context accepted by failure factories, which may not know the
+ * category. They require no success data, so a `'marketplace'` fallback keeps
+ * the common case ergonomic while still staying inside the documented
+ * vocabulary; callers can always pass an explicit type.
+ */
+export type ConnectorSourceOptions = Omit<ConnectorResultContext, 'sourceType'> & {
+  sourceType?: ConnectorSourceType;
+};
+
+export type ConnectorUnavailableOptions = ConnectorSourceOptions & {
   /** Temporary unavailability is retryable by default. */
   retryable?: boolean;
-}
+};
 
-export interface ConnectorFailureOptions extends ConnectorResultContext {
+export type ConnectorFailureOptions = ConnectorSourceOptions & {
   code?: string;
   retryable?: boolean;
-}
+};
 
-const DEFAULT_SOURCE_TYPE = 'connector';
+const DEFAULT_FAILURE_SOURCE_TYPE: ConnectorSourceType = 'marketplace';
+
+function resolveSourceContext(options: ConnectorSourceOptions): ConnectorResultContext {
+  const context: ConnectorResultContext = {
+    sourceType: options.sourceType ?? DEFAULT_FAILURE_SOURCE_TYPE,
+  };
+  if (options.sourceUrl !== undefined) {
+    context.sourceUrl = options.sourceUrl;
+  }
+  if (options.retrievedAt !== undefined) {
+    context.retrievedAt = options.retrievedAt;
+  }
+  if (options.metadata !== undefined) {
+    context.metadata = options.metadata;
+  }
+  return context;
+}
 
 function buildSource(connectorId: string, context: ConnectorResultContext): ConnectorSource {
   const source: ConnectorSource = {
     connectorId,
-    sourceType: context.sourceType ?? DEFAULT_SOURCE_TYPE,
+    sourceType: context.sourceType,
     retrievedAt: context.retrievedAt ?? new Date().toISOString(),
   };
   if (context.sourceUrl !== undefined) {
@@ -61,7 +88,7 @@ function buildResult<T>(
 export function success<T>(
   connectorId: string,
   data: T,
-  context: ConnectorResultContext = {},
+  context: ConnectorResultContext,
 ): ConnectorResult<T> {
   return buildResult('success', connectorId, data, context);
 }
@@ -69,7 +96,7 @@ export function success<T>(
 export function partial<T>(
   connectorId: string,
   data: T,
-  context: ConnectorResultContext = {},
+  context: ConnectorResultContext,
 ): ConnectorResult<T> {
   return buildResult('partial', connectorId, data, context);
 }
@@ -77,9 +104,9 @@ export function partial<T>(
 export function unsupported<T = never>(
   connectorId: string,
   capability: string,
-  context: ConnectorResultContext = {},
+  options: ConnectorFailureOptions = {},
 ): ConnectorResult<T> {
-  return buildResult<T>('unsupported', connectorId, undefined, context, {
+  return buildResult<T>('unsupported', connectorId, undefined, resolveSourceContext(options), {
     code: 'CONNECTOR_UNSUPPORTED',
     message: `Connector "${connectorId}" does not support ${capability}.`,
     retryable: false,
@@ -91,7 +118,7 @@ export function unavailable<T = never>(
   message = `Connector "${connectorId}" is temporarily unavailable.`,
   options: ConnectorUnavailableOptions = {},
 ): ConnectorResult<T> {
-  return buildResult<T>('unavailable', connectorId, undefined, options, {
+  return buildResult<T>('unavailable', connectorId, undefined, resolveSourceContext(options), {
     code: 'CONNECTOR_UNAVAILABLE',
     message,
     retryable: options.retryable ?? true,
@@ -101,13 +128,13 @@ export function unavailable<T = never>(
 export function rateLimited<T = never>(
   connectorId: string,
   retryAfterMs?: number,
-  context: ConnectorResultContext = {},
+  options: ConnectorSourceOptions = {},
 ): ConnectorResult<T> {
   const message =
     retryAfterMs === undefined
       ? `Connector "${connectorId}" is rate limited.`
       : `Connector "${connectorId}" is rate limited; retry after ${retryAfterMs}ms.`;
-  return buildResult<T>('rate_limited', connectorId, undefined, context, {
+  return buildResult<T>('rate_limited', connectorId, undefined, resolveSourceContext(options), {
     code: 'RATE_LIMITED',
     message,
     retryable: true,
@@ -119,7 +146,7 @@ export function failed<T = never>(
   message: string,
   options: ConnectorFailureOptions = {},
 ): ConnectorResult<T> {
-  return buildResult<T>('failed', connectorId, undefined, options, {
+  return buildResult<T>('failed', connectorId, undefined, resolveSourceContext(options), {
     code: options.code ?? 'CONNECTOR_FAILED',
     message,
     retryable: options.retryable ?? false,

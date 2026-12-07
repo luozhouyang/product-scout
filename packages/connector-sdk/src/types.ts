@@ -1,4 +1,5 @@
 import type {
+  KeywordObservation,
   ListingDetail,
   NormalizedListing,
   NormalizedReview,
@@ -7,6 +8,8 @@ import type {
   SupplierQuote,
   TrendObservation,
 } from '@product-intelligence/contracts';
+
+import type { ConnectorRateLimit } from './rate-limit.ts';
 
 /**
  * Connector contracts (architecture §7.2).
@@ -89,19 +92,18 @@ export interface DiscussionSearchInput {
 }
 
 /**
- * Connector-facing keyword trend payload. `@product-intelligence/contracts`
- * currently models persisted `Keyword`/`TrendObservation` records only, so the
- * inline trend reading is declared here until it is promoted to a domain schema.
+ * Connector-facing keyword trend reading. Reuses the persisted
+ * `KeywordObservation` fields from `@product-intelligence/contracts` and adds
+ * the keyword/market context that the observation's `keywordId` points at.
  */
-export interface KeywordTrend {
+export type KeywordTrend = Pick<
+  KeywordObservation,
+  'observedAt' | 'searchVolume' | 'trendIndex' | 'evidenceId'
+> & {
   keyword: string;
   market?: string;
-  trendIndex?: number;
-  searchVolume?: number;
-  observedAt: string;
   sourceUrl?: string;
-  evidenceId?: string;
-}
+};
 
 /**
  * Connector-facing discussion payload (e.g. Reddit). Persisted research
@@ -131,10 +133,13 @@ export type ConnectorStatus =
   | 'rate_limited'
   | 'failed';
 
+/** Documented connector categories (architecture §7.1). */
+export type ConnectorSourceType = 'marketplace' | 'trend' | 'sourcing' | 'consumer_research';
+
 /** Source metadata attached to every connector result (architecture §7.3). */
 export interface ConnectorSource {
   connectorId: string;
-  sourceType: string;
+  sourceType: ConnectorSourceType;
   sourceUrl?: string;
   retrievedAt: string;
 }
@@ -172,6 +177,8 @@ export interface MarketplaceConnector {
 
   capabilities: MarketplaceCapabilities;
 
+  rateLimit?: ConnectorRateLimit;
+
   searchProducts(input: ProductSearchInput): Promise<ConnectorResult<NormalizedListing[]>>;
 
   getProductDetail(input: ProductDetailInput): Promise<ConnectorResult<ListingDetail>>;
@@ -186,6 +193,8 @@ export interface TrendConnector {
 
   source: string;
 
+  rateLimit?: ConnectorRateLimit;
+
   searchKeywords(input: TrendSearchInput): Promise<ConnectorResult<KeywordTrend[]>>;
 
   getTrendHistory(input: TrendHistoryInput): Promise<ConnectorResult<TrendObservation[]>>;
@@ -195,6 +204,8 @@ export interface SourcingConnector {
   id: string;
 
   source: string;
+
+  rateLimit?: ConnectorRateLimit;
 
   searchSuppliers(input: SupplierSearchInput): Promise<ConnectorResult<Supplier[]>>;
 
@@ -207,6 +218,8 @@ export interface ConsumerResearchConnector {
   source: string;
 
   capabilities: ConsumerResearchCapabilities;
+
+  rateLimit?: ConnectorRateLimit;
 
   searchDiscussions(input: DiscussionSearchInput): Promise<ConnectorResult<Discussion[]>>;
 }
