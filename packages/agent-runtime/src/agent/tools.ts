@@ -12,9 +12,7 @@ type GuardedModelOutputOptions = {
   output: unknown;
 };
 type GuardedModelOutput = { type: 'text'; value: string };
-type ExistingModelOutputHook = (
-  options: GuardedModelOutputOptions,
-) => unknown | PromiseLike<unknown>;
+type ExistingModelOutputHook = (options: GuardedModelOutputOptions) => unknown;
 
 const NO_OUTPUT_PLACEHOLDER = '[no output]';
 const UNSERIALIZABLE_PLACEHOLDER = '[unserializable tool output]';
@@ -69,7 +67,8 @@ export function guardToolSet(tools: ToolSet): ToolSet {
     const toModelOutput = async (
       options: GuardedModelOutputOptions,
     ): Promise<GuardedModelOutput> => {
-      const raw: unknown = existing === undefined ? options.output : await existing(options);
+      const raw: unknown =
+        existing === undefined ? options.output : await Promise.resolve(existing(options));
       return {
         type: 'text',
         value: wrapUntrustedContent(`tool-result:${name}`, serializeToolOutput(raw)),
