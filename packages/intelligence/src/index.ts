@@ -19,3 +19,17 @@ export * from './competition/engine.ts';
 export * from './competition/distribution.ts';
 export * from './competition/concentration.ts';
 export { productSimilarityScore, tokenizeTitle } from './competition/similarity.ts';
+export {
+  MIN_CONFIDENT_EVIDENCE,
+  MIN_SCORABLE_COVERAGE,
+  OPPORTUNITY_DIMENSIONS,
+  OPPORTUNITY_SCORE_VERSION,
+  OPPORTUNITY_WEIGHTS,
+  type OpportunityDimension,
+  type OpportunityDimensionScores,
+  type OpportunityScore,
+  type OpportunityScoreInput,
+  type OpportunityScoreStatus,
+} from './opportunity/model.ts';
+export { handleMissingDimensions, type MissingDataResult } from './opportunity/missing-data.ts';
+export { scoreOpportunity } from './opportunity/scoring.ts';
