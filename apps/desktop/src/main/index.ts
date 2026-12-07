@@ -1,4 +1,4 @@
-import { app, session } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
 
 import { createAppPaths } from './app-paths';
 import { registerLifecycle } from './lifecycle';
@@ -7,6 +7,7 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
+import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
@@ -22,6 +23,23 @@ if (userDataOverride) {
   app.setPath('userData', userDataOverride);
 }
 
+let desktopContainer: DesktopContainer | undefined;
+let unsubscribeEvents: (() => void) | undefined;
+let shuttingDown = false;
+
+app.on('before-quit', (event) => {
+  if (shuttingDown || desktopContainer === undefined) {
+    return;
+  }
+
+  event.preventDefault();
+  shuttingDown = true;
+  unsubscribeEvents?.();
+  void desktopContainer.stop().finally(() => {
+    app.quit();
+  });
+});
+
 async function bootstrap(): Promise<void> {
   const logger = createLogger();
   const appPaths = createAppPaths();
@@ -31,6 +49,45 @@ async function bootstrap(): Promise<void> {
   installCsp(defaultSession, buildContentSecurityPolicy({ devServerUrl }));
   installPermissionHandlers(defaultSession);
   installNavigationGuard(app, devServerUrl, getRendererRoot());
+
+  const container = createDesktopContainer({
+    appPaths,
+    logger,
+    // Packaged builds copy the Drizzle migrations into `<resources>/drizzle`
+    // through the database package build script.
+    ...(app.isPackaged
+      ? {
+          migrationsFolder: `${process.resourcesPath}/drizzle`,
+          resourcesPath: process.resourcesPath,
+        }
+      : {}),
+  });
+  desktopContainer = container;
+
+  // Forward core events to every renderer. IPC event channels are part of the
+  // contracts package, so the renderer validates the same shapes.
+  unsubscribeEvents = container.events.onAny((channel, payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(channel, payload);
+      }
+    }
+  });
+
+  try {
+    await container.start();
+  } catch (error) {
+    // A busy/stale socket must not make the whole application unusable; the
+    // settings screen can retry the connection later.
+    logger.error({ err: error }, 'native messaging server failed to start');
+  }
+
+  // TODO(Task 1.2/1.6): register the IPC router once it exists:
+  //   registerIpcHandlers(ipcMain, {
+  //     research: createResearchIpcHandlers(container.core.researchService),
+  //     container,
+  //   });
+  // The handler map lives in `src/main/ipc/handlers/research.ts` and is ready.
 
   registerLifecycle({
     createMainWindow: () => {

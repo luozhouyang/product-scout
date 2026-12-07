@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { TaskRecord } from '../storage/db';
 import { TaskStore } from '../storage/task-store';
-import { TaskDispatcher } from './dispatcher';
+import { TaskDispatcher, taskCompletedEnvelope } from './dispatcher';
 
 const NOW = '2026-12-07T00:00:00.000Z';
 
@@ -100,5 +100,23 @@ describe('TaskDispatcher', () => {
 
     await dispatcher.accept(input());
     await expect(seen).resolves.toMatchObject({ status: 'accepted' });
+  });
+
+  it('builds a task.completed envelope after the terminal state is persisted', async () => {
+    await dispatcher.accept(input());
+    await dispatcher.markRunning('task-1');
+    const task = await dispatcher.complete('task-1');
+
+    expect(task).toMatchObject({ status: 'completed' });
+    expect(await store.get('task-1')).toMatchObject({ status: 'completed' });
+    expect(taskCompletedEnvelope(task!, NOW)).toMatchObject({
+      version: '1',
+      type: 'task.completed',
+      timestamp: NOW,
+      source: 'extension',
+      target: 'desktop',
+      correlationId: 'task-1',
+      payload: { taskId: 'task-1' },
+    });
   });
 });

@@ -1,0 +1,227 @@
+import {
+  runDataPipeline,
+  deduplicateListings,
+  deduplicateReviews,
+  normalizeListing,
+  parsePrice,
+  assessQuality,
+} from '@product-intelligence/data-engine';
+import {
+  CollectionChunkRepository,
+  createDatabase,
+  EvidenceRepository,
+  ListingRepository,
+  ObservationRepository,
+  OpportunityRepository,
+  PlatformRepository,
+  ProfitRepository,
+  ResearchRepository,
+  type DatabaseHandle,
+} from '@product-intelligence/database';
+import {
+  analyzeCompetition,
+  analyzeCustomerSegments,
+  discoverProductOpportunities,
+  validateMarket,
+} from '@product-intelligence/intelligence';
+import {
+  calculateBreakEvenPrice,
+  calculateProfit,
+  resolveFeeRule,
+  simulateProfit,
+} from '@product-intelligence/profit-engine';
+import { AppError, newId } from '@product-intelligence/shared';
+import {
+  sharedTaskScheduler,
+  SqliteTaskStore,
+  TaskExecutor,
+  TaskScheduler,
+} from '@product-intelligence/task-engine';
+import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+
+import { EventBus } from './events/event-bus.ts';
+import {
+  CollectionService,
+  type CollectionServiceOptions,
+  type CollectionTransport,
+} from './services/collection-service.ts';
+import { ResearchService } from './services/research-service.ts';
+
+/**
+ * Composition root for the non-Electron application services.
+ *
+ * Paths are injected (the Electron shell supplies its user-data layout) so the
+ * container can also run from tests and future workers. Opening the database is
+ * the only filesystem side effect.
+ */
+
+export interface CoreContainerOptions {
+  /** SQLite file path; ignored when `database` is supplied. */
+  databasePath?: string;
+  /** Drizzle migrations folder, normally resolved by the Electron shell. */
+  migrationsFolder?: string;
+  runMigrations?: boolean;
+  /** Pre-opened handle for tests or restore flows. */
+  database?: DatabaseHandle;
+  transport?: CollectionTransport;
+  events?: EventBus;
+  connectors?: ConnectorRegistry;
+  now?: () => Date;
+  createId?: () => string;
+  pipeline?: CollectionServiceOptions['pipeline'];
+}
+
+export type {
+  CollectionTransport,
+  CollectionTransportRequest,
+  CollectionTransportResult,
+} from './services/collection-service.ts';
+
+export interface CoreRepositories {
+  collectionChunks: CollectionChunkRepository;
+  evidence: EvidenceRepository;
+  listings: ListingRepository;
+  observations: ObservationRepository;
+  opportunities: OpportunityRepository;
+  platforms: PlatformRepository;
+  profits: ProfitRepository;
+  research: ResearchRepository;
+}
+
+export interface CoreContainer {
+  database: DatabaseHandle;
+  /** False when the caller supplied a handle that it owns. */
+  ownsDatabase: boolean;
+  events: EventBus;
+  connectors: ConnectorRegistry;
+  repositories: CoreRepositories;
+  taskStore: SqliteTaskStore;
+  taskScheduler: TaskScheduler;
+  taskExecutor: TaskExecutor;
+  collectionService: CollectionService;
+  researchService: ResearchService;
+  dataEngine: {
+    runPipeline: typeof runDataPipeline;
+    normalizeListing: typeof normalizeListing;
+    parsePrice: typeof parsePrice;
+    deduplicateListings: typeof deduplicateListings;
+    deduplicateReviews: typeof deduplicateReviews;
+    assessQuality: typeof assessQuality;
+  };
+  profitEngine: {
+    calculateProfit: typeof calculateProfit;
+    calculateBreakEvenPrice: typeof calculateBreakEvenPrice;
+    resolveFeeRule: typeof resolveFeeRule;
+    simulateProfit: typeof simulateProfit;
+  };
+  intelligence: {
+    validateMarket: typeof validateMarket;
+    analyzeCompetition: typeof analyzeCompetition;
+    analyzeCustomerSegments: typeof analyzeCustomerSegments;
+    discoverProductOpportunities: typeof discoverProductOpportunities;
+  };
+  close(): void;
+}
+
+export function createCoreContainer(options: CoreContainerOptions = {}): CoreContainer {
+  const ownsDatabase = options.database === undefined;
+  const database = options.database ?? openDatabase(options);
+
+  try {
+    const events = options.events ?? new EventBus();
+    const connectors = options.connectors ?? new ConnectorRegistry();
+    const taskStore = new SqliteTaskStore(database.db);
+    const taskScheduler = sharedTaskScheduler;
+    const taskExecutor = new TaskExecutor(taskStore, taskScheduler);
+
+    const collectionService = new CollectionService({
+      database,
+      taskStore,
+      events,
+      ...(options.transport === undefined ? {} : { transport: options.transport }),
+      ...(options.pipeline === undefined ? {} : { pipeline: options.pipeline }),
+      ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.createId === undefined ? {} : { createId: options.createId }),
+    });
+
+    const repositories: CoreRepositories = {
+      collectionChunks: new CollectionChunkRepository(database.db),
+      evidence: new EvidenceRepository(database.db),
+      listings: new ListingRepository(database.db),
+      observations: new ObservationRepository(database.db),
+      opportunities: new OpportunityRepository(database.db),
+      platforms: new PlatformRepository(database.db),
+      profits: new ProfitRepository(database.db),
+      research: new ResearchRepository(database.db),
+    };
+
+    const researchService = new ResearchService({
+      tasks: taskStore,
+      research: repositories.research,
+      collection: collectionService,
+    });
+
+    return {
+      database,
+      ownsDatabase,
+      events,
+      connectors,
+      repositories,
+      taskStore,
+      taskScheduler,
+      taskExecutor,
+      collectionService,
+      researchService,
+      dataEngine: {
+        runPipeline: runDataPipeline,
+        normalizeListing,
+        parsePrice,
+        deduplicateListings,
+        deduplicateReviews,
+        assessQuality,
+      },
+      profitEngine: {
+        calculateProfit,
+        calculateBreakEvenPrice,
+        resolveFeeRule,
+        simulateProfit,
+      },
+      intelligence: {
+        validateMarket,
+        analyzeCompetition,
+        analyzeCustomerSegments,
+        discoverProductOpportunities,
+      },
+      close(): void {
+        if (ownsDatabase) {
+          database.close();
+        }
+      },
+    };
+  } catch (error) {
+    if (ownsDatabase) {
+      database.close();
+    }
+    throw error;
+  }
+}
+
+function openDatabase(options: CoreContainerOptions): DatabaseHandle {
+  if (options.databasePath === undefined) {
+    throw new AppError(
+      'INVALID_INPUT',
+      'createCoreContainer requires either database or databasePath',
+    );
+  }
+
+  return createDatabase({
+    path: options.databasePath,
+    runMigrations: options.runMigrations ?? true,
+    ...(options.migrationsFolder === undefined
+      ? {}
+      : { migrationsFolder: options.migrationsFolder }),
+  });
+}
+
+/** Stable default id generator for callers that do not inject one. */
+export const defaultCreateId = newId;

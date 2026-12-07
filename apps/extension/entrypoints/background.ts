@@ -20,7 +20,7 @@ import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
-import { TaskDispatcher } from '../task-engine/dispatcher';
+import { TaskDispatcher, taskCompletedEnvelope } from '../task-engine/dispatcher';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
 import { Scheduler } from '../task-engine/scheduler';
 import { TabManager } from '../task-engine/tab-manager';
@@ -268,6 +268,50 @@ class ExtensionRuntime {
     }
     await this.publish();
     return outcome;
+  }
+
+  /**
+   * Terminal handoff for the collection runner (Tasks 2.3/2.4).
+   *
+   * Completion is persisted before the envelope is sent, and a repeated call
+   * for an already-completed task is a no-op so retries cannot emit duplicates.
+   */
+  async completeTask(taskId: string): Promise<void> {
+    await this.start();
+    const current = await this.dispatcher.get(taskId);
+    if (current === undefined || current.status === 'completed') {
+      return;
+    }
+
+    const task = await this.dispatcher.complete(taskId);
+    if (task === undefined || task.status !== 'completed') {
+      return;
+    }
+
+    this.nativeClient?.send(taskCompletedEnvelope(task));
+    await this.publish();
+  }
+
+  /** Persists a failure and sends `task.failed` with the error code/message. */
+  async failTask(taskId: string, error: string): Promise<void> {
+    await this.start();
+    const current = await this.dispatcher.get(taskId);
+    if (
+      current === undefined ||
+      current.status === 'completed' ||
+      current.status === 'failed' ||
+      current.status === 'cancelled'
+    ) {
+      return;
+    }
+
+    const task = await this.dispatcher.fail(taskId, error);
+    if (task === undefined || task.status !== 'failed') {
+      return;
+    }
+
+    this.messenger?.taskFailed(task, error);
+    await this.publish();
   }
 
   private async forwardToOverlay(envelope: MessageEnvelope): Promise<void> {

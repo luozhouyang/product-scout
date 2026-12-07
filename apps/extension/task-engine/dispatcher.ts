@@ -1,4 +1,8 @@
-import type { CollectAction, CollectPlatform } from '@product-intelligence/contracts';
+import type {
+  CollectAction,
+  CollectPlatform,
+  MessageEnvelope,
+} from '@product-intelligence/contracts';
 import { newId } from '@product-intelligence/shared';
 
 import type { TaskRecord, TaskStatus } from '../storage/db';
@@ -175,4 +179,27 @@ export class TaskDispatcher {
 function defaultTaskName(input: AcceptTaskInput): string {
   const suffix = input.query === undefined || input.query === '' ? '' : `: ${input.query}`;
   return `${input.platform} ${input.action}${suffix}`;
+}
+
+/**
+ * Builds the terminal `task.completed` envelope.
+ *
+ * Completion is emitted only after the dispatcher persisted the task, so a
+ * desktop restart that misses the frame can still see the terminal state in
+ * IndexedDB the next time the worker starts.
+ */
+export function taskCompletedEnvelope(
+  task: TaskRecord,
+  now: string = new Date().toISOString(),
+): MessageEnvelope {
+  return {
+    id: newId(),
+    version: '1',
+    type: 'task.completed',
+    timestamp: now,
+    source: 'extension',
+    target: 'desktop',
+    correlationId: task.taskId,
+    payload: { taskId: task.taskId },
+  };
 }

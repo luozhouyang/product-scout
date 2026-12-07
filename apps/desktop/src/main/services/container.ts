@@ -1,0 +1,323 @@
+import { join } from 'node:path';
+
+import {
+  createCoreContainer,
+  type CollectionTransport,
+  type CoreContainer,
+} from '@product-intelligence/core/container';
+import type {
+  CollectResultPayload,
+  MessageEnvelope,
+  NativeHostConfig,
+} from '@product-intelligence/contracts';
+import { AppError } from '@product-intelligence/shared';
+import type { Logger } from 'pino';
+
+import { createAppPaths, type AppPaths } from '../app-paths';
+import { ExtensionGateway } from '../native-messaging/gateway';
+import {
+  installNativeHostFromResources,
+  type NativeHostInstallation,
+} from '../native-messaging/host-installer';
+import { startNativeMessagingServer, type NativeMessagingServer } from '../native-messaging/server';
+import type { ExecFn, NativeHostBrowser } from '../native-messaging/wire';
+import {
+  createNativeHostConfig,
+  readNativeHostConfig,
+  writeNativeHostConfig,
+} from '../native-messaging/wire';
+
+/**
+ * Desktop composition root.
+ *
+ * Owns the resources whose lifetime is the application process: the SQLite
+ * handle (through the core container), the native messaging socket server and
+ * the extension gateway. The IPC router is intentionally not imported here;
+ * Task 1.2 registers handlers against this container.
+ */
+
+export interface DesktopContainerOptions {
+  /** Defaults to `createAppPaths()`. */
+  appPaths?: AppPaths;
+  /** Defaults to `<userData>/database/product-intelligence.sqlite`. */
+  databasePath?: string;
+  /** Packaged builds pass `<resources>/drizzle`. */
+  migrationsFolder?: string;
+  runMigrations?: boolean;
+  /** Folder containing `native-host/native-host-<platform>-<arch>`. */
+  resourcesPath?: string;
+  logger?: Logger;
+  now?: () => Date;
+  /**
+   * Internal bridge used by `createDesktopContainer`: the gateway is created
+   * before the server so the core transport can reference it. Not part of the
+   * public shutdown contract.
+   */
+  onServerChanged?: (server: NativeMessagingServer | undefined) => void;
+}
+
+export interface InstallNativeHostOptions {
+  /** Extension ids allowed to talk to the native host (required). */
+  extensionIds: readonly string[];
+  /** Explicit binary path; otherwise resolved from `resourcesPath`. */
+  hostPath?: string;
+  resourcesPath?: string;
+  browsers?: readonly NativeHostBrowser[];
+  token?: string;
+  exec?: ExecFn;
+}
+
+export interface ExtensionConnectionStatus {
+  connected: boolean;
+  connectionCount: number;
+  socketPath?: string;
+}
+
+export class DesktopContainer {
+  readonly appPaths: AppPaths;
+  readonly core: CoreContainer;
+  readonly gateway: ExtensionGateway;
+  readonly databasePath: string;
+
+  private readonly logger: Logger | undefined;
+  private readonly resourcesPath: string | undefined;
+  private readonly onServerChanged:
+    | ((server: NativeMessagingServer | undefined) => void)
+    | undefined;
+  private readonly unsubscribeGateway: () => void;
+  private server: NativeMessagingServer | undefined;
+  private startPromise: Promise<void> | undefined;
+  private stopPromise: Promise<void> | undefined;
+
+  constructor(
+    appPaths: AppPaths,
+    core: CoreContainer,
+    gateway: ExtensionGateway,
+    options: DesktopContainerOptions = {},
+  ) {
+    this.appPaths = appPaths;
+    this.core = core;
+    this.gateway = gateway;
+    this.databasePath = options.databasePath ?? defaultDatabasePath(appPaths);
+    this.logger = options.logger;
+    this.resourcesPath = options.resourcesPath;
+    this.onServerChanged = options.onServerChanged;
+    this.unsubscribeGateway = gateway.onEvent((event) => {
+      if (event.type === 'task.completed') {
+        this.core.collectionService.handleCompleted(event.taskId);
+      } else if (event.type === 'task.failed') {
+        this.core.collectionService.handleFailed(event.taskId, event.error);
+      }
+    });
+  }
+
+  get events() {
+    return this.core.events;
+  }
+
+  get socketPath(): string | undefined {
+    return this.server?.socketPath;
+  }
+
+  get extensionStatus(): ExtensionConnectionStatus {
+    const count = this.server?.connectionCount ?? 0;
+    return {
+      connected: count > 0,
+      connectionCount: count,
+      ...(this.server === undefined ? {} : { socketPath: this.server.socketPath }),
+    };
+  }
+
+  /** Starts the native messaging socket server. Idempotent. */
+  start(): Promise<void> {
+    if (this.startPromise === undefined) {
+      this.startPromise = this.startServer().catch((error: unknown) => {
+        this.startPromise = undefined;
+        throw error;
+      });
+    }
+    return this.startPromise;
+  }
+
+  private async startServer(): Promise<void> {
+    if (this.server !== undefined) {
+      return;
+    }
+
+    const config = await this.loadOrCreateNativeHostConfig();
+    const server = await startNativeMessagingServer({
+      socketPath: config.socketPath,
+      token: config.token,
+      onEnvelope: (envelope) => this.handleEnvelope(envelope),
+      onDisconnect: () => {
+        this.gateway.handleDisconnect();
+      },
+      onError: (error) => {
+        this.logger?.error({ err: error }, 'native messaging server error');
+      },
+    });
+
+    this.server = server;
+    this.onServerChanged?.(server);
+    this.logger?.info({ socketPath: config.socketPath }, 'native messaging server listening');
+  }
+
+  /**
+   * Routes one authenticated extension envelope.
+   *
+   * Collection chunks feed the core collection service *before* the gateway
+   * settles its pending promise, so a caller awaiting `gateway.sendTask` sees
+   * the chunk already persisted. Control events go straight to the gateway.
+   */
+  private async handleEnvelope(envelope: MessageEnvelope): Promise<void> {
+    if (envelope.source !== 'extension' || envelope.target !== 'desktop') {
+      return;
+    }
+
+    try {
+      if (envelope.type === 'collect.result') {
+        try {
+          await this.core.collectionService.handleResult(envelope.payload as CollectResultPayload);
+        } finally {
+          // Settle the gateway even when ingestion rejects; otherwise the
+          // dispatch loop would wait forever for a failed chunk.
+          this.gateway.handleEnvelope(envelope);
+        }
+        return;
+      }
+
+      this.gateway.handleEnvelope(envelope);
+    } catch (error) {
+      this.logger?.error(
+        { err: error, type: envelope.type },
+        'failed to handle native messaging envelope',
+      );
+    }
+  }
+
+  /**
+   * Installs the native host manifest(s) for one or more extension ids.
+   *
+   * The running server's token is reused so an install performed while the app
+   * is open does not invalidate the already-authenticated transport.
+   */
+  async installNativeHost(options: InstallNativeHostOptions): Promise<NativeHostInstallation> {
+    if (options.extensionIds.length === 0) {
+      throw new AppError('INVALID_INPUT', 'installNativeHost requires at least one extension id');
+    }
+
+    const config = await this.loadOrCreateNativeHostConfig();
+    const resourcesPath = options.resourcesPath ?? this.resourcesPath;
+
+    return installNativeHostFromResources({
+      extensionIds: options.extensionIds,
+      userDataDir: this.appPaths.userData,
+      ...(resourcesPath === undefined ? {} : { resourcesPath }),
+      ...(options.hostPath === undefined ? {} : { hostPath: options.hostPath }),
+      ...(options.browsers === undefined ? {} : { browsers: options.browsers }),
+      ...(options.exec === undefined ? {} : { exec: options.exec }),
+      token: options.token ?? config.token,
+    });
+  }
+
+  /** Closes the socket server, rejects in-flight tasks and the database. */
+  stop(): Promise<void> {
+    if (this.stopPromise === undefined) {
+      this.stopPromise = this.stopResources();
+    }
+    return this.stopPromise;
+  }
+
+  private async stopResources(): Promise<void> {
+    this.unsubscribeGateway();
+
+    const server = this.server;
+    this.server = undefined;
+    this.onServerChanged?.(undefined);
+    if (server !== undefined) {
+      try {
+        await server.close();
+      } catch (error) {
+        this.logger?.warn({ err: error }, 'failed to close native messaging server');
+      }
+    }
+
+    this.gateway.dispose();
+    // Let dispatch loops observe the rejected pending tasks before the SQLite
+    // handle disappears.
+    await this.core.collectionService.whenAllIdle().catch(() => undefined);
+    this.core.events.clear();
+    this.core.close();
+  }
+
+  private async loadOrCreateNativeHostConfig(): Promise<NativeHostConfig> {
+    const configPath = this.appPaths.nativeHostConfig;
+    try {
+      return (await readNativeHostConfig({ configPath })).config;
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        throw error;
+      }
+
+      const config = createNativeHostConfig({ userDataDir: this.appPaths.userData });
+      await writeNativeHostConfig(config, { configPath });
+      return config;
+    }
+  }
+}
+
+function defaultDatabasePath(appPaths: AppPaths): string {
+  return join(appPaths.database, 'product-intelligence.sqlite');
+}
+
+function isMissingFile(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } } | undefined)?.cause;
+  return cause !== undefined && cause.code === 'ENOENT';
+}
+
+/**
+ * Builds the desktop container. The gateway is created first so the core
+ * collection service can dispatch through it; the server is started explicitly
+ * after the Electron app is ready (see `main/index.ts`).
+ */
+export function createDesktopContainer(options: DesktopContainerOptions = {}): DesktopContainer {
+  const appPaths = options.appPaths ?? createAppPaths();
+  const databasePath = options.databasePath ?? defaultDatabasePath(appPaths);
+
+  // The gateway is created before the server because the core transport and the
+  // gateway's own send path must exist during container construction. The
+  // holder lets the server be attached later without exposing mutable state.
+  const holder: { server: NativeMessagingServer | undefined } = { server: undefined };
+
+  const gateway = new ExtensionGateway({
+    send: (envelope) => {
+      if (holder.server === undefined) {
+        throw new AppError('BROWSER_DISCONNECTED', 'Native messaging server is not running', {
+          retryable: true,
+        });
+      }
+      holder.server.send(envelope);
+    },
+  });
+
+  const transport: CollectionTransport = {
+    sendTask: (request) => gateway.sendTask(request),
+  };
+
+  const core = createCoreContainer({
+    databasePath,
+    runMigrations: options.runMigrations ?? true,
+    ...(options.migrationsFolder === undefined
+      ? {}
+      : { migrationsFolder: options.migrationsFolder }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+    transport,
+  });
+
+  return new DesktopContainer(appPaths, core, gateway, {
+    ...options,
+    onServerChanged: (server) => {
+      holder.server = server;
+    },
+  });
+}
