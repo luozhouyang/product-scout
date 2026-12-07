@@ -1,5 +1,5 @@
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
 
 import { createApi } from './api';
 
-contextBridge.exposeInMainWorld('productIntelligence', createApi());
+contextBridge.exposeInMainWorld('productIntelligence', createApi(ipcRenderer));
