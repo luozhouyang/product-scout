@@ -62,18 +62,20 @@ async function bootstrap(): Promise<void> {
   installPermissionHandlers(defaultSession);
   installNavigationGuard(app, devServerUrl, getRendererRoot());
 
-  // Development resolves migrations beside the database package; packaged
-  // builds use electron-builder's `<resources>/drizzle` copy.
-  const migrationsFolder = app.isPackaged
-    ? resolveMigrationsFolder({ isPackaged: true, resourcesPath: process.resourcesPath })
-    : undefined;
+  // The bundled main file freezes import.meta.url, so both development and
+  // packaged builds receive an explicit migrations folder.
+  const migrationsFolder = resolveMigrationsFolder({
+    isPackaged: app.isPackaged,
+    ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+    appPath: app.getAppPath(),
+  });
 
   let container: DesktopContainer;
   try {
     container = createDesktopContainer({
       appPaths,
       logger,
-      ...(migrationsFolder === undefined ? {} : { migrationsFolder }),
+      migrationsFolder,
       ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
     });
   } catch (error) {

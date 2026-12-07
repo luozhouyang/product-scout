@@ -108,9 +108,13 @@ export async function uninstallNativeHost(
   const browsers = options.browsers ?? NATIVE_HOST_BROWSERS;
   const exec = options.exec ?? defaultExec;
   const removed: string[] = [];
+  const requested = [...new Set(browsers)];
 
-  for (const browser of browsers) {
-    if (platform === 'win32') {
+  if (platform === 'win32') {
+    // Every browser points at the same manifest file through its own HKCU
+    // key. Remove only the requested keys, then delete the shared manifest
+    // only when no other browser registration remains.
+    for (const browser of requested) {
       const registryKey = nativeMessagingRegistryKey(browser);
       try {
         await exec('reg.exe', ['delete', registryKey, '/f']);
@@ -119,14 +123,37 @@ export async function uninstallNativeHost(
       }
     }
 
+    const manifestPath = resolveNativeHostManifestPath({
+      browser: requested[0] ?? 'chrome',
+      platform,
+      home,
+      env,
+    });
+    const remaining = NATIVE_HOST_BROWSERS.filter((browser) => !requested.includes(browser));
+    let anyRegistered = false;
+    for (const browser of remaining) {
+      try {
+        await exec('reg.exe', ['query', nativeMessagingRegistryKey(browser)]);
+        anyRegistered = true;
+      } catch {
+        // reg.exe exits non-zero when the key does not exist.
+      }
+    }
+
+    if (!anyRegistered) {
+      await rm(manifestPath, { force: true });
+      removed.push(manifestPath);
+    }
+    return { removed };
+  }
+
+  for (const browser of requested) {
     const manifestPath = resolveNativeHostManifestPath({ browser, platform, home, env });
     try {
       await rm(manifestPath, { force: true });
       removed.push(manifestPath);
     } catch (error) {
-      if (platform !== 'win32') {
-        throw new AppError('INTERNAL_ERROR', `Failed to remove ${manifestPath}`, { cause: error });
-      }
+      throw new AppError('INTERNAL_ERROR', `Failed to remove ${manifestPath}`, { cause: error });
     }
   }
 

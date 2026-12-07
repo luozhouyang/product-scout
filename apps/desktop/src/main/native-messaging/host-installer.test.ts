@@ -328,6 +328,36 @@ describe('DesktopExtensionService', () => {
     expect(installed.socketPath).toBe(liveSocketPath);
   });
 
+  it('reuses the live token after uninstall-all and reinstall', async () => {
+    const liveSocketPath = path.join(root, 'user-data', 'native-host', 'native.sock');
+    const liveConfig = {
+      socketPath: liveSocketPath,
+      token: 'stable-token'.padEnd(64, '1'),
+      protocolVersion: 1,
+    };
+    const service = new DesktopExtensionService({
+      userDataDir: path.join(root, 'user-data'),
+      resourcesPath,
+      platform: 'darwin',
+      arch: 'arm64',
+      home,
+      env: {},
+      extensionIds: [EXTENSION_ID],
+      connectionStatus: () => ({ connected: true, connectionCount: 1 }),
+      nativeHostConfig: async () => liveConfig,
+    });
+
+    await service.installNativeHost({ browser: 'chrome' });
+    const removed = await service.uninstallNativeHost({ browser: 'chrome' });
+    expect(removed.configRemoved).toBe(true);
+
+    await service.installNativeHost({ browser: 'chrome' });
+    const config = JSON.parse(
+      await readFile(path.join(root, 'user-data', 'native-host', 'config.json'), 'utf8'),
+    ) as { token: string };
+    expect(config.token).toBe(liveConfig.token);
+  });
+
   it('persists and reuses the extension id for packaged installs', async () => {
     const service = new DesktopExtensionService({
       userDataDir: path.join(root, 'user-data'),
@@ -411,6 +441,38 @@ describe('DesktopExtensionService', () => {
     const braveRemoved = await service.uninstallNativeHost({ browser: 'brave' });
     expect(braveRemoved.configRemoved).toBe(true);
     await expect(readFile(configPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('surfaces permission denied when uninstall cannot remove the manifest', async () => {
+    const service = new DesktopExtensionService({
+      userDataDir: path.join(root, 'user-data'),
+      resourcesPath,
+      platform: 'darwin',
+      arch: 'arm64',
+      home,
+      env: {},
+      extensionIds: [EXTENSION_ID],
+      connectionStatus: () => ({ connected: false, connectionCount: 0 }),
+    });
+
+    await service.installNativeHost({ browser: 'chrome' });
+    const hostsDir = path.join(
+      home,
+      'Library',
+      'Application Support',
+      'Google',
+      'Chrome',
+      'NativeMessagingHosts',
+    );
+    await chmod(hostsDir, 0o555);
+
+    try {
+      await expect(service.uninstallNativeHost({ browser: 'chrome' })).rejects.toThrow(
+        'Permission denied',
+      );
+    } finally {
+      await chmod(hostsDir, 0o755);
+    }
   });
 
   it('reports an already-uninstalled browser as not removed', async () => {

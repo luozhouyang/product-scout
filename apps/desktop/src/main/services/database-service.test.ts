@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { createDatabase, type DatabaseHandle } from '@product-intelligence/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -43,7 +43,7 @@ describe('DesktopDatabaseService.getInfo', () => {
   it('reports the real path, size, migration hash and WAL mode', async () => {
     const info = await service.getInfo();
     const latest = handle.sqlite
-      .prepare('SELECT hash FROM __drizzle_migrations ORDER BY id DESC LIMIT 1')
+      .prepare('SELECT hash FROM __drizzle_migrations ORDER BY created_at DESC, rowid DESC LIMIT 1')
       .get() as { hash: string };
 
     expect(info.path).toBe(databasePath);
@@ -153,7 +153,11 @@ describe('resolveMigrationsFolder', () => {
     ).toBe('/Applications/Product Intelligence.app/Contents/Resources/drizzle');
   });
 
-  it('lets the database package resolve its own folder in development', () => {
-    expect(resolveMigrationsFolder({ isPackaged: false })).toBeUndefined();
+  it('resolves the real database package migrations in development', () => {
+    const appPath = resolve(import.meta.dirname, '../../..');
+
+    expect(resolveMigrationsFolder({ isPackaged: false, appPath })).toBe(
+      resolve(appPath, '../../packages/database/src/migrations'),
+    );
   });
 });

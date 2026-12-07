@@ -231,6 +231,21 @@ function isPermissionError(error: unknown): boolean {
   return code === 'EACCES' || code === 'EPERM';
 }
 
+function isPermissionDenied(error: unknown): boolean {
+  if (isPermissionError(error)) {
+    return true;
+  }
+  if (error instanceof AppError) {
+    return (
+      error.context?.['code'] === 'EACCES' ||
+      error.context?.['code'] === 'EPERM' ||
+      /permission denied/i.test(error.message) ||
+      isPermissionDenied(error.cause)
+    );
+  }
+  return false;
+}
+
 /** `undefined` means the path does not exist; permission errors never become "not found". */
 async function statOrNull(filePath: string): Promise<Awaited<ReturnType<typeof stat>> | undefined> {
   try {
@@ -482,7 +497,7 @@ export async function installNativeHostForBrowser(
     if (error instanceof AppError) {
       throw error;
     }
-    if (isPermissionError(error)) {
+    if (isPermissionDenied(error)) {
       throw new AppError(
         'INTERNAL_ERROR',
         `Permission denied writing the native host manifest or config for ${options.browser}`,
@@ -546,16 +561,18 @@ export async function uninstallNativeHostForBrowser(
     resolveNativeHostManifestPath({ browser: options.browser, platform, home, env });
   const existed = target?.installed === true;
 
+  let removedPaths: string[] = [];
   try {
-    await uninstallNativeHostManifests({
+    const result = await uninstallNativeHostManifests({
       browsers: [options.browser],
       platform,
       home,
       env,
       ...(options.exec === undefined ? {} : { exec: options.exec }),
     });
+    removedPaths = result.removed;
   } catch (error) {
-    if (isPermissionError(error)) {
+    if (isPermissionDenied(error)) {
       throw new AppError(
         'INTERNAL_ERROR',
         `Permission denied removing the native host manifest for ${options.browser}`,
@@ -587,10 +604,11 @@ export async function uninstallNativeHostForBrowser(
     }
   }
 
+  const actuallyRemoved = existed && removedPaths.includes(manifestPath);
   return {
-    removedManifests: existed ? [manifestPath] : [],
+    removedManifests: actuallyRemoved ? [manifestPath] : [],
     manifestPath,
-    removed: existed,
+    removed: actuallyRemoved,
     configRemoved,
   };
 }

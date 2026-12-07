@@ -85,6 +85,8 @@ export class DesktopContainer {
     | undefined;
   private readonly unsubscribeGateway: () => void;
   private server: NativeMessagingServer | undefined;
+  /** Survives config-file removal so a reinstall keeps the running server token. */
+  private nativeHostConfig: NativeHostConfig | undefined;
   private startPromise: Promise<void> | undefined;
   private stopPromise: Promise<void> | undefined;
   /** True until the first authenticated envelope of a (re)connection. */
@@ -313,9 +315,15 @@ export class DesktopContainer {
   }
 
   private async loadOrCreateNativeHostConfig(): Promise<NativeHostConfig> {
+    if (this.nativeHostConfig !== undefined) {
+      return this.nativeHostConfig;
+    }
+
     const configPath = this.appPaths.nativeHostConfig;
     try {
-      return (await readNativeHostConfig({ configPath })).config;
+      const config = (await readNativeHostConfig({ configPath })).config;
+      this.nativeHostConfig = config;
+      return config;
     } catch (error) {
       if (!isMissingFile(error)) {
         throw error;
@@ -323,6 +331,7 @@ export class DesktopContainer {
 
       const config = createNativeHostConfig({ userDataDir: this.appPaths.userData });
       await writeNativeHostConfig(config, { configPath });
+      this.nativeHostConfig = config;
       return config;
     }
   }

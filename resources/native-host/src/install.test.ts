@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { NATIVE_HOST_NAME } from './manifest.ts';
-import { installNativeHost, type ExecFn } from './install.ts';
+import { installNativeHost, uninstallNativeHost, type ExecFn } from './install.ts';
 
 const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 
@@ -88,6 +88,67 @@ describe('installNativeHost', () => {
         `${NATIVE_HOST_NAME}.json`,
       ),
     );
+  });
+
+  it('keeps the shared Windows manifest until the last browser key is removed', async () => {
+    const home = await makeHome();
+    const localAppData = join(home, 'AppData', 'Local');
+    const commands: Array<{ file: string; args: string[] }> = [];
+    const registered = new Set(['chrome', 'edge']);
+    const browserForKey = (key: string): string =>
+      key.includes('Google') ? 'chrome' : key.includes('Edge') ? 'edge' : 'other';
+
+    const exec: ExecFn = async (file, args) => {
+      commands.push({ file, args });
+      const action = args[0];
+      const key = args[1] ?? '';
+      const browser = browserForKey(key);
+      if (action === 'add') {
+        registered.add(browser);
+        return;
+      }
+      if (action === 'delete') {
+        registered.delete(browser);
+        return;
+      }
+      if (action === 'query' && !registered.has(browser)) {
+        throw new Error('registry key not found');
+      }
+    };
+
+    const installed = await installNativeHost({
+      hostPath: join(home, 'native-host.exe'),
+      extensionIds: [EXTENSION_ID],
+      platform: 'win32',
+      home,
+      env: { LOCALAPPDATA: localAppData },
+      browsers: ['chrome', 'edge'],
+      exec,
+    });
+    const manifestPath = installed.manifests[0]!.manifestPath;
+
+    const first = await uninstallNativeHost({
+      platform: 'win32',
+      home,
+      env: { LOCALAPPDATA: localAppData },
+      browsers: ['chrome'],
+      exec,
+    });
+    expect(first.removed).toEqual([]);
+    await expect(readFile(manifestPath, 'utf8')).resolves.toContain(NATIVE_HOST_NAME);
+
+    const last = await uninstallNativeHost({
+      platform: 'win32',
+      home,
+      env: { LOCALAPPDATA: localAppData },
+      browsers: ['edge'],
+      exec,
+    });
+    expect(last.removed).toEqual([manifestPath]);
+    await expect(readFile(manifestPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    expect(commands.some((command) => command.args[0] === 'query')).toBe(true);
+    expect(commands.filter((command) => command.args[0] === 'delete')).toHaveLength(2);
   });
 
   it('registers Windows manifests through an injected reg.exe', async () => {

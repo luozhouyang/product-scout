@@ -121,14 +121,24 @@ function productionCspMeta(): Plugin {
 export default defineConfig({
   main: {
     plugins: [
-      externalizeDepsPlugin({ exclude: WORKSPACE_RUNTIME_PACKAGES }),
+      // Bundle workspace TS, but keep native modules external so Electron can
+      // load the addon that pnpm hoists beside the app.
+      externalizeDepsPlugin({
+        exclude: WORKSPACE_RUNTIME_PACKAGES,
+        include: ['better-sqlite3'],
+      }),
       mainEntryWithJsExtension(),
       assertNoWorkspaceRuntimeImports(),
     ],
     resolve: { alias: { '@main': resolve('src/main') } },
   },
   preload: {
-    plugins: [externalizeDepsPlugin({ exclude: WORKSPACE_RUNTIME_PACKAGES })],
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: WORKSPACE_RUNTIME_PACKAGES,
+        include: ['better-sqlite3'],
+      }),
+    ],
     resolve: { alias: { '@preload': resolve('src/preload') } },
     build: {
       // Sandboxed preload scripts must be CommonJS, and the package is ESM.

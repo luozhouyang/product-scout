@@ -1,3 +1,5 @@
+import { rm } from 'node:fs/promises';
+
 import type { CoreContainer } from '@product-intelligence/core/container';
 import { EventBus } from '@product-intelligence/core';
 import type { CollectResultPayload, MessageEnvelope } from '@product-intelligence/contracts';
@@ -217,5 +219,14 @@ describe('DesktopContainer', () => {
 
     expect(harness.collection.whenAllIdle).toHaveBeenCalledTimes(1);
     expect(harness.order).toEqual(['idle', 'close']);
+  });
+
+  it('caches the native host token even if the config file is removed', async () => {
+    const first = await harness.container.getNativeHostConfig();
+    await rm(harness.container.appPaths.nativeHostConfig, { force: true });
+    const second = await harness.container.getNativeHostConfig();
+
+    expect(second.token).toBe(first.token);
+    expect(second.socketPath).toBe(first.socketPath);
   });
 });

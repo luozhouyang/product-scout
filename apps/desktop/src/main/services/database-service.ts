@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -30,30 +31,62 @@ export interface ResolveMigrationsFolderOptions {
   isPackaged: boolean;
   /** Electron's `process.resourcesPath`; required when packaged. */
   resourcesPath?: string;
+  /** Electron's `app.getAppPath()` in development (`apps/desktop`). */
+  appPath?: string;
+  /** Fallback search start when `appPath` is unavailable. */
+  cwd?: string;
+}
+
+function findRepoRoot(start: string): string | undefined {
+  let current = resolve(start);
+  for (;;) {
+    if (existsSync(join(current, 'pnpm-workspace.yaml'))) {
+      return current;
+    }
+    const parent = resolve(current, '..');
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
 }
 
 /**
- * Development keeps the database package's own default (beside its compiled
- * module). Packaged builds copy the same migrations to `<resources>/drizzle`
- * through electron-builder's `extraResources`.
+ * Packaged builds use electron-builder's `<resources>/drizzle` copy. In
+ * development the bundled main file freezes `import.meta.url`, so walk up from
+ * the Electron app path to the repo root and point at the database package's
+ * real source migrations.
  */
-export function resolveMigrationsFolder(
-  options: ResolveMigrationsFolderOptions,
-): string | undefined {
-  if (!options.isPackaged) {
-    return undefined;
+export function resolveMigrationsFolder(options: ResolveMigrationsFolderOptions): string {
+  if (options.isPackaged) {
+    const resourcesPath =
+      options.resourcesPath ??
+      (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    if (resourcesPath === undefined || resourcesPath.trim() === '') {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'resourcesPath is required to resolve drizzle migrations in a packaged app',
+      );
+    }
+    return join(resourcesPath, 'drizzle');
   }
 
-  const resourcesPath =
-    options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath === undefined || resourcesPath.trim() === '') {
+  const root =
+    findRepoRoot(options.appPath ?? options.cwd ?? process.cwd()) ?? findRepoRoot(process.cwd());
+  if (root === undefined) {
     throw new AppError(
       'INTERNAL_ERROR',
-      'resourcesPath is required to resolve drizzle migrations in a packaged app',
+      'Could not find the repository root to resolve development drizzle migrations',
     );
   }
 
-  return join(resourcesPath, 'drizzle');
+  const folder = join(root, 'packages', 'database', 'src', 'migrations');
+  if (!existsSync(folder)) {
+    throw new AppError('INTERNAL_ERROR', `Development migrations folder is missing: ${folder}`, {
+      context: { folder },
+    });
+  }
+  return folder;
 }
 
 function timestamp(date: Date): string {
@@ -195,7 +228,9 @@ export class DesktopDatabaseService {
 
     try {
       const row = this.handle.sqlite
-        .prepare('SELECT hash AS hash FROM __drizzle_migrations ORDER BY id DESC LIMIT 1')
+        .prepare(
+          'SELECT hash AS hash FROM __drizzle_migrations ORDER BY created_at DESC, rowid DESC LIMIT 1',
+        )
         .get() as { hash?: unknown } | undefined;
       const hash = row?.hash;
       if (typeof hash !== 'string' || hash.length === 0) {

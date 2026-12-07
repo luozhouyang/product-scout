@@ -1,16 +1,20 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 /**
  * Packaging gate: electron-builder would happily ship an app whose native-host
- * extraResource folder is empty. Refuse to package unless the pkg output for
- * this platform exists, so the installed extension cannot fail at runtime.
+ * extraResource folder is empty. Refuse to package unless the exact pkg output
+ * for this platform and architecture exists.
  */
 const platformTag =
   process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'win' : 'linux';
+const expectedBinary = `native-host-${platformTag}-${process.arch}${
+  process.platform === 'win32' ? '.exe' : ''
+}`;
 
 const projectRoot = resolve(import.meta.dirname, '../../..');
 const distDir = join(projectRoot, 'resources', 'native-host', 'dist');
+const binaryPath = join(distDir, expectedBinary);
 
 if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
   console.error(
@@ -20,14 +24,12 @@ if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
   process.exit(1);
 }
 
-const prefix = `native-host-${platformTag}-`;
-const binaries = readdirSync(distDir).filter((name) => name.startsWith(prefix));
-if (binaries.length === 0) {
+if (!existsSync(binaryPath)) {
   console.error(
-    `No ${prefix}* binary found in ${distDir}\n` +
+    `Missing native host binary for ${process.platform}/${process.arch}: ${binaryPath}\n` +
       'Run `pnpm --filter @product-intelligence/native-host build` before packaging.',
   );
   process.exit(1);
 }
 
-console.log(`Native host binaries ready: ${binaries.join(', ')}`);
+console.log(`Native host binary ready: ${expectedBinary}`);
