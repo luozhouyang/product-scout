@@ -386,8 +386,17 @@ describe('AgentService streaming', () => {
     expect(failed?.error).toContain('lookup blew up');
     expect(failed?.error).not.toContain('sk-live-abcdef123456');
     expect(failed?.error).toContain('[REDACTED]');
+    // A tool failure is not a model failure: the SDK routes it through the
+    // stream's `onError`, which must not attach the run-level MODEL_ERROR code.
+    expect(failed?.error).not.toMatch(/^MODEL_ERROR:/);
     expect(failed?.completedAt).toBe(NOW);
     expect(failed?.evidenceIds).toEqual([]);
+
+    const streamedError = sender.payloads
+      .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+      .find((chunk) => chunk.type === 'tool-output-error');
+    expect(streamedError?.errorText).toContain('lookup blew up');
+    expect(streamedError?.errorText).not.toMatch(/^MODEL_ERROR:/);
   });
 
   it('redacts configured secrets from a provider-executed tool error', async () => {
@@ -485,6 +494,225 @@ describe('AgentService streaming', () => {
         .map((payload) => payload['chunk'] as { type: string })
         .filter((chunk) => chunk.type === 'tool-input-available'),
     ).toEqual([]);
+  });
+
+  it('does not sweep a completed historical tool call when the run is cancelled', async () => {
+    const repository = createRepository();
+    repository.toolCalls.push({
+      id: 'call-1',
+      sessionId: 's1',
+      tool: 'lookup',
+      input: { query: 'previous' },
+      output: { echo: 'previous' },
+      status: 'succeeded',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      completedAt: '2026-01-01T00:00:01.000Z',
+      evidenceIds: [],
+    });
+    const model = controlledModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(
+      startInput({
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-lookup',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: { query: 'previous' },
+                output: { echo: 'previous' },
+              },
+            ],
+          },
+        ],
+      }),
+      sender,
+    );
+    await vi.waitFor(() => expect(sender.payloads.length).toBeGreaterThan(0));
+
+    await service.cancel({ sessionId: 's1', runId });
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('cancelled');
+    });
+
+    // The upsert in the real repository clears `output` when the update omits
+    // it, so a sweep of a historical id would erase a completed result.
+    expect(repository.toolCalls.find((call) => call.id === 'call-1')).toMatchObject({
+      id: 'call-1',
+      status: 'succeeded',
+      output: { echo: 'previous' },
+    });
+    expect(
+      repository.toolCallHistory.filter(
+        (call) => call.id === 'call-1' && (call.status === 'cancelled' || call.status === 'failed'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not rewrite completed historical tool rows when the run fails', async () => {
+    const repository = createRepository();
+    repository.toolCalls.push({
+      id: 'call-1',
+      sessionId: 's1',
+      tool: 'lookup',
+      input: { query: 'previous' },
+      output: { echo: 'previous' },
+      status: 'succeeded',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      completedAt: '2026-01-01T00:00:01.000Z',
+      evidenceIds: [],
+    });
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('provider unavailable');
+      },
+    });
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(
+      startInput({
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-lookup',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: { query: 'previous' },
+                output: { echo: 'previous' },
+              },
+            ],
+          },
+        ],
+      }),
+      sender,
+    );
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+
+    expect(repository.toolCalls.find((call) => call.id === 'call-1')).toMatchObject({
+      id: 'call-1',
+      status: 'succeeded',
+      output: { echo: 'previous' },
+    });
+    expect(
+      repository.toolCallHistory.filter(
+        (call) => call.id === 'call-1' && (call.status === 'cancelled' || call.status === 'failed'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('leaves a seeded unanswered historical approval out of the failure sweep', async () => {
+    const repository = createRepository();
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('provider unavailable');
+      },
+    });
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) =>
+        agentFor(value as MockLanguageModelV4, lookupTool, {
+          toolApproval: { lookup: 'user-approval' },
+        }),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(
+      startInput({
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-lookup',
+                toolCallId: 'call-1',
+                state: 'approval-requested',
+                input: { query: 'widget' },
+                approval: { id: 'approval-1' },
+              },
+            ],
+          },
+        ],
+      }),
+      sender,
+    );
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+
+    // The user never answered the approval; a failure in the follow-up run must
+    // not fabricate a terminal write for the historical proposal.
+    expect(
+      repository.toolCallHistory.filter(
+        (call) => call.id === 'call-1' && (call.status === 'cancelled' || call.status === 'failed'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('sweeps a seeded id that the run observes live', async () => {
+    const repository = createRepository();
+    const model = stalledToolModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+    });
+    const sender = recordingSender();
+
+    const { runId } = await service.startChat(
+      startInput({
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-lookup',
+                toolCallId: 'call-1',
+                state: 'approval-responded',
+                input: { query: 'widget' },
+                approval: { id: 'approval-1', approved: true },
+              },
+            ],
+          },
+        ],
+      }),
+      sender,
+    );
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('running');
+    });
+
+    await expect(service.cancel({ sessionId: 's1', runId })).resolves.toEqual({
+      cancelled: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('cancelled');
+    });
   });
 
   it('settles a denied tool call as cancelled', async () => {

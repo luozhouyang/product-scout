@@ -92,6 +92,20 @@ interface KnownToolCall {
   input: unknown;
 }
 
+/** Tool-call ids seeded from the renderer's history. */
+interface SeededToolCalls {
+  known: Map<string, KnownToolCall>;
+  /**
+   * Ids that came from `input.messages`. Their rows may already exist (and be
+   * terminal), so the run-end sweep must never rewrite them; an id leaves this
+   * set only when the run observes it live.
+   */
+  seededIds: Set<string>;
+}
+
+/** Tool part states that already carry a durable outcome. */
+const TERMINAL_TOOL_STATES = new Set(['output-available', 'output-error', 'output-denied']);
+
 const DEFAULT_GOAL = 'Research session';
 const UNKNOWN_TOOL = 'unknown';
 const MAX_ERROR_LENGTH = 280;
@@ -319,8 +333,11 @@ export class AgentService {
     // Resume support: a history containing an answered approval has no
     // `tool-input-available` chunk, so the tool name/input for the resumed call
     // are seeded from the message parts. Without this, the final
-    // `tool-output-*` row would be persisted as `unknown` / `null`.
-    const knownToolCalls = seedKnownToolCalls(input.messages);
+    // `tool-output-*` row would be persisted as `unknown` / `null`. The seeded
+    // ids are also excluded from the run-end sweep: their rows belong to
+    // earlier runs and must not be rewritten as cancelled/failed here.
+    const seeded = seedKnownToolCalls(input.messages);
+    const knownToolCalls = seeded.known;
     try {
       const { model, modelId } = await this.resolveModel();
       const agent = this.createAgent(model);
@@ -329,7 +346,7 @@ export class AgentService {
         originalMessages: toUiMessages(input.messages),
         onError: this.redactRunError,
         onEnd: ({ responseMessage, outcome, isAborted, isCancelled }) => {
-          this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, {
+          this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, seeded.seededIds, {
             signal,
             modelId,
             isAborted,
@@ -342,7 +359,12 @@ export class AgentService {
             uiMessages: input.messages,
             abortSignal: signal,
             sendReasoning: true,
-            onError: this.redactRunError,
+            // Tool failures reach this callback too (the SDK routes tool
+            // errors through the stream's `onError`). They are not model
+            // failures, so they get the plain redaction without a
+            // `MODEL_ERROR` prefix; `redactRunError` stays on the run-level
+            // `error` chunks and catches.
+            onError: this.redactError,
             // The finish part produces the usage metadata for the response
             // message; the outer stream forwards it to `onEnd` so the session
             // row can record tokens and model.
@@ -362,12 +384,12 @@ export class AgentService {
         // renderer (and the repository below) ever sees.
         const safeChunk = redactToolErrorChunk(chunk, this.redactError);
         this.streams.push(runId, safeChunk);
-        this.recordToolCall(sessionId, knownToolCalls, safeChunk);
+        this.recordToolCall(sessionId, knownToolCalls, seeded.seededIds, safeChunk);
       }
     } catch (error) {
       this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
       const status = signal.aborted ? 'cancelled' : 'failed';
-      this.settleRemainingToolCalls(sessionId, knownToolCalls, status);
+      this.settleRemainingToolCalls(sessionId, knownToolCalls, seeded.seededIds, status);
       this.saveSessionStatus(sessionId, status);
     } finally {
       this.releaseRun(runId, sessionId);
@@ -379,6 +401,7 @@ export class AgentService {
     responseMessage: UIMessage,
     outcome: UIMessageStreamOutcome,
     knownToolCalls: Map<string, KnownToolCall>,
+    seededIds: ReadonlySet<string>,
     flags: {
       signal: AbortSignal;
       modelId?: string | undefined;
@@ -413,7 +436,7 @@ export class AgentService {
     // A run that did not complete must not leave tool rows running; a run that
     // is waiting for approval keeps its tool calls pending on purpose.
     if (sessionStatus === 'cancelled' || sessionStatus === 'failed') {
-      this.settleRemainingToolCalls(sessionId, knownToolCalls, sessionStatus);
+      this.settleRemainingToolCalls(sessionId, knownToolCalls, seededIds, sessionStatus);
     }
     this.saveSessionStatus(sessionId, sessionStatus);
     this.persistUsageMetadata(sessionId, responseMessage.metadata, flags.modelId);
@@ -443,12 +466,16 @@ export class AgentService {
   }
 
   /**
-   * Forces every still-known tool call to a terminal state. Used when the run
-   * ends (cancelled/failed) before the call produced a final output.
+   * Forces every tool call observed live in this run to a terminal state.
+   * Seeded historical ids are skipped: their rows may be complete already, and
+   * the repository upsert would clear their stored output with this synthetic
+   * error. Used when the run ends (cancelled/failed) before the call produced a
+   * final output.
    */
   private settleRemainingToolCalls(
     sessionId: string,
     known: Map<string, KnownToolCall>,
+    seededIds: ReadonlySet<string>,
     status: 'cancelled' | 'failed',
   ): void {
     if (known.size === 0) return;
@@ -460,6 +487,7 @@ export class AgentService {
     const completedAt = this.now();
 
     for (const [id, call] of known) {
+      if (seededIds.has(id)) continue;
       this.repository.saveToolCall({
         id,
         sessionId,
@@ -481,10 +509,14 @@ export class AgentService {
   private recordToolCall(
     sessionId: string,
     known: Map<string, KnownToolCall>,
+    seededIds: Set<string>,
     chunk: UIMessageChunk,
   ): void {
     switch (chunk.type) {
       case 'tool-input-available': {
+        // The run is driving this call now, so it is eligible for the end-of-run
+        // sweep even when the id also appeared in the history.
+        seededIds.delete(chunk.toolCallId);
         known.set(chunk.toolCallId, { tool: chunk.toolName, input: chunk.input });
         this.repository.saveToolCall({
           id: chunk.toolCallId,
@@ -499,6 +531,7 @@ export class AgentService {
       }
 
       case 'tool-input-error': {
+        seededIds.delete(chunk.toolCallId);
         known.set(chunk.toolCallId, { tool: chunk.toolName, input: chunk.input });
         this.repository.saveToolCall({
           id: chunk.toolCallId,
@@ -736,11 +769,15 @@ function redactToolErrorChunk(
  * Seeds the known-call map from the history the renderer sent, so a resumed run
  * that starts from an answered approval (no `tool-input-available` chunk) still
  * attributes its `tool-output-*` chunk to the real tool and input.
+ *
+ * Parts that already carry an outcome are skipped: their rows are durable and
+ * a new run has no business rewriting them. Every seeded id is also recorded in
+ * `seededIds` so the run-end sweep skips it even when the part was non-terminal
+ * (e.g. an approval the user never answered).
  */
-function seedKnownToolCalls(
-  messages: readonly Record<string, unknown>[],
-): Map<string, KnownToolCall> {
+function seedKnownToolCalls(messages: readonly Record<string, unknown>[]): SeededToolCalls {
   const known = new Map<string, KnownToolCall>();
+  const seededIds = new Set<string>();
 
   for (const message of messages) {
     for (const part of asParts(message['parts'])) {
@@ -749,6 +786,9 @@ function seedKnownToolCalls(
       const type = record['type'];
       const toolCallId = record['toolCallId'];
       if (typeof type !== 'string' || typeof toolCallId !== 'string') continue;
+
+      const state = record['state'];
+      if (typeof state === 'string' && TERMINAL_TOOL_STATES.has(state)) continue;
 
       let tool: string | undefined;
       if (type === 'dynamic-tool') {
@@ -760,10 +800,11 @@ function seedKnownToolCalls(
       if (tool === undefined) continue;
 
       known.set(toolCallId, { tool, input: record['input'] ?? null });
+      seededIds.add(toolCallId);
     }
   }
 
-  return known;
+  return { known, seededIds };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
