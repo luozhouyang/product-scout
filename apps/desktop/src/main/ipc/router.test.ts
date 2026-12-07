@@ -10,6 +10,7 @@ import { AppError } from '@product-intelligence/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';
+import { createReportsIpcHandlers } from './handlers/reports';
 import { createResearchIpcHandlers } from './handlers/research';
 import {
   IPC_ERROR_PREFIX,
@@ -387,6 +388,27 @@ describe('registerIpcHandlers', () => {
       }),
     ).resolves.toMatchObject({ id: 'step-1', status: 'pending' });
     expect(rerunStep).toHaveBeenCalledWith('task-1', 'step-1');
+  });
+
+  it('registers reports.export with validation and structured errors', async () => {
+    const reports = createReportsIpcHandlers({
+      research: { findReport: () => undefined },
+      appPaths: { reports: '/tmp/product-intelligence-reports' },
+    });
+
+    const ipcMain = fakeIpcMain();
+    registerIpcHandlers(ipcMain, { reports }, { rendererRoot: RENDERER_ROOT });
+
+    await expect(
+      ipcMain.invoke('reports.export', FILE_EVENT, { nonsense: true }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    await expect(
+      ipcMain.invoke('reports.export', FILE_EVENT, { reportId: 'report-1', format: 'markdown' }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      context: { reason: 'not_found', reportId: 'report-1' },
+    });
   });
 
   it('is idempotent and replaces the previous handlers', async () => {

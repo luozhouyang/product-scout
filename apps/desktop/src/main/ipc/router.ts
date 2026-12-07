@@ -357,11 +357,9 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
 
   if (services.reports !== undefined) {
     const reports = services.reports;
-    for (const [channel, handler] of Object.entries(reports)) {
-      if (channel in handlers) {
-        handlers[channel as IpcChannel] = async (_event, input) => handler(input as never);
-      }
-    }
+    handlers['reports.export'] = fromMap('reports.export', (input) =>
+      reports['reports.export'](input),
+    );
   }
 
   return handlers;
