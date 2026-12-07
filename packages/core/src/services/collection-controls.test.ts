@@ -173,7 +173,9 @@ describe('CollectionService controls', () => {
     await service.whenIdle(task.id);
 
     expect(sendTask).toHaveBeenCalledTimes(1);
-    expect(sendTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: `${task.id}::temu` }));
+    expect(sendTask).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: `${task.id}::temu`, rerun: true }),
+    );
     expect(service.status(task.id)?.status).toBe('completed');
     expect(
       service.steps(task.id).find((step) => step.name === 'collect_marketplace:etsy'),

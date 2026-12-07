@@ -60,6 +60,29 @@ describe('Scheduler', () => {
     expect(scheduler.activeTask).toBe('second');
   });
 
+  it('serializes concurrent kicks so only one task starts', async () => {
+    await store.put(task('first', '2026-12-07T00:00:00.000Z'));
+    await store.put(task('second', '2026-12-07T00:00:01.000Z'));
+
+    const started: string[] = [];
+    const scheduler = new Scheduler({
+      store,
+      alarms,
+      startTask: async (next) => {
+        started.push(next.taskId);
+        await store.update(next.taskId, { status: 'running' });
+      },
+    });
+
+    await Promise.all([scheduler.kick(), scheduler.kick()]);
+
+    expect(started).toEqual(['first']);
+    expect(scheduler.activeTask).toBe('first');
+
+    await scheduler.release('first');
+    expect(started).toEqual(['first', 'second']);
+  });
+
   it('enforces a conservative tab budget', () => {
     const scheduler = new Scheduler({ store, alarms, maxTabs: 1 });
 

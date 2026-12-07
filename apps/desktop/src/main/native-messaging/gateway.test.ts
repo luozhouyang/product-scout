@@ -181,6 +181,81 @@ describe('ExtensionGateway', () => {
     expect(events.at(-1)).toEqual({ type: 'task.failed', taskId, error: 'captcha required' });
   });
 
+  it('forwards errorCode and keeps anti-bot failures non-retryable', async () => {
+    const sent: MessageEnvelope[] = [];
+    const events: CollectionEvent[] = [];
+    const gateway = new ExtensionGateway({
+      send: (message) => {
+        sent.push(message);
+      },
+      acceptTimeoutMs: 200,
+    });
+    gateways.push(gateway);
+    gateway.onEvent((event) => events.push(event));
+
+    const pending = gateway.sendTask({
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=wallet',
+      rerun: true,
+    });
+    expect(sent[0]?.payload).toMatchObject({ rerun: true });
+    const taskId = (sent[0]!.payload as { taskId: string }).taskId;
+
+    gateway.handleEnvelope(makeEnvelope('event-1', 'task.accepted', { taskId }));
+    gateway.handleEnvelope(
+      makeEnvelope('event-2', 'task.failed', {
+        taskId,
+        error: 'rate limited',
+        errorCode: 'RATE_LIMITED',
+      }),
+    );
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      retryable: false,
+      message: 'rate limited',
+    });
+    expect(events.at(-1)).toMatchObject({
+      type: 'task.failed',
+      taskId,
+      errorCode: 'RATE_LIMITED',
+    });
+  });
+
+  it('treats captcha and forbidden codes as non-retryable extraction failures', async () => {
+    for (const errorCode of ['CAPTCHA', 'FORBIDDEN', 'BLOCKED']) {
+      const sent: MessageEnvelope[] = [];
+      const gateway = new ExtensionGateway({
+        send: (message) => {
+          sent.push(message);
+        },
+        acceptTimeoutMs: 200,
+      });
+      gateways.push(gateway);
+
+      const pending = gateway.sendTask({
+        platform: 'etsy',
+        action: 'search',
+        url: 'https://www.etsy.com/search?q=wallet',
+      });
+      const taskId = (sent[0]!.payload as { taskId: string }).taskId;
+      gateway.handleEnvelope(makeEnvelope('event-1', 'task.accepted', { taskId }));
+      gateway.handleEnvelope(
+        makeEnvelope('event-2', 'task.failed', {
+          taskId,
+          error: 'blocked',
+          errorCode,
+        }),
+      );
+
+      await expect(pending).rejects.toMatchObject({
+        code: 'EXTRACTION_FAILED',
+        retryable: false,
+      });
+    }
+  });
+
   it('rejects accepted tasks when the native host disconnects', async () => {
     const sent: MessageEnvelope[] = [];
     const gateway = new ExtensionGateway({

@@ -25,6 +25,8 @@ export const CollectionEventSchema = z.discriminatedUnion('type', [
     type: z.literal('task.failed'),
     taskId: IdSchema,
     error: z.string().min(1),
+    /** Stable extension error classification (e.g. RATE_LIMITED, FORBIDDEN). */
+    errorCode: z.string().min(1).optional(),
   }),
 ]);
 

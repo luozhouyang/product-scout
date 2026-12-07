@@ -354,6 +354,41 @@ describe('registerIpcHandlers', () => {
     ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
   });
 
+  it('registers and invokes research.rerunStep through ipcMain', async () => {
+    const rerunStep = vi.fn(() => ({
+      id: 'step-1',
+      taskId: 'task-1',
+      name: 'collect_marketplace:etsy',
+      status: 'pending' as const,
+      retryCount: 1,
+    }));
+    const research = {
+      create: vi.fn(),
+      list: vi.fn(() => []),
+      get: vi.fn(),
+      start: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      cancel: vi.fn(),
+      rerunStep,
+    } as unknown as ResearchService;
+
+    const ipcMain = fakeIpcMain();
+    registerIpcHandlers(
+      ipcMain,
+      { research: createResearchIpcHandlers(research) },
+      { rendererRoot: RENDERER_ROOT },
+    );
+
+    await expect(
+      ipcMain.invoke('research.rerunStep', FILE_EVENT, {
+        taskId: 'task-1',
+        stepId: 'step-1',
+      }),
+    ).resolves.toMatchObject({ id: 'step-1', status: 'pending' });
+    expect(rerunStep).toHaveBeenCalledWith('task-1', 'step-1');
+  });
+
   it('is idempotent and replaces the previous handlers', async () => {
     const ipcMain = fakeIpcMain();
     const first = { app: { getInfo: () => APP_INFO } };

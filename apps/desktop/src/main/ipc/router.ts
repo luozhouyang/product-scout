@@ -348,6 +348,9 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['research.cancel'] = fromMap('research.cancel', (input) =>
       research['research.cancel'](input),
     );
+    handlers['research.rerunStep'] = fromMap('research.rerunStep', (input) =>
+      research['research.rerunStep'](input),
+    );
   }
 
   return handlers;

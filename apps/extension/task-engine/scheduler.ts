@@ -57,6 +57,8 @@ export class Scheduler {
   private readonly maxTabs: number;
   private activeTaskId: string | null = null;
   private reservedTabs = 0;
+  /** Serializes overlapping kicks so two callers cannot both claim the slot. */
+  private kickQueue: Promise<void> = Promise.resolve();
 
   constructor(options: SchedulerOptions) {
     this.store = options.store;
@@ -139,8 +141,26 @@ export class Scheduler {
     }
   }
 
-  /** Starts the next accepted task when the browser is idle. */
-  async kick(): Promise<TaskRecord | undefined> {
+  /**
+   * Starts the next accepted task when the browser is idle.
+   *
+   * Kicks are serialized: concurrent callers (bootstrap, a `collect.task`
+   * envelope and the recovery alarm can all race) queue behind one another, so
+   * the slot check and `nextAccepted()` can never be interleaved.
+   */
+  kick(): Promise<TaskRecord | undefined> {
+    const run = this.kickQueue.then(
+      () => this.kickOnce(),
+      () => this.kickOnce(),
+    );
+    this.kickQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async kickOnce(): Promise<TaskRecord | undefined> {
     if (this.activeTaskId !== null || this.startTask === undefined) {
       return undefined;
     }
@@ -162,9 +182,10 @@ export class Scheduler {
 
   /** Releases the active slot after a task finishes, then starts the next. */
   async release(taskId: string): Promise<void> {
-    if (this.activeTaskId === taskId) {
-      this.activeTaskId = null;
+    if (this.activeTaskId !== taskId) {
+      return;
     }
+    this.activeTaskId = null;
     await this.kick();
   }
 

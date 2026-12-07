@@ -4,7 +4,7 @@ import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
-import { parsePageCheckpoint } from './checkpoints';
+import { CheckpointManager, isDoneCheckpoint, parsePageCheckpoint } from './checkpoints';
 import { TaskDispatcher, taskCompletedEnvelope, taskFailedEnvelope } from './dispatcher';
 
 const NOW = '2026-12-07T00:00:00.000Z';
@@ -15,6 +15,7 @@ let changes: TaskRecord[];
 
 beforeEach(async () => {
   store = await TaskStore.open('dispatcher-test');
+  await store.clear();
   changes = [];
   dispatcher = new TaskDispatcher({
     store,
@@ -67,7 +68,14 @@ describe('TaskDispatcher', () => {
     await dispatcher.recordProgress('rerun-1', { recordsCollected: 9, resultCount: 3 });
     await dispatcher.completeOnce('rerun-1');
 
-    const rerun = await dispatcher.accept(input('rerun-1'));
+    const duplicate = await dispatcher.accept(input('rerun-1'));
+    expect(duplicate).toMatchObject({ taskId: 'rerun-1', status: 'completed' });
+    expect(await store.get('rerun-1')).toMatchObject({
+      status: 'completed',
+      recordsCollected: 9,
+    });
+
+    const rerun = await dispatcher.accept({ ...input('rerun-1'), rerun: true });
     expect(rerun).toMatchObject({
       taskId: 'rerun-1',
       status: 'accepted',
@@ -175,8 +183,12 @@ describe('TaskDispatcher', () => {
     const runner = new TaskDispatcher({ store, now: () => NOW, extract });
     await runner.resume('resume-1');
 
-    expect(extract).toHaveBeenCalledWith(expect.objectContaining({ checkpoint: 'page:3' }));
-    expect(await store.get('resume-1')).toMatchObject({ status: 'completed' });
+    expect(extract).toHaveBeenCalledWith(
+      expect.objectContaining({ checkpoint: 'page:3', pageIndex: 3 }),
+    );
+    const finished = await store.get('resume-1');
+    expect(finished).toMatchObject({ status: 'completed' });
+    expect(isDoneCheckpoint(finished?.checkpoint)).toBe(true);
   });
 
   it('stops on rate limit and persists the error code without retrying', async () => {
@@ -249,7 +261,10 @@ describe('TaskDispatcher', () => {
       recordsCollected: 2,
       resultCount: 2,
     });
-    expect((await checkpoints.get('page-1'))?.pageIndex).toBe(2);
+    const checkpoint = await checkpoints.get('page-1');
+    expect(checkpoint?.pageIndex).toBe(1);
+    expect(checkpoint?.cursor).toBe('page:1:done');
+    expect(isDoneCheckpoint((await store.get('page-1'))?.checkpoint)).toBe(true);
     expect(await results.listByTask('page-1')).toHaveLength(2);
   });
 
@@ -321,6 +336,209 @@ describe('TaskDispatcher', () => {
     expect(await results.listByTask('pause-1')).toHaveLength(1);
   });
 
+  it('completes on resume after a last-page pause without extracting an extra page', async () => {
+    const results = await ResultStore.open('dispatcher-test');
+    const checkpoints = await CheckpointStore.open('dispatcher-test');
+    await store.put({
+      taskId: 'last-pause',
+      status: 'accepted',
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=art',
+      recordsCollected: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+
+    let runner: TaskDispatcher | undefined;
+    const extract = vi.fn(async () => {
+      await runner?.pause('last-pause');
+      return { records: [{ externalId: 'a' }], warnings: [] };
+    });
+    runner = new TaskDispatcher({ store, results, checkpoints, now: () => NOW, extract });
+
+    await runner.run('last-pause');
+
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(await store.get('last-pause')).toMatchObject({ status: 'paused' });
+    expect((await checkpoints.get('last-pause'))?.cursor).toBe('page:0:done');
+
+    await runner.resume('last-pause');
+
+    // The done decision was committed with the page, so resume completes
+    // without inventing page:1.
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(await store.get('last-pause')).toMatchObject({
+      status: 'completed',
+      recordsCollected: 1,
+    });
+  });
+
+  it('continues from a persisted decision and preserves an opaque cursor', async () => {
+    const results = await ResultStore.open('dispatcher-test');
+    const checkpoints = await CheckpointStore.open('dispatcher-test');
+    await store.put({
+      taskId: 'opaque-1',
+      status: 'accepted',
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=art',
+      checkpoint: 'page:0',
+      recordsCollected: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+
+    const manager = new CheckpointManager(checkpoints, () => NOW);
+    await manager.beginPage('opaque-1', 0, { cursor: 'page:0' });
+    await manager.saveDecision(
+      'opaque-1',
+      0,
+      { pageIndex: 0, done: false, nextCheckpoint: 'opaque-token-1' },
+      { cursor: 'page:0' },
+    );
+    await results.ingest({
+      taskId: 'opaque-1',
+      platform: 'etsy',
+      pageUrl: 'https://www.etsy.com/search?q=art',
+      records: [{ externalId: 'a' }],
+      extractedAt: NOW,
+      pageIndex: 0,
+      chunkIndex: 0,
+      warnings: [],
+      checkpoint: 'opaque-token-1',
+    });
+
+    const extract = vi.fn().mockResolvedValue({
+      records: [{ externalId: 'b' }],
+      warnings: [],
+      nextCheckpoint: 'page:1',
+    });
+    const runner = new TaskDispatcher({
+      store,
+      results,
+      checkpoints,
+      now: () => NOW,
+      extract,
+    });
+
+    await runner.run('opaque-1');
+
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(extract).toHaveBeenCalledWith(
+      expect.objectContaining({ pageIndex: 1, checkpoint: 'opaque-token-1' }),
+    );
+    expect(await store.get('opaque-1')).toMatchObject({
+      status: 'completed',
+      recordsCollected: 2,
+      resultCount: 2,
+    });
+    expect((await checkpoints.get('opaque-1'))?.cursor).toBe('page:1:done');
+  });
+
+  it('re-extracts an unresolved page but keeps one chunk row after a crash', async () => {
+    const results = await ResultStore.open('dispatcher-test');
+    const checkpoints = await CheckpointStore.open('dispatcher-test');
+    await store.put({
+      taskId: 'replay-1',
+      status: 'accepted',
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=art',
+      checkpoint: 'page:0',
+      recordsCollected: 1,
+      resultCount: 1,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const manager = new CheckpointManager(checkpoints, () => NOW);
+    await manager.beginPage('replay-1', 0, { cursor: 'page:0' });
+    await results.ingest({
+      taskId: 'replay-1',
+      platform: 'etsy',
+      pageUrl: 'https://www.etsy.com/search?q=art',
+      records: [{ externalId: 'a' }],
+      extractedAt: NOW,
+      pageIndex: 0,
+      chunkIndex: 0,
+      warnings: [],
+    });
+
+    const extract = vi.fn().mockResolvedValue({
+      records: [{ externalId: 'a' }],
+      warnings: [],
+    });
+    const runner = new TaskDispatcher({
+      store,
+      results,
+      checkpoints,
+      now: () => NOW,
+      extract,
+    });
+
+    await runner.run('replay-1');
+
+    // The chunk was written before the decision, so this is the crash window:
+    // the same page is re-extracted and deduped by its deterministic chunk id.
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(extract).toHaveBeenCalledWith(expect.objectContaining({ pageIndex: 0 }));
+    expect(await results.listByTask('replay-1')).toHaveLength(1);
+    expect(await store.get('replay-1')).toMatchObject({
+      status: 'completed',
+      recordsCollected: 1,
+      resultCount: 1,
+    });
+    expect(isDoneCheckpoint((await store.get('replay-1'))?.checkpoint)).toBe(true);
+  });
+
+  it('honours an explicit non-retryable flag', async () => {
+    await store.put({
+      taskId: 'flag-1',
+      status: 'running',
+      recordsCollected: 0,
+      updatedAt: NOW,
+    });
+    const extract = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('internal exploded'), { code: 'INTERNAL_ERROR', retryable: false }),
+      );
+    const runner = new TaskDispatcher({ store, now: () => NOW, extract });
+
+    await runner.run('flag-1');
+
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(await store.get('flag-1')).toMatchObject({
+      status: 'failed',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  });
+
+  it('rejects multi-chunk pages explicitly instead of dropping chunks', async () => {
+    await store.put({
+      taskId: 'multi-1',
+      status: 'accepted',
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=art',
+      recordsCollected: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const extract = vi.fn().mockResolvedValue({
+      records: [{ externalId: 'a' }],
+      warnings: [],
+      chunkIndex: 1,
+      totalChunks: 2,
+    });
+    const runner = new TaskDispatcher({ store, now: () => NOW, extract });
+
+    await runner.run('multi-1');
+
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(await store.get('multi-1')).toMatchObject({ status: 'failed' });
+  });
+
   it('stops after cancel without deleting collected results', async () => {
     const results = await ResultStore.open('dispatcher-test');
     await store.put({
@@ -374,7 +592,7 @@ describe('TaskDispatcher', () => {
     expect(await store.get('max-1')).toMatchObject({ status: 'completed', recordsCollected: 1 });
   });
 
-  it('never runs more than the configured number of pages in one pass', async () => {
+  it('never runs beyond the configured per-task page cap', async () => {
     await store.put({
       taskId: 'cap-1',
       status: 'accepted',
@@ -400,7 +618,10 @@ describe('TaskDispatcher', () => {
     await runner.run('cap-1');
 
     expect(extract).toHaveBeenCalledTimes(3);
-    expect(parsePageCheckpoint((await store.get('cap-1'))?.checkpoint)).toBe(3);
+    const finished = await store.get('cap-1');
+    expect(parsePageCheckpoint(finished?.checkpoint)).toBeUndefined();
+    expect(isDoneCheckpoint(finished?.checkpoint)).toBe(true);
+    expect(finished?.checkpoint).toBe('page:2:done');
   });
 
   it('lets only one concurrent terminal transition win', async () => {

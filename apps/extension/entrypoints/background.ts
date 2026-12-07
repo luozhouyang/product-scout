@@ -19,7 +19,7 @@ import {
 import { OutboundMessenger } from '../messaging/outbound';
 import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
-import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
+import { ResultStore } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
 import {
   TaskDispatcher,
@@ -27,14 +27,20 @@ import {
   type ExtractPageInput,
   type ExtractPageResult,
 } from '../task-engine/dispatcher';
+import { isSameNavigationTarget, toPageResult } from '../task-engine/page-runtime';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
 import { Scheduler } from '../task-engine/scheduler';
+import { shouldCloseTaskTab } from '../task-engine/tab-scope';
 import { TabManager } from '../task-engine/tab-manager';
+import { terminalEnvelopeTasks } from '../task-engine/terminal-replay';
 
 /** Content-script message that asks the page runtime for one extraction pass. */
 export const COLLECT_PAGE_MESSAGE = 'pi.collect';
 
 const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled']);
+
+/** Gives a reload/navigation time to discard the previous content script. */
+const TAB_NAVIGATION_SETTLE_MS = 150;
 
 /**
  * Background service worker.
@@ -55,6 +61,7 @@ class ExtensionRuntime {
   private readonly announcedTasks = new Set<string>();
   private readonly announcedTerminal = new Set<string>();
   private activeTabId: number | null = null;
+  private activeTabTaskId: string | null = null;
   private connection: NativeClientStatus = { status: 'disconnected' };
   private started: Promise<void> | null = null;
   private initialized = false;
@@ -91,7 +98,9 @@ class ExtensionRuntime {
           return { ok: true, state: await this.snapshot() };
         case 'task.cancel':
           await this.dispatcher.cancel(request.taskId);
-          await this.closeActiveTab();
+          // Only the task that owns the active tab may close it. Cancelling a
+          // queued/paused sibling must not abort the running collection.
+          await this.closeActiveTab(request.taskId);
           return { ok: true, state: await this.snapshot() };
         case 'native.reconnect':
           await this.reconnect();
@@ -174,6 +183,9 @@ class ExtensionRuntime {
 
     this.bindNative();
     await this.nativeClient?.connect();
+    // A worker that died after persisting a terminal state but before its
+    // envelope left the outbox heals here; the desktop ignores duplicates.
+    await this.replayTerminalEnvelopes();
 
     this.initialized = true;
     await this.publish();
@@ -203,6 +215,23 @@ class ExtensionRuntime {
     await this.nativeClient?.connect();
     await this.publish();
     await this.replayPersistedResults();
+    await this.replayTerminalEnvelopes();
+  }
+
+  /**
+   * Re-emits terminal envelopes after a reconnect/worker restart. The desktop
+   * handles duplicates idempotently, and this is what stops a task that
+   * finished just before a crash from being re-collected as a duplicate
+   * `collect.task`.
+   */
+  private async replayTerminalEnvelopes(): Promise<void> {
+    for (const task of terminalEnvelopeTasks(await this.store.list())) {
+      if (task.status === 'completed') {
+        this.nativeClient?.send(taskCompletedEnvelope(task));
+      } else {
+        this.messenger?.taskFailed(task, task.error ?? 'Collection failed');
+      }
+    }
   }
 
   /**
@@ -253,9 +282,15 @@ class ExtensionRuntime {
     this.messenger.taskProgress(task);
   }
 
-  /** Emits exactly one terminal envelope per completed/failed task pass. */
-  private announceTerminal(task: TaskRecord, status: 'completed' | 'failed'): void {
-    if (this.announcedTerminal.has(task.taskId)) {
+  /**
+   * Emits exactly one terminal envelope per completed/failed task pass.
+   *
+   * `force` is used when a duplicate `collect.task` arrives: a fresh desktop
+   * gateway promise needs its acknowledgement even if the original envelope
+   * was already emitted in this worker lifetime.
+   */
+  private announceTerminal(task: TaskRecord, status: 'completed' | 'failed', force = false): void {
+    if (!force && this.announcedTerminal.has(task.taskId)) {
       return;
     }
     this.announcedTerminal.add(task.taskId);
@@ -290,34 +325,62 @@ class ExtensionRuntime {
       .finally(async () => {
         const latest = await this.store.get(task.taskId);
         if (latest === undefined || TERMINAL_TASK_STATUSES.has(latest.status)) {
-          await this.closeActiveTab();
+          await this.closeActiveTab(task.taskId);
         }
         await this.scheduler.release(task.taskId);
       });
   }
 
-  /** Returns a ready, owned tab for one extraction pass. */
-  private async ensureCollectionTab(url: string): Promise<number> {
-    if (this.activeTabId !== null && this.tabs.ownsTab(this.activeTabId)) {
-      const tabId = this.activeTabId;
-      let currentUrl: string | undefined;
-      try {
-        const tab = (await browser.tabs.get(tabId)) as { url?: string };
-        currentUrl = tab.url;
-      } catch {
-        currentUrl = undefined;
-      }
+  private sleep(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, milliseconds);
+    });
+  }
 
-      if (currentUrl !== undefined) {
-        if (url.length > 0 && currentUrl !== url) {
-          await browser.tabs.update(tabId, { url });
+  /**
+   * Returns a tab that is owned by this task.
+   *
+   * A tab is keyed by task, so a new task never inherits a tab parked on the
+   * previous task's last page. The first page of every pass is reloaded even
+   * when the URL matches, because the content runtime may have paginated
+   * in-place and the resumed page must start from a clean document.
+   */
+  private async ensureCollectionTab(
+    taskId: string,
+    url: string,
+    firstPage: boolean,
+  ): Promise<number> {
+    if (this.activeTabId !== null) {
+      if (this.activeTabTaskId !== taskId) {
+        await this.closeActiveTab();
+      } else if (!this.tabs.ownsTab(this.activeTabId)) {
+        this.activeTabId = null;
+        this.activeTabTaskId = null;
+        this.scheduler.releaseTab();
+      } else {
+        const tabId = this.activeTabId;
+        let currentUrl: string | undefined;
+        try {
+          const tab = (await browser.tabs.get(tabId)) as { url?: string };
+          currentUrl = tab.url;
+        } catch {
+          currentUrl = undefined;
         }
-        return tabId;
-      }
 
-      // The user closed the tab while the worker was suspended.
-      this.activeTabId = null;
-      this.scheduler.releaseTab();
+        if (currentUrl !== undefined) {
+          const navigate = firstPage || (url.length > 0 && currentUrl !== url);
+          if (navigate) {
+            await browser.tabs.update(tabId, { url });
+            await this.sleep(TAB_NAVIGATION_SETTLE_MS);
+          }
+          return tabId;
+        }
+
+        // The user closed the tab while the worker was suspended.
+        this.activeTabId = null;
+        this.activeTabTaskId = null;
+        this.scheduler.releaseTab();
+      }
     }
 
     if (!this.scheduler.reserveTab()) {
@@ -330,6 +393,8 @@ class ExtensionRuntime {
     try {
       const tabId = await this.tabs.openTaskTab(url);
       this.activeTabId = tabId;
+      this.activeTabTaskId = taskId;
+      await this.sleep(TAB_NAVIGATION_SETTLE_MS);
       return tabId;
     } catch (error) {
       this.scheduler.releaseTab();
@@ -346,9 +411,20 @@ class ExtensionRuntime {
       });
     }
 
-    const tabId = await this.ensureCollectionTab(input.url);
+    const tabId = await this.ensureCollectionTab(input.taskId, input.url, input.firstPage === true);
     await this.tabs.focusTaskTab(tabId);
-    await this.tabs.waitForContentReady(tabId);
+    const ready = await this.tabs.waitForContentReady(tabId);
+
+    if (!isSameNavigationTarget(input.url, ready.url)) {
+      throw new AppError(
+        'BROWSER_DISCONNECTED',
+        `The collection tab is on ${ready.url} instead of ${input.url}`,
+        {
+          retryable: true,
+          context: { expectedUrl: input.url, actualUrl: ready.url, pageIndex: input.pageIndex },
+        },
+      );
+    }
 
     const response: unknown = await browser.tabs.sendMessage(tabId, {
       type: COLLECT_PAGE_MESSAGE,
@@ -362,18 +438,43 @@ class ExtensionRuntime {
       ...(input.maxItems === undefined ? {} : { maxItems: input.maxItems }),
     });
 
-    return toPageResult(response, input);
+    const result = toPageResult(response, input);
+    if (!isSameNavigationTarget(input.url, result.pageUrl ?? ready.url)) {
+      throw new AppError(
+        'BROWSER_DISCONNECTED',
+        `The page reported ${result.pageUrl ?? ready.url} instead of ${input.url}`,
+        {
+          retryable: true,
+          context: {
+            expectedUrl: input.url,
+            actualUrl: result.pageUrl ?? ready.url,
+            pageIndex: input.pageIndex,
+          },
+        },
+      );
+    }
+    return result;
   }
 
-  /** Closes the task tab and returns its slot to the scheduler. */
-  private async closeActiveTab(): Promise<void> {
-    const tabId = this.activeTabId;
-    if (tabId === null) {
-      await this.tabs.closeAllTaskTabs();
+  /**
+   * Closes the tab owned by `taskId` (or the active tab when omitted) and
+   * returns its slot to the scheduler.
+   */
+  private async closeActiveTab(taskId?: string): Promise<void> {
+    if (!shouldCloseTaskTab(this.activeTabTaskId, taskId)) {
       return;
     }
 
+    const tabId = this.activeTabId;
     this.activeTabId = null;
+    this.activeTabTaskId = null;
+    if (tabId === null) {
+      if (taskId === undefined) {
+        await this.tabs.closeAllTaskTabs();
+      }
+      return;
+    }
+
     this.scheduler.releaseTab();
     await this.tabs.closeTaskTab(tabId);
     await this.tabs.closeAllTaskTabs();
@@ -388,7 +489,19 @@ class ExtensionRuntime {
             console.error('[background] dropped collect.task with an invalid payload');
             return;
           }
-          await this.dispatcher.accept(payload.data);
+          const rerun =
+            typeof envelope.payload === 'object' &&
+            envelope.payload !== null &&
+            (envelope.payload as Record<string, unknown>)['rerun'] === true;
+          const accepted = await this.dispatcher.accept(
+            rerun ? { ...payload.data, rerun: true } : payload.data,
+          );
+          if (accepted.status === 'completed' || accepted.status === 'failed') {
+            // A duplicate collect.task for a finished task must settle the
+            // gateway without re-collecting anything.
+            this.announceTerminal(accepted, accepted.status, true);
+            break;
+          }
           await this.scheduler.kick();
           break;
         }
@@ -402,6 +515,9 @@ class ExtensionRuntime {
         case 'collect.resume': {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
+            // Any desktop-supplied checkpoint is deliberately ignored: the
+            // extension commits a checkpoint before/after every page, so its
+            // stored cursor is authoritative and newer than the desktop's copy.
             await this.dispatcher.resume(taskId, { execute: false });
             await this.scheduler.kick();
           }
@@ -411,14 +527,13 @@ class ExtensionRuntime {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
             await this.dispatcher.cancel(taskId);
-            await this.closeActiveTab();
+            await this.closeActiveTab(taskId);
           }
           break;
         }
         case 'collect.result':
-          // Results flow extension → desktop. Ingest is driven by the
-          // collection runner (Task 2.x) through `ingestResult`, never by an
-          // inbound host message.
+          // Results flow extension → desktop. Ingestion is driven by the
+          // checkpointed runner, never by an inbound host message.
           console.warn('[background] ignored inbound collect.result; results are outbound-only');
           return;
         default:
@@ -434,35 +549,6 @@ class ExtensionRuntime {
       };
       await this.publish();
     }
-  }
-
-  /**
-   * Idempotent ingestion entry point for the collection runner.
-   *
-   * Persists the chunk (deterministic id), recomputes task counters in the same
-   * transaction, updates the checkpoint, and only then emits the result and
-   * progress envelopes.
-   */
-  async ingestResult(input: ResultInput): Promise<IngestResult> {
-    await this.start();
-    const outcome = await this.results.ingest(input);
-
-    if (input.pageIndex !== undefined || input.checkpoint !== undefined) {
-      await this.checkpoints.save({
-        taskId: input.taskId,
-        updatedAt: new Date().toISOString(),
-        url: input.pageUrl,
-        ...(input.pageIndex === undefined ? {} : { pageIndex: input.pageIndex }),
-        ...(input.checkpoint === undefined ? {} : { cursor: input.checkpoint }),
-      });
-    }
-
-    this.messenger?.collectResult(outcome.record);
-    if (outcome.task !== undefined) {
-      this.messenger?.taskProgress(outcome.task);
-    }
-    await this.publish();
-    return outcome;
   }
 
   /**
@@ -535,72 +621,6 @@ class ExtensionRuntime {
     }
     broadcastState(await this.snapshot());
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-/**
- * Converts the content script's extraction reply into the runner contract.
- *
- * The content runtime may return the adapter's `ExtractionResult` directly
- * (`{ data, warnings, sourceUrl }`) or wrap it as `{ result: ... }`; both are
- * accepted so the background stays independent of adapter internals.
- */
-function toPageResult(value: unknown, input: ExtractPageInput): ExtractPageResult {
-  const record = asRecord(value);
-  const nested = asRecord(record?.['result']) ?? asRecord(record?.['extraction']) ?? record;
-  if (nested === undefined) {
-    throw new AppError(
-      'EXTRACTION_FAILED',
-      'The content script returned no extraction result for the page',
-      { retryable: true, context: { pageIndex: input.pageIndex, url: input.url } },
-    );
-  }
-
-  const records = Array.isArray(nested['records'])
-    ? nested['records']
-    : Array.isArray(nested['data'])
-      ? nested['data']
-      : undefined;
-  if (records === undefined) {
-    throw new AppError(
-      'EXTRACTION_FAILED',
-      'The content script extraction result did not include a records array',
-      { retryable: true, context: { pageIndex: input.pageIndex, url: input.url } },
-    );
-  }
-
-  const warnings = Array.isArray(nested['warnings'])
-    ? nested['warnings'].filter((warning): warning is string => typeof warning === 'string')
-    : [];
-  const nextCheckpoint =
-    typeof nested['nextCheckpoint'] === 'string' ? nested['nextCheckpoint'] : undefined;
-  const nextUrl = typeof nested['nextUrl'] === 'string' ? nested['nextUrl'] : undefined;
-  const pageUrl =
-    typeof nested['sourceUrl'] === 'string'
-      ? nested['sourceUrl']
-      : typeof nested['pageUrl'] === 'string'
-        ? nested['pageUrl']
-        : input.url;
-  const extractedAt = typeof nested['extractedAt'] === 'string' ? nested['extractedAt'] : undefined;
-  const totalChunks = typeof nested['totalChunks'] === 'number' ? nested['totalChunks'] : undefined;
-  const chunkIndex = typeof nested['chunkIndex'] === 'number' ? nested['chunkIndex'] : undefined;
-
-  return {
-    records,
-    warnings,
-    pageUrl,
-    ...(nextCheckpoint === undefined ? {} : { nextCheckpoint }),
-    ...(nextUrl === undefined ? {} : { nextUrl }),
-    ...(extractedAt === undefined ? {} : { extractedAt }),
-    ...(totalChunks === undefined ? {} : { totalChunks }),
-    ...(chunkIndex === undefined ? {} : { chunkIndex }),
-    ...(nested['done'] === true ? { done: true } : {}),
-  };
 }
 
 function readTaskId(envelope: MessageEnvelope): string | undefined {

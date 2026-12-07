@@ -69,6 +69,8 @@ export interface CollectionTransportRequest {
   url: string;
   maxItems?: number;
   checkpoint?: string;
+  /** Set only by `rerunStep`; terminal extension tasks reject unmarked re-accepts. */
+  rerun?: boolean;
 }
 
 export interface CollectionTransportResult {
@@ -462,6 +464,9 @@ export class CollectionService {
     });
     this.emitTaskUpdated(resumed);
     this.emitProgress(taskId, resumed.progress, 'Collection resumed from checkpoint');
+    // The extension's persisted cursor is authoritative and fresher than any
+    // desktop copy (it commits before/after every page), so no checkpoint is
+    // forced from here; `collect.resume` lets the extension continue from it.
     await this.sendControls(taskId, 'resume');
     this.ensureDispatch(taskId);
     return resumed;
@@ -893,6 +898,7 @@ export class CollectionService {
             action: 'search',
             query: task.input.goal,
             url: searchUrlFor(platform, task.input.goal),
+            ...(current.retryCount > 0 ? { rerun: true } : {}),
           });
         } catch (error) {
           this.failStep(taskId, current.id, error);

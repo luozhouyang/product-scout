@@ -22,6 +22,8 @@ export interface CollectTaskRequest {
   url: string;
   maxItems?: number;
   checkpoint?: string;
+  /** Explicitly re-run an extension task that already reached a terminal state. */
+  rerun?: boolean;
 }
 
 export interface CollectControlRequest {
@@ -63,8 +65,35 @@ interface PendingTask {
   reject: (error: unknown) => void;
 }
 
+/**
+ * Anti-bot failures must not be re-dispatched: retrying the same 429/403 or
+ * captcha page only deepens the block. The extension persists these codes and
+ * the desktop translates them into non-retryable AppErrors.
+ */
+const NON_RETRYABLE_EXTENSION_CODES: ReadonlySet<string> = new Set([
+  'RATE_LIMITED',
+  'FORBIDDEN',
+  'CAPTCHA',
+  'BLOCKED',
+]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function failureFromTaskFailed(
+  taskId: string,
+  error: string,
+  errorCode: string | undefined,
+): AppError {
+  const retryable = errorCode === undefined || !NON_RETRYABLE_EXTENSION_CODES.has(errorCode);
+  return new AppError(errorCode === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'EXTRACTION_FAILED', error, {
+    retryable,
+    context: {
+      taskId,
+      ...(errorCode === undefined ? {} : { extensionErrorCode: errorCode }),
+    },
+  });
 }
 
 /**
@@ -118,7 +147,7 @@ export class ExtensionGateway {
     }
 
     const taskId = request.taskId ?? randomUUID();
-    const payload: CollectTaskPayload = {
+    const payload: CollectTaskPayload & { rerun?: boolean } = {
       taskId,
       platform: request.platform,
       action: request.action,
@@ -133,8 +162,11 @@ export class ExtensionGateway {
     if (request.checkpoint !== undefined) {
       payload.checkpoint = request.checkpoint;
     }
+    if (request.rerun === true) {
+      payload.rerun = true;
+    }
 
-    const envelope: MessageEnvelope<CollectTaskPayload> = {
+    const envelope: MessageEnvelope<CollectTaskPayload & { rerun?: boolean }> = {
       id: this.#createId(),
       version: '1',
       type: 'collect.task',
@@ -268,10 +300,7 @@ export class ExtensionGateway {
         case 'task.failed': {
           this.#failTask(
             event.taskId,
-            new AppError('EXTRACTION_FAILED', event.error, {
-              retryable: true,
-              context: { taskId: event.taskId },
-            }),
+            failureFromTaskFailed(event.taskId, event.error, event.errorCode),
           );
           break;
         }

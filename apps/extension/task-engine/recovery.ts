@@ -2,7 +2,12 @@ import type { TaskRecord } from '../storage/db';
 import type { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskStore } from '../storage/task-store';
 
-import { CheckpointManager, encodePageCheckpoint, parsePageCheckpoint } from './checkpoints';
+import {
+  CheckpointManager,
+  encodeDoneCheckpoint,
+  encodePageCheckpoint,
+  parsePageCheckpoint,
+} from './checkpoints';
 
 export interface RecoverInterruptedTasksOptions {
   store: TaskStore;
@@ -42,30 +47,51 @@ export async function recoverInterruptedTasks(
         ? undefined
         : new CheckpointManager(options.checkpoints, now);
     const resume = await manager?.read(task.taskId, task.checkpoint);
+    const hadCheckpoint = task.checkpoint !== undefined || record !== undefined;
 
     const pageIndex =
       resume?.pageIndex ?? parsePageCheckpoint(task.checkpoint) ?? record?.pageIndex ?? 0;
-    const checkpoint =
-      resume?.cursor ?? task.checkpoint ?? record?.cursor ?? encodePageCheckpoint(pageIndex);
+    const checkpoint = resume?.done
+      ? encodeDoneCheckpoint(pageIndex)
+      : (resume?.cursor ??
+        task.checkpoint ??
+        record?.cursor ??
+        (hadCheckpoint ? encodePageCheckpoint(pageIndex) : undefined));
 
     const next: TaskRecord = {
       ...task,
       status: 'accepted',
-      updatedAt: now(),
+      // Keep the original queue timestamp: rewriting `updatedAt` to now would
+      // make the newest interrupted task jump ahead of older queued work.
+      updatedAt: task.updatedAt,
       ...(checkpoint === undefined ? {} : { checkpoint }),
     };
+    if (!hadCheckpoint) {
+      delete next.checkpoint;
+    }
     await options.store.put(next);
     recovered.push(next);
     resumePages[task.taskId] = pageIndex;
 
-    if (checkpoint !== undefined || record !== undefined) {
+    if (hadCheckpoint) {
       withCheckpoint.push(task.taskId);
     }
-    if (manager !== undefined && (checkpoint !== undefined || record !== undefined)) {
-      await manager.commitPage(task.taskId, pageIndex, {
-        cursor: checkpoint,
-        ...(record?.url === undefined ? {} : { url: record.url }),
-      });
+    if (manager !== undefined && hadCheckpoint && checkpoint !== undefined) {
+      const recordPage = record?.pageIndex ?? parsePageCheckpoint(record?.cursor);
+      if (resume?.done) {
+        if (record?.cursor !== checkpoint) {
+          await manager.commitDone(task.taskId, pageIndex, {
+            ...(record?.url === undefined ? {} : { url: record.url }),
+          });
+        }
+      } else if (record === undefined || pageIndex > (recordPage ?? 0)) {
+        // Do not rewrite an existing checkpoint: it may carry the page's
+        // pending pagination decision, which resume must still apply.
+        await manager.commitPage(task.taskId, pageIndex, {
+          cursor: checkpoint,
+          ...(record?.url === undefined ? {} : { url: record.url }),
+        });
+      }
     }
   }
 

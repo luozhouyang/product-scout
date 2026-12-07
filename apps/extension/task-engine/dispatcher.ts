@@ -3,14 +3,21 @@ import type {
   CollectPlatform,
   MessageEnvelope,
 } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
+import { AppError, newId } from '@product-intelligence/shared';
 
 import type { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord, TaskStatus } from '../storage/db';
 import type { IngestResult, ResultStore } from '../storage/result-store';
 import type { TaskStore } from '../storage/task-store';
 
-import { CheckpointManager, encodePageCheckpoint, parsePageCheckpoint } from './checkpoints';
+import {
+  CheckpointManager,
+  encodeDoneCheckpoint,
+  encodePageCheckpoint,
+  isDoneCheckpoint,
+  parsePageCheckpoint,
+  type PageDecision,
+} from './checkpoints';
 
 export interface AcceptTaskInput {
   /** Optional idempotency key supplied by the desktop host. */
@@ -22,6 +29,11 @@ export interface AcceptTaskInput {
   url: string;
   maxItems?: number | undefined;
   checkpoint?: string | undefined;
+  /**
+   * Explicit permission to restart a task that already reached a terminal
+   * state. Duplicate `collect.task` deliveries must never wipe a finished task.
+   */
+  rerun?: boolean | undefined;
 }
 
 /** One page handed to the platform extractor. */
@@ -35,6 +47,8 @@ export interface ExtractPageInput {
   checkpoint?: string | undefined;
   query?: string | undefined;
   maxItems?: number | undefined;
+  /** True for the first page of this pass; the tab must reload before extraction. */
+  firstPage?: boolean | undefined;
 }
 
 /** Extraction output for one page. `nextCheckpoint` ends pagination when absent. */
@@ -68,7 +82,11 @@ export interface TaskDispatcherOptions {
   checkpoints?: CheckpointStore;
   onResult?: (result: IngestResult) => void;
   sleep?: (milliseconds: number) => Promise<void>;
-  /** Defaults to 10 pages per pass. */
+  /**
+   * Maximum absolute page index per task (`pageIndex < maxPages`). Defaults to
+   * 10. This is a product cap, not a per-pass budget, so pause/resume cannot
+   * reset it.
+   */
   maxPages?: number;
   /** Total attempts per page, including the first. Defaults to 3 (2 retries). */
   maxAttempts?: number;
@@ -152,7 +170,19 @@ function errorReason(error: unknown): string | undefined {
 }
 
 function failureCode(error: unknown): string {
-  return errorCode(error) ?? 'EXTRACTION_FAILED';
+  const code = errorCode(error);
+  if (code !== undefined) {
+    return code;
+  }
+
+  const reason = errorReason(error);
+  if (reason === 'captcha' || reason === 'challenge') {
+    return 'CAPTCHA';
+  }
+  if (reason === 'access_denied') {
+    return 'FORBIDDEN';
+  }
+  return 'EXTRACTION_FAILED';
 }
 
 function isRetryable(error: unknown): boolean {
@@ -163,6 +193,14 @@ function isRetryable(error: unknown): boolean {
   const reason = errorReason(error);
   if (reason !== undefined && NON_RETRYABLE_REASONS.has(reason)) {
     return false;
+  }
+
+  // Honour an explicit flag unless an anti-bot code/reason already won above.
+  if (typeof error === 'object' && error !== null) {
+    const flag = (error as Record<string, unknown>)['retryable'];
+    if (flag === false) {
+      return false;
+    }
   }
   return true;
 }
@@ -209,13 +247,14 @@ export class TaskDispatcher {
     const taskId = input.taskId ?? newId();
     const existing = await this.store.get(taskId);
     if (existing !== undefined) {
-      if (!TERMINAL.has(existing.status)) {
+      if (!TERMINAL.has(existing.status) || input.rerun !== true) {
         return existing;
       }
 
-      // Re-accepting a terminal id is the explicit rerun path used by desktop
-      // `research.rerunStep`. Reset the task and drop its page rows so the new
-      // pass starts from page 0 instead of replaying stale chunks.
+      // A terminal id is restarted only with an explicit `rerun` flag from
+      // desktop `research.rerunStep`. Plain duplicate `collect.task` deliveries
+      // return the finished task unchanged so a lost envelope cannot re-scrape
+      // a completed collection.
       await this.results?.deleteByTask(taskId);
       await this.checkpoints?.delete(taskId);
       const {
@@ -419,11 +458,30 @@ export class TaskDispatcher {
       stored.reduce((total, record) => total + record.records.length, 0),
     );
     let resultCount = Math.max(initial.resultCount ?? 0, stored.length);
-    let pages = 0;
+    let firstPage = true;
     const visited = new Set<number>();
 
     try {
-      while (pages < this.maxPages) {
+      if (resume?.done === true || isDoneCheckpoint(initial.checkpoint)) {
+        await this.finishRunnable(taskId);
+        return;
+      }
+
+      for (;;) {
+        if (pageIndex >= this.maxPages) {
+          const lastPage = Math.max(0, pageIndex - 1);
+          await manager?.commitDone(taskId, lastPage, { url });
+          const progress = await this.recordProgress(taskId, {
+            recordsCollected: collected,
+            resultCount,
+            checkpoint: encodeDoneCheckpoint(lastPage),
+          });
+          if (progress !== undefined && STOPPED.has(progress.status)) {
+            return;
+          }
+          break;
+        }
+
         const current = await this.store.get(taskId);
         if (current === undefined || STOPPED.has(current.status)) {
           return;
@@ -435,31 +493,69 @@ export class TaskDispatcher {
           }
         }
         if (current.maxItems !== undefined && collected >= current.maxItems) {
+          await manager?.commitDone(taskId, Math.max(0, pageIndex - 1), { url });
+          const progress = await this.recordProgress(taskId, {
+            recordsCollected: collected,
+            resultCount,
+            checkpoint: encodeDoneCheckpoint(Math.max(0, pageIndex - 1)),
+          });
+          if (progress !== undefined && STOPPED.has(progress.status)) {
+            return;
+          }
           break;
         }
-
         if (visited.has(pageIndex)) {
           // A cursor that does not advance cannot be paginated safely.
           break;
         }
         visited.add(pageIndex);
 
-        // Replay safety: a page that was persisted before the checkpoint commit
-        // must not be extracted twice. Advance past it instead.
-        const existing = await this.results?.get(`${taskId}:${pageIndex}:0`);
-        if (existing !== undefined) {
-          const nextPage = pageIndex + 1;
-          await manager?.commitPage(taskId, nextPage, {
-            url,
-            cursor: encodePageCheckpoint(nextPage),
-          });
-          await this.recordProgress(taskId, {
-            recordsCollected: collected,
-            checkpoint: encodePageCheckpoint(nextPage),
-          });
-          pageIndex = nextPage;
-          cursor = encodePageCheckpoint(nextPage);
-          continue;
+        // A decision is written before its chunk. Applying it is therefore
+        // only safe once the page chunk exists; otherwise this is the crash
+        // window and the same page must be re-extracted (idempotently).
+        const persistedDecision =
+          manager === undefined ? undefined : (await manager.read(taskId)).decision;
+        if (
+          persistedDecision !== undefined &&
+          persistedDecision.pageIndex === pageIndex &&
+          this.results !== undefined &&
+          (await this.results.get(`${taskId}:${pageIndex}:0`)) !== undefined
+        ) {
+          if (persistedDecision.done) {
+            await manager?.commitDone(taskId, pageIndex, {
+              url: persistedDecision.pageUrl ?? url,
+            });
+            const progress = await this.recordProgress(taskId, {
+              recordsCollected: collected,
+              resultCount,
+              checkpoint: encodeDoneCheckpoint(pageIndex),
+            });
+            if (progress !== undefined && STOPPED.has(progress.status)) {
+              return;
+            }
+            break;
+          }
+
+          const decisionPage = parsePageCheckpoint(persistedDecision.nextCheckpoint);
+          const decisionNext = decisionPage ?? pageIndex + 1;
+          if (persistedDecision.nextCheckpoint !== undefined && decisionNext > pageIndex) {
+            await manager?.commitPage(taskId, decisionNext, {
+              cursor: persistedDecision.nextCheckpoint,
+              url: persistedDecision.nextUrl ?? persistedDecision.pageUrl ?? url,
+            });
+            const progress = await this.recordProgress(taskId, {
+              recordsCollected: collected,
+              resultCount,
+              checkpoint: persistedDecision.nextCheckpoint,
+            });
+            if (progress !== undefined && STOPPED.has(progress.status)) {
+              return;
+            }
+            pageIndex = decisionNext;
+            cursor = persistedDecision.nextCheckpoint;
+            url = persistedDecision.nextUrl ?? url;
+            continue;
+          }
         }
 
         await manager?.beginPage(taskId, pageIndex, {
@@ -474,13 +570,49 @@ export class TaskDispatcher {
           action: (current.action ?? 'search') as CollectAction,
           url,
           pageIndex,
+          firstPage,
           ...(cursor === undefined ? {} : { checkpoint: cursor }),
           ...(current.query === undefined ? {} : { query: current.query }),
           ...(current.maxItems === undefined ? {} : { maxItems: current.maxItems }),
         });
 
+        if ((result.chunkIndex ?? 0) > 0 || (result.totalChunks ?? 1) > 1) {
+          throw new AppError(
+            'EXTRACTION_FAILED',
+            'Multi-chunk pages are not supported by the page runner; return one chunk per page',
+            { retryable: false, context: { pageIndex, taskId } },
+          );
+        }
+
         const pageUrl = result.pageUrl ?? url;
         const extractedAt = result.extractedAt ?? this.now();
+        const hasNext = result.nextCheckpoint !== undefined && result.done !== true;
+        const parsedNext = parsePageCheckpoint(result.nextCheckpoint);
+        const nextPage = parsedNext ?? pageIndex + 1;
+        const advances = hasNext && nextPage > pageIndex;
+        const projectedCollected = collected + result.records.length;
+        const reachedMaxItems =
+          current.maxItems !== undefined && projectedCollected >= current.maxItems;
+        const reachedPageCap = nextPage >= this.maxPages;
+        const done = !advances || result.done === true || reachedMaxItems || reachedPageCap;
+        const decision: PageDecision = {
+          pageIndex,
+          done,
+          pageUrl,
+          ...(advances && result.nextCheckpoint !== undefined
+            ? { nextCheckpoint: result.nextCheckpoint }
+            : {}),
+          ...(advances && result.nextUrl !== undefined ? { nextUrl: result.nextUrl } : {}),
+        };
+
+        // Write the pagination decision before the chunk. A crash between the
+        // two writes is recovered by re-extracting this page (same pageIndex),
+        // never by inventing `page:N+1`.
+        await manager?.saveDecision(taskId, pageIndex, decision, {
+          cursor,
+          url: pageUrl,
+        });
+
         if (this.results !== undefined) {
           const outcome = await this.results.ingest({
             taskId,
@@ -502,51 +634,50 @@ export class TaskDispatcher {
           resultCount += 1;
         }
 
-        const hasNext = result.nextCheckpoint !== undefined && result.done !== true;
-        const parsedNext = parsePageCheckpoint(result.nextCheckpoint);
-        const nextPage = parsedNext !== undefined ? parsedNext : pageIndex + 1;
-        const advances = hasNext && nextPage > pageIndex;
-        const resumePage = advances ? nextPage : pageIndex + 1;
-        const resumeCursor =
-          advances && result.nextCheckpoint !== undefined
-            ? result.nextCheckpoint
-            : encodePageCheckpoint(resumePage);
-
-        await manager?.commitPage(taskId, resumePage, {
-          url: result.nextUrl ?? pageUrl,
-          cursor: resumeCursor,
-        });
+        const resumeCursor = done
+          ? encodeDoneCheckpoint(pageIndex)
+          : (result.nextCheckpoint ?? encodePageCheckpoint(nextPage));
+        if (done) {
+          await manager?.commitDone(taskId, pageIndex, {
+            url: result.nextUrl ?? pageUrl,
+          });
+        } else {
+          await manager?.commitPage(taskId, nextPage, {
+            url: result.nextUrl ?? pageUrl,
+            cursor: result.nextCheckpoint ?? encodePageCheckpoint(nextPage),
+          });
+        }
         const progress = await this.recordProgress(taskId, {
           recordsCollected: collected,
           resultCount,
           checkpoint: resumeCursor,
         });
-
-        pages += 1;
         if (progress === undefined || STOPPED.has(progress.status)) {
           return;
         }
-        if (current.maxItems !== undefined && collected >= current.maxItems) {
-          break;
-        }
-        if (!advances || result.done === true) {
+        if (done) {
           break;
         }
 
+        firstPage = false;
         pageIndex = nextPage;
         cursor = result.nextCheckpoint ?? encodePageCheckpoint(nextPage);
         url = result.nextUrl ?? url;
       }
 
-      const current = await this.store.get(taskId);
-      if (current?.status === 'running' || current?.status === 'accepted') {
-        await this.completeOnce(taskId);
-      }
+      await this.finishRunnable(taskId);
     } catch (error) {
       if (error instanceof TaskStoppedError) {
         return;
       }
       throw error;
+    }
+  }
+
+  private async finishRunnable(taskId: string): Promise<void> {
+    const current = await this.store.get(taskId);
+    if (current?.status === 'running' || current?.status === 'accepted') {
+      await this.completeOnce(taskId);
     }
   }
 

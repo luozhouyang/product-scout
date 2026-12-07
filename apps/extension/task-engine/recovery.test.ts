@@ -91,6 +91,32 @@ describe('recoverInterruptedTasks', () => {
     expect(await store.get('ahead')).toMatchObject({ status: 'accepted', checkpoint: 'page:7' });
   });
 
+  it('keeps a done checkpoint so a last-page crash completes instead of restarting', async () => {
+    await store.put({
+      taskId: 'done',
+      status: 'running',
+      recordsCollected: 12,
+      updatedAt: NOW,
+    });
+    await checkpoints.save({
+      taskId: 'done',
+      updatedAt: NOW,
+      cursor: 'page:4:done',
+      pageIndex: 4,
+      data: { done: true, pageIndex: 4 },
+    });
+
+    const summary = await recoverInterruptedTasks({ store, checkpoints, now: () => NOW });
+
+    expect(summary.resumePages).toEqual({ done: 4 });
+    expect(await store.get('done')).toMatchObject({
+      status: 'accepted',
+      checkpoint: 'page:4:done',
+      recordsCollected: 12,
+    });
+    expect((await checkpoints.get('done'))?.cursor).toBe('page:4:done');
+  });
+
   it('commits checkpoints monotonically so a replay cannot move backwards', async () => {
     const manager = new CheckpointManager(checkpoints, () => NOW);
 
