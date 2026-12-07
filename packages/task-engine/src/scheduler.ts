@@ -24,15 +24,24 @@ export class TaskScheduler {
   private readonly queues = new Map<ResourceKey, PQueue>();
 
   constructor(overrides: ResourceLimits = {}) {
-    this.limits = { ...defaultResourceLimits, ...overrides };
+    const limits = {} as Record<ResourceKey, number>;
+    for (const resource of Object.keys(defaultResourceLimits) as ResourceKey[]) {
+      limits[resource] = normalizeLimit(overrides[resource], defaultResourceLimits[resource]);
+    }
+    this.limits = limits;
   }
 
   getLimit(resource: ResourceKey): number {
     return this.limits[resource];
   }
 
-  schedule<T>(resource: ResourceKey, task: () => Promise<T>): Promise<T> {
-    return this.getQueue(resource).add(task) as Promise<T>;
+  /**
+   * Queue work under a resource key. A cleared queue can resolve with
+   * `undefined`; that is not expected in normal engine use.
+   */
+  async schedule<T>(resource: ResourceKey, task: () => Promise<T>): Promise<T> {
+    const result = await this.getQueue(resource).add(task);
+    return result as T;
   }
 
   /** Number of queued plus active jobs for a resource. */
@@ -51,8 +60,23 @@ export class TaskScheduler {
       return existing;
     }
 
-    const queue = new PQueue({ concurrency: Math.max(1, this.limits[resource]) });
+    const queue = new PQueue({ concurrency: this.limits[resource] });
     this.queues.set(resource, queue);
     return queue;
   }
+}
+
+/**
+ * Processes should share one scheduler: a scheduler owns one queue per
+ * resource, so separate instances would multiply the conservative limits.
+ * `TaskExecutor` defaults to this singleton.
+ */
+export const sharedTaskScheduler = new TaskScheduler();
+
+function normalizeLimit(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.max(1, Math.floor(value));
 }

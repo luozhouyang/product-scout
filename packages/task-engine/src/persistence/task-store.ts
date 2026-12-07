@@ -52,9 +52,21 @@ export interface UpdateStepInput {
   retryCount?: number;
 }
 
+export interface RecoverTaskResult {
+  /** Whether the task itself moved from `running` to `paused`. */
+  paused: boolean;
+  /** Steps moved from `running` back to `pending`. */
+  requeuedStepIds: string[];
+}
+
 /**
  * Persistence boundary for the research task engine. Implementations are
  * synchronous because the desktop build uses a single local SQLite writer.
+ *
+ * Status writes go through the state machine at this boundary, so callers
+ * cannot persist an invalid transition by calling `updateTask`/`updateStep`
+ * directly. Recovery is the one administrative exception and uses
+ * `recoverTask`, whose pause + step requeue happens atomically.
  */
 export interface TaskStore {
   createTask(input: CreateTaskInput): ResearchTask;
@@ -66,8 +78,9 @@ export interface TaskStore {
   listSteps(taskId: string): ResearchTaskStep[];
 
   /**
-   * Atomically move the oldest pending step (optionally scoped to one task) to
-   * `running` and return it. Returns `undefined` when nothing is claimable.
+   * Atomically move the oldest pending step of a non-terminal task
+   * (optionally scoped to one task) to `running` and return it. Returns
+   * `undefined` when nothing is claimable.
    */
   claimNextStep(taskId?: string): ResearchTaskStep | undefined;
 
@@ -75,5 +88,12 @@ export interface TaskStore {
    * Non-terminal tasks (pending, running, waiting_for_browser, paused), oldest
    * first. Scheduling decides which of those are actually startable.
    */
-  listRunnableTasks(limit?: number): ResearchTask[];
+  listRunnableTasks(limit?: number, offset?: number): ResearchTask[];
+
+  /**
+   * Recovery primitive: in one transaction, requeue every `running` step of
+   * the task and pause the task if it is `running`. Terminal tasks are not
+   * paused, but their running steps are still requeued. Idempotent.
+   */
+  recoverTask(taskId: string): RecoverTaskResult;
 }

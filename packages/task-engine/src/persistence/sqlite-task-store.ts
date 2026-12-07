@@ -7,9 +7,11 @@ import {
 } from '@product-intelligence/database';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 
+import { transition } from '../state-machine.ts';
 import type {
   CreateStepInput,
   CreateTaskInput,
+  RecoverTaskResult,
   TaskStore,
   UpdateStepInput,
   UpdateTaskInput,
@@ -48,6 +50,13 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   updateTask(id: string, patch: UpdateTaskInput): void {
+    if (patch.status !== undefined) {
+      const current = this.repository.findTask(id);
+      if (current !== undefined) {
+        transition(current.status, patch.status);
+      }
+    }
+
     this.repository.updateTask(id, patch);
   }
 
@@ -68,6 +77,13 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   updateStep(id: string, patch: UpdateStepInput): void {
+    if (patch.status !== undefined) {
+      const current = this.repository.findStep(id);
+      if (current !== undefined) {
+        transition(current.status, patch.status);
+      }
+    }
+
     this.repository.updateStep(id, patch);
   }
 
@@ -77,15 +93,19 @@ export class SqliteTaskStore implements TaskStore {
 
   claimNextStep(taskId?: string): ResearchTaskStep | undefined {
     const claimedId = this.db.transaction((tx) => {
-      const pending =
-        taskId === undefined
-          ? eq(researchTaskSteps.status, 'pending')
-          : and(eq(researchTaskSteps.taskId, taskId), eq(researchTaskSteps.status, 'pending'));
+      const conditions = [
+        eq(researchTaskSteps.status, 'pending'),
+        inArray(researchTasks.status, NON_TERMINAL_STATUSES),
+      ];
+      if (taskId !== undefined) {
+        conditions.push(eq(researchTaskSteps.taskId, taskId));
+      }
 
       const candidate = tx
         .select({ id: researchTaskSteps.id })
         .from(researchTaskSteps)
-        .where(pending)
+        .innerJoin(researchTasks, eq(researchTaskSteps.taskId, researchTasks.id))
+        .where(and(...conditions))
         .orderBy(asc(researchTaskSteps.createdAt), asc(researchTaskSteps.id))
         .get();
 
@@ -108,21 +128,68 @@ export class SqliteTaskStore implements TaskStore {
     return claimedId === undefined ? undefined : this.repository.findStep(claimedId);
   }
 
-  listRunnableTasks(limit = 100): ResearchTask[] {
+  listRunnableTasks(limit = 100, offset = 0): ResearchTask[] {
     const rows = this.db
       .select({ id: researchTasks.id })
       .from(researchTasks)
       .where(inArray(researchTasks.status, NON_TERMINAL_STATUSES))
       .orderBy(asc(researchTasks.createdAt), asc(researchTasks.id))
-      .limit(Math.max(0, Math.floor(limit)))
+      .limit(toNonNegativeInteger(limit, 100))
+      .offset(toNonNegativeInteger(offset, 0))
       .all();
 
     return rows
       .map((row) => this.repository.findTask(row.id))
       .filter((task): task is ResearchTask => task !== undefined);
   }
+
+  recoverTask(taskId: string): RecoverTaskResult {
+    return this.db.transaction((tx) => {
+      const task = tx
+        .select({ status: researchTasks.status })
+        .from(researchTasks)
+        .where(eq(researchTasks.id, taskId))
+        .get();
+
+      if (task === undefined) {
+        return { paused: false, requeuedStepIds: [] };
+      }
+
+      // Requeue first, then pause, inside the same transaction. A crash rolls
+      // both writes back instead of leaving a paused task with running steps.
+      const requeued = tx
+        .update(researchTaskSteps)
+        .set({ status: 'pending' })
+        .where(and(eq(researchTaskSteps.taskId, taskId), eq(researchTaskSteps.status, 'running')))
+        .returning({ id: researchTaskSteps.id })
+        .all();
+
+      let paused = false;
+      if (task.status === 'running') {
+        transition(task.status, 'paused');
+        tx.update(researchTasks)
+          .set({ status: 'paused' })
+          .where(eq(researchTasks.id, taskId))
+          .run();
+        paused = true;
+      }
+
+      return {
+        paused,
+        requeuedStepIds: requeued.map((row) => row.id),
+      };
+    });
+  }
 }
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function toNonNegativeInteger(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.max(0, Math.floor(value));
 }

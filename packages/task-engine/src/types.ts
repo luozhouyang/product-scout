@@ -1,5 +1,3 @@
-import type { TaskStatus } from '@product-intelligence/contracts';
-
 export type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-intelligence/contracts';
 
 /** Keys used to bound concurrency by the kind of resource an operation uses. */
@@ -46,12 +44,6 @@ export interface RecoveryReport {
   pausedTaskIds: string[];
   /** Steps moved from `running` back to `pending`. */
   requeuedStepIds: string[];
-  /** Non-terminal tasks deliberately left untouched. */
+  /** Tasks with no recovery changes this pass. */
   skippedTaskIds: string[];
 }
-
-/** Narrow a status to the set the recovery pass may leave alone. */
-export type RecoverableTaskStatus = Extract<
-  TaskStatus,
-  'pending' | 'running' | 'waiting_for_browser' | 'paused'
->;

@@ -46,6 +46,10 @@ describe('SqliteTaskStore', () => {
     });
 
     store.updateStep('step-1', {
+      status: 'running',
+      startedAt: '2026-12-07T00:30:00.000Z',
+    });
+    store.updateStep('step-1', {
       status: 'completed',
       output: { listings: [{ id: 'l1' }], nested: { ok: true } },
       completedAt: '2026-12-07T01:00:00.000Z',
@@ -100,21 +104,24 @@ describe('SqliteTaskStore', () => {
   });
 
   it('lists non-terminal tasks as runnable in creation order', () => {
-    for (const [id, status] of [
+    const statuses = [
       ['pending-1', 'pending'],
       ['running-1', 'running'],
       ['waiting-1', 'waiting_for_browser'],
       ['paused-1', 'paused'],
       ['completed-1', 'completed'],
       ['failed-1', 'failed'],
-    ] as const) {
+    ] as const;
+
+    statuses.forEach(([id, status], index) => {
       store.createTask({
         id,
         name: id,
         status,
         input: { goal: 'goal', platforms: ['etsy'] },
+        createdAt: `2026-12-07T00:00:0${index}.000Z`,
       });
-    }
+    });
 
     expect(store.listRunnableTasks().map((task) => task.id)).toEqual([
       'pending-1',
@@ -122,5 +129,63 @@ describe('SqliteTaskStore', () => {
       'waiting-1',
       'paused-1',
     ]);
+  });
+
+  it('enforces XState transitions when statuses are written', () => {
+    store.createTask({
+      id: 'task-1',
+      name: 'Research',
+      status: 'completed',
+      input: { goal: 'goal', platforms: ['etsy'] },
+    });
+    store.createStep({
+      id: 'step-1',
+      taskId: 'task-1',
+      name: 'collect',
+      status: 'completed',
+    });
+
+    expect(() => store.updateTask('task-1', { status: 'running' })).toThrow(
+      'Invalid task transition',
+    );
+    expect(() => store.updateStep('step-1', { status: 'running' })).toThrow(
+      'Invalid task transition',
+    );
+    expect(store.getTask('task-1')?.status).toBe('completed');
+    expect(store.listSteps('task-1')[0]?.status).toBe('completed');
+  });
+
+  it('does not claim steps belonging to terminal tasks', () => {
+    for (const [id, status] of [
+      ['completed-1', 'completed'],
+      ['cancelled-1', 'cancelled'],
+      ['failed-1', 'failed'],
+      ['partial-1', 'partial'],
+    ] as const) {
+      store.createTask({
+        id,
+        name: id,
+        status,
+        input: { goal: 'goal', platforms: ['etsy'] },
+      });
+      store.createStep({ id: `${id}-step`, taskId: id, name: 'collect' });
+    }
+
+    expect(store.claimNextStep()).toBeUndefined();
+  });
+
+  it('pages runnable tasks with limit and offset', () => {
+    for (let index = 0; index < 5; index += 1) {
+      store.createTask({
+        id: `task-${index}`,
+        name: `task-${index}`,
+        input: { goal: 'goal', platforms: ['etsy'] },
+        createdAt: `2026-12-07T00:00:0${index}.000Z`,
+      });
+    }
+
+    expect(store.listRunnableTasks(2, 0).map((task) => task.id)).toEqual(['task-0', 'task-1']);
+    expect(store.listRunnableTasks(2, 2).map((task) => task.id)).toEqual(['task-2', 'task-3']);
+    expect(store.listRunnableTasks(Number.NaN, Number.NaN)).toHaveLength(5);
   });
 });

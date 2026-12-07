@@ -76,4 +76,17 @@ describe('TaskScheduler', () => {
     await scheduler.onIdle();
     expect(order).toEqual(['first', 'second']);
   });
+
+  it('normalizes overrides and reports the effective limit', () => {
+    const scheduler = new TaskScheduler({
+      external_api: 0,
+      llm: Number.NaN,
+      browser_collection: 2.9,
+    });
+
+    expect(scheduler.getLimit('external_api')).toBe(1);
+    expect(scheduler.getLimit('llm')).toBe(defaultResourceLimits.llm);
+    expect(scheduler.getLimit('browser_collection')).toBe(2);
+    expect(scheduler.pending('llm')).toBe(0);
+  });
 });

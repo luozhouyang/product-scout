@@ -1,15 +1,22 @@
-import { transition } from './state-machine.ts';
 import type { TaskStore } from './persistence/task-store.ts';
 import type { RecoveryReport } from './types.ts';
+
+const RECOVERY_PAGE_SIZE = 100;
 
 /**
  * Reconcile persisted state after an application restart.
  *
- * - `running` tasks are paused and their `running` steps go back to `pending`
- *   (retryCount is preserved, because recovery is not a retry).
- * - `waiting_for_browser` and `pending` tasks stay as they are.
- * - Terminal tasks are never listed by the store and are therefore untouched.
- * - `paused` tasks are left alone so repeated recovery passes are idempotent.
+ * - `running` tasks are paused and all of their `running` steps go back to
+ *   `pending` (retryCount is preserved, because recovery is not a retry).
+ * - `paused` tasks are also scanned so a crash between pause and requeue, or a
+ *   normal pause mid-execution, cannot strand a running step.
+ * - `waiting_for_browser` and `pending` tasks keep their status.
+ * - Terminal tasks are never paused.
+ * - Pause + step requeue happens in one store transaction per task, and the
+ *   pass is idempotent.
+ *
+ * All runnable pages are visited; the default store limit cannot silently
+ * truncate a large recovery.
  */
 export async function recoverTasks(
   store: TaskStore,
@@ -23,27 +30,45 @@ export async function recoverTasks(
     skippedTaskIds: [],
   };
 
-  for (const task of store.listRunnableTasks()) {
-    if (task.status !== 'running') {
-      report.skippedTaskIds.push(task.id);
-      continue;
+  const seen = new Set<string>();
+  let offset = 0;
+
+  for (;;) {
+    const page = store.listRunnableTasks(RECOVERY_PAGE_SIZE, offset);
+    if (page.length === 0) {
+      break;
     }
 
-    // Validate the lifecycle change through XState before persisting it.
-    transition(task.status, 'paused');
-    store.updateTask(task.id, { status: 'paused' });
-    report.pausedTaskIds.push(task.id);
-
-    for (const step of store.listSteps(task.id)) {
-      if (step.status !== 'running') {
+    let newTasks = 0;
+    for (const task of page) {
+      if (seen.has(task.id)) {
         continue;
       }
 
-      // This is an administrative reset, not a normal task transition:
-      // XState intentionally forbids running -> pending during execution.
-      store.updateStep(step.id, { status: 'pending' });
-      report.requeuedStepIds.push(step.id);
+      seen.add(task.id);
+      newTasks += 1;
+
+      const result = store.recoverTask(task.id);
+      if (result.paused) {
+        report.pausedTaskIds.push(task.id);
+      }
+      report.requeuedStepIds.push(...result.requeuedStepIds);
+
+      if (!result.paused && result.requeuedStepIds.length === 0) {
+        report.skippedTaskIds.push(task.id);
+      }
     }
+
+    if (page.length < RECOVERY_PAGE_SIZE) {
+      break;
+    }
+
+    // Guard against a store that ignores `offset`: never loop forever.
+    if (newTasks === 0) {
+      break;
+    }
+
+    offset += page.length;
   }
 
   return report;

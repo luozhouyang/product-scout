@@ -30,6 +30,23 @@ describe('task state machine', () => {
     expect(transition('waiting_for_browser', 'paused')).toBe('paused');
   });
 
+  it('pins every allowed transition from the brief table', () => {
+    expect(transition('running', 'completed')).toBe('completed');
+    expect(transition('running', 'partial')).toBe('partial');
+    expect(transition('running', 'failed')).toBe('failed');
+    expect(transition('running', 'cancelled')).toBe('cancelled');
+    expect(transition('paused', 'cancelled')).toBe('cancelled');
+    expect(transition('waiting_for_browser', 'failed')).toBe('failed');
+    expect(transition('waiting_for_browser', 'cancelled')).toBe('cancelled');
+  });
+
+  it('rejects transitions missing from the brief table', () => {
+    expect(() => transition('pending', 'completed')).toThrow('Invalid task transition');
+    expect(() => transition('pending', 'paused')).toThrow('Invalid task transition');
+    expect(() => transition('waiting_for_browser', 'completed')).toThrow('Invalid task transition');
+    expect(() => transition('paused', 'failed')).toThrow('Invalid task transition');
+  });
+
   it('treats terminal states as immutable', () => {
     for (const terminal of ['completed', 'partial', 'failed', 'cancelled'] as const) {
       for (const next of [

@@ -98,11 +98,11 @@ describe('recoverTasks', () => {
 
     const report = await recoverTasks(store, new Date('2026-12-07T02:00:00.000Z'));
 
-    expect(report).toEqual({
+    expect(report).toMatchObject({
       pausedTaskIds: [],
       requeuedStepIds: [],
-      skippedTaskIds: ['waiting-1', 'pending-1'],
     });
+    expect([...report.skippedTaskIds].sort()).toEqual(['pending-1', 'waiting-1']);
 
     expect(store.getTask('waiting-1')?.status).toBe('waiting_for_browser');
     expect(store.listSteps('waiting-1')[0]?.status).toBe('waiting_for_browser');
@@ -134,5 +134,78 @@ describe('recoverTasks', () => {
     expect(report.skippedTaskIds).toEqual(['paused-1']);
     expect(store.getTask('paused-1')?.status).toBe('paused');
     expect(store.listSteps('paused-1')[0]?.status).toBe('pending');
+  });
+
+  it('requeues a running step left behind on an already-paused task', async () => {
+    seedTask('paused-1', 'paused');
+    store.createStep({
+      id: 'stuck-step',
+      taskId: 'paused-1',
+      name: 'collect',
+      status: 'running',
+      retryCount: 3,
+    });
+
+    const report = await recoverTasks(store, new Date('2026-12-07T02:00:00.000Z'));
+
+    expect(report).toEqual({
+      pausedTaskIds: [],
+      requeuedStepIds: ['stuck-step'],
+      skippedTaskIds: [],
+    });
+    expect(store.getTask('paused-1')?.status).toBe('paused');
+    expect(store.listSteps('paused-1')[0]).toMatchObject({
+      status: 'pending',
+      retryCount: 3,
+    });
+  });
+
+  it('is idempotent across repeated recovery passes', async () => {
+    seedTask('running-1', 'running');
+    store.createStep({
+      id: 'running-step',
+      taskId: 'running-1',
+      name: 'collect',
+      status: 'running',
+    });
+
+    const first = await recoverTasks(store, new Date('2026-12-07T02:00:00.000Z'));
+    const second = await recoverTasks(store, new Date('2026-12-07T03:00:00.000Z'));
+
+    expect(first).toEqual({
+      pausedTaskIds: ['running-1'],
+      requeuedStepIds: ['running-step'],
+      skippedTaskIds: [],
+    });
+    expect(second).toEqual({
+      pausedTaskIds: [],
+      requeuedStepIds: [],
+      skippedTaskIds: ['running-1'],
+    });
+    expect(store.getTask('running-1')?.status).toBe('paused');
+    expect(store.listSteps('running-1')[0]?.status).toBe('pending');
+  });
+
+  it('pages through more runnable tasks than the store default limit', async () => {
+    for (let index = 0; index < 105; index += 1) {
+      seedTask(`running-${index}`, 'running');
+    }
+
+    const report = await recoverTasks(store, new Date('2026-12-07T02:00:00.000Z'));
+
+    expect(report.pausedTaskIds).toHaveLength(105);
+    expect(report.skippedTaskIds).toEqual([]);
+    expect(store.getTask('running-104')?.status).toBe('paused');
+  });
+
+  it('accepts an ISO timestamp and rejects an invalid one', async () => {
+    await expect(recoverTasks(store, 'not-a-date')).rejects.toThrow('invalid timestamp');
+
+    const report = await recoverTasks(store, '2026-12-07T02:00:00.000Z');
+    expect(report).toEqual({
+      pausedTaskIds: [],
+      requeuedStepIds: [],
+      skippedTaskIds: [],
+    });
   });
 });
