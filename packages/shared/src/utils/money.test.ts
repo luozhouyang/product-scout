@@ -13,4 +13,16 @@ describe('money', () => {
     expect(roundCurrency(1.005)).toBe(1.01);
     expect(roundCurrency(-1.005)).toBe(-1.01);
   });
+
+  it('rounds positive and negative values symmetrically', () => {
+    expect(toMinorUnits(1.285)).toBe(129);
+    expect(toMinorUnits(-1.285)).toBe(-129);
+    expect(toMinorUnits(2.675)).toBe(268);
+    expect(toMinorUnits(-2.675)).toBe(-268);
+  });
+
+  it('round-trips negative amounts', () => {
+    expect(fromMinorUnits(toMinorUnits(-19.99))).toBe(-19.99);
+    expect(roundCurrency(fromMinorUnits(toMinorUnits(-0.05)))).toBe(-0.05);
+  });
 });

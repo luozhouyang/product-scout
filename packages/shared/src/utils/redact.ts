@@ -1,6 +1,7 @@
 export const REDACTED = '[REDACTED]';
 
-const SENSITIVE_KEY_PATTERN = /(api[-_]?key|token|authorization|cookie)/i;
+const SENSITIVE_KEY_PATTERN =
+  /(api[-_]?key|token|authorization|cookie|password|passwd|secret|credential|private[-_]?key|access[-_]?key|session)/i;
 
 function isPlainObject(value: object): boolean {
   const prototype = Object.getPrototypeOf(value);
@@ -36,8 +37,8 @@ function redact(value: unknown, ancestors: readonly object[]): unknown {
 
 /**
  * Returns a deep copy of `value` with keys that look like credentials
- * (API keys, tokens, authorization and cookie headers) replaced by
- * `[REDACTED]`. The input is never mutated.
+ * (API/access/private keys, tokens, passwords, secrets, sessions, authorization
+ * and cookie headers) replaced by `[REDACTED]`. The input is never mutated.
  */
 export function redactSecrets(value: unknown): unknown {
   return redact(value, []);

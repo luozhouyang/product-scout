@@ -1,12 +1,18 @@
 import { CURRENCY_MINOR_UNIT_SCALE } from '../constants/app.ts';
 
 /**
- * Converts a major-unit amount to integer minor units (cents) without floating
- * point drift. `Math.sign` nudges negative values in the same direction as the
- * epsilon correction so values just below a half cent round symmetrically.
+ * Converts a major-unit amount to integer minor units (cents) with symmetric
+ * half-away-from-zero rounding. Rounding the magnitude first and reapplying the
+ * sign avoids `Math.round`'s bias toward positive infinity for negative halves.
  */
 export function toMinorUnits(amount: number): number {
-  return Math.round((amount + Math.sign(amount) * Number.EPSILON) * CURRENCY_MINOR_UNIT_SCALE);
+  if (amount === 0) {
+    return 0;
+  }
+
+  const magnitude = Math.round((Math.abs(amount) + Number.EPSILON) * CURRENCY_MINOR_UNIT_SCALE);
+
+  return Math.sign(amount) * magnitude;
 }
 
 export function fromMinorUnits(minor: number): number {
