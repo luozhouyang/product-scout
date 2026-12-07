@@ -160,6 +160,34 @@ function textChunks(text: string): LanguageModelV4StreamPart[] {
   return [streamStart(), textStart(), textDelta(text), textEnd(), finish()];
 }
 
+/**
+ * A provider-executed tool call whose result is an error. Provider execution
+ * bypasses the SDK's `onError` callback, so the chunk carries the raw text.
+ */
+function providerToolErrorChunks(errorText: string): LanguageModelV4StreamPart[] {
+  return [
+    streamStart(),
+    { type: 'tool-input-start', id: 'call-1', toolName: 'lookup', providerExecuted: true },
+    { type: 'tool-input-delta', id: 'call-1', delta: '{"query":"widget"}' },
+    { type: 'tool-input-end', id: 'call-1' },
+    {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      input: '{"query":"widget"}',
+      providerExecuted: true,
+    },
+    {
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      result: errorText,
+      isError: true,
+    },
+    finish(),
+  ];
+}
+
 function streamModel(chunks: LanguageModelV4StreamPart[]): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
@@ -360,6 +388,103 @@ describe('AgentService streaming', () => {
     expect(failed?.error).toContain('[REDACTED]');
     expect(failed?.completedAt).toBe(NOW);
     expect(failed?.evidenceIds).toEqual([]);
+  });
+
+  it('redacts configured secrets from a provider-executed tool error', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([
+      providerToolErrorChunks('connector failed for sk-live-abcdef123456'),
+      textChunks('done'),
+    ]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+      secrets: ['sk-live-abcdef123456'],
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('failed');
+    });
+
+    // The repository row must not carry the configured literal secret.
+    const failed = repository.toolCalls[0];
+    expect(failed).toMatchObject({ id: 'call-1', tool: 'lookup', status: 'failed' });
+    expect(failed?.error).toContain('connector failed for');
+    expect(failed?.error).toContain('[REDACTED]');
+    expect(failed?.error).not.toContain('sk-live-abcdef123456');
+
+    // The renderer receives a redacted copy of the chunk, not the raw text.
+    const toolError = sender.payloads
+      .map((payload) => payload['chunk'] as { type: string; errorText?: string })
+      .find((chunk) => chunk.type === 'tool-output-error');
+    expect(toolError?.errorText).toContain('[REDACTED]');
+    expect(toolError?.errorText).not.toContain('sk-live-abcdef123456');
+
+    // The persisted assistant message is replayed by the history route, so its
+    // `output-error` part must be scrubbed too.
+    const assistant = repository.messages.find((message) => message.role === 'assistant');
+    const parts = JSON.stringify(assistant?.parts);
+    expect(parts).toContain('[REDACTED]');
+    expect(parts).not.toContain('sk-live-abcdef123456');
+  });
+
+  it('resumes an answered approval and keeps the real tool name and input', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([textChunks('done')]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) =>
+        agentFor(value as MockLanguageModelV4, lookupTool, {
+          toolApproval: { lookup: 'user-approval' },
+        }),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(
+      startInput({
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-lookup',
+                toolCallId: 'call-1',
+                state: 'approval-responded',
+                input: { query: 'widget' },
+                approval: { id: 'approval-1', approved: true },
+              },
+            ],
+          },
+        ],
+      }),
+      sender,
+    );
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('succeeded');
+    });
+
+    // A resumed approval produces only a `tool-output-available` chunk, so the
+    // name/input can only come from the seeded history — a regression here
+    // would persist `unknown` / `null`.
+    const resumed = repository.toolCalls[0];
+    expect(resumed).toMatchObject({
+      id: 'call-1',
+      tool: 'lookup',
+      input: { query: 'widget' },
+      output: { echo: 'widget' },
+      status: 'succeeded',
+    });
+    expect(
+      sender.payloads
+        .map((payload) => payload['chunk'] as { type: string })
+        .filter((chunk) => chunk.type === 'tool-input-available'),
+    ).toEqual([]);
   });
 
   it('settles a denied tool call as cancelled', async () => {
@@ -773,6 +898,29 @@ describe('AgentService guards and errors', () => {
     expect(errorText).toMatch(/^RATE_LIMITED: /);
     expect(errorText).toContain('[REDACTED]');
     expect(errorText).not.toContain('sk-test');
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('failed');
+    });
+  });
+
+  it('labels a plain run failure as MODEL_ERROR', async () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => {
+        throw new Error('The provider closed the connection');
+      },
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+
+    await vi.waitFor(() => {
+      expect(errorChunkOf(sender)).toBeDefined();
+    });
+
+    expect(errorChunkOf(sender)).toMatch(/^MODEL_ERROR: /);
+    expect(errorChunkOf(sender)).toContain('The provider closed the connection');
     await vi.waitFor(() => {
       expect(repository.sessions.get('s1')?.status).toBe('failed');
     });

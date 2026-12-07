@@ -142,11 +142,19 @@ function ApprovalActions({
   const respond = (approved: boolean): void => {
     if (responding) return;
     setResponding(true);
-    void Promise.resolve(onApprovalResponse({ id: part.approval.id, approved })).finally(() => {
-      // The part usually becomes `approval-responded` and unmounts this; the
-      // reset only matters if the callback throws.
-      setResponding(false);
-    });
+    // Keep the buttons disabled for the whole round trip: the chat's handler
+    // returns a promise that settles once the approval update has landed.
+    void Promise.resolve()
+      .then(() => onApprovalResponse({ id: part.approval.id, approved }))
+      .catch(() => {
+        // The chat reports failures through its own error state; the buttons
+        // must recover so the user can retry.
+      })
+      .finally(() => {
+        // The part usually becomes `approval-responded` and unmounts this; the
+        // reset only matters if it does not.
+        setResponding(false);
+      });
   };
 
   return (

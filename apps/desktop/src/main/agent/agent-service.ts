@@ -165,6 +165,13 @@ export class AgentService {
   private readonly secrets: readonly string[];
   /** Bound so the same redaction (including configured secrets) is used everywhere. */
   private readonly redactError: (error: unknown) => string;
+  /**
+   * Run-level error redaction for the `error` chunk. Codes from `AppError`
+   * (`RATE_LIMITED`, `TASK_CANCELLED`, …) pass through; a plain provider or
+   * model failure has no code, so it is reported as `MODEL_ERROR` to keep the
+   * renderer contract ("every stream error is `CODE: message`") intact.
+   */
+  private readonly redactRunError: (error: unknown) => string;
 
   /** runId → abort controller for every in-flight run. */
   private readonly controllers = new Map<string, AbortController>();
@@ -193,6 +200,8 @@ export class AgentService {
     this.createId = options.createId ?? (() => generateId());
     this.secrets = options.secrets ?? [];
     this.redactError = (error: unknown) => redactStreamError(error, this.secrets);
+    this.redactRunError = (error: unknown) =>
+      isAppError(error) ? this.redactError(error) : `MODEL_ERROR: ${this.redactError(error)}`;
     // `maxSteps` / `maxTokens` stay on the options object for the composition
     // root; the injected `createAgent` owns them (the service never reaches
     // inside a `ToolLoopAgent`).
@@ -240,7 +249,7 @@ export class AgentService {
     queueMicrotask(() => {
       void this.runChat(runId, input, controller.signal).catch((error: unknown) => {
         try {
-          this.streams.push(runId, { type: 'error', errorText: this.redactError(error) });
+          this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
           this.saveSessionStatus(
             input.sessionId,
             controller.signal.aborted ? 'cancelled' : 'failed',
@@ -307,14 +316,18 @@ export class AgentService {
     signal: AbortSignal,
   ): Promise<void> {
     const sessionId = input.sessionId;
-    const knownToolCalls = new Map<string, KnownToolCall>();
+    // Resume support: a history containing an answered approval has no
+    // `tool-input-available` chunk, so the tool name/input for the resumed call
+    // are seeded from the message parts. Without this, the final
+    // `tool-output-*` row would be persisted as `unknown` / `null`.
+    const knownToolCalls = seedKnownToolCalls(input.messages);
     try {
       const { model, modelId } = await this.resolveModel();
       const agent = this.createAgent(model);
 
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: toUiMessages(input.messages),
-        onError: this.redactError,
+        onError: this.redactRunError,
         onEnd: ({ responseMessage, outcome, isAborted, isCancelled }) => {
           this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, {
             signal,
@@ -329,7 +342,7 @@ export class AgentService {
             uiMessages: input.messages,
             abortSignal: signal,
             sendReasoning: true,
-            onError: this.redactError,
+            onError: this.redactRunError,
             // The finish part produces the usage metadata for the response
             // message; the outer stream forwards it to `onEnd` so the session
             // row can record tokens and model.
@@ -344,11 +357,15 @@ export class AgentService {
       });
 
       for await (const chunk of stream) {
-        this.streams.push(runId, chunk);
-        this.recordToolCall(sessionId, knownToolCalls, chunk);
+        // Provider-executed tool failures bypass `onError`, so their
+        // `errorText` is redacted once, here, and the redacted copy is what the
+        // renderer (and the repository below) ever sees.
+        const safeChunk = redactToolErrorChunk(chunk, this.redactError);
+        this.streams.push(runId, safeChunk);
+        this.recordToolCall(sessionId, knownToolCalls, safeChunk);
       }
     } catch (error) {
-      this.streams.push(runId, { type: 'error', errorText: this.redactError(error) });
+      this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
       const status = signal.aborted ? 'cancelled' : 'failed';
       this.settleRemainingToolCalls(sessionId, knownToolCalls, status);
       this.saveSessionStatus(sessionId, status);
@@ -369,7 +386,7 @@ export class AgentService {
       isCancelled: boolean;
     },
   ): void {
-    const parts = responseMessage.parts;
+    const parts = redactToolErrorParts(responseMessage.parts, this.redactError);
     const hasContent = parts.length > 0;
 
     if (responseMessage.id.length > 0 && hasContent) {
@@ -491,7 +508,7 @@ export class AgentService {
           status: 'failed',
           startedAt: this.now(),
           completedAt: this.now(),
-          error: redactStreamError(chunk.errorText),
+          error: this.redactError(chunk.errorText),
           evidenceIds: [],
         });
         return;
@@ -538,7 +555,7 @@ export class AgentService {
           input: call?.input ?? null,
           status: 'failed',
           completedAt: this.now(),
-          error: redactStreamError(chunk.errorText),
+          error: this.redactError(chunk.errorText),
           evidenceIds: [],
         });
         known.delete(chunk.toolCallId);
@@ -681,6 +698,72 @@ function readUsageMetadata(metadata: unknown, fallbackModelId: string | undefine
 
 function hasPendingApproval(parts: UIMessage['parts']): boolean {
   return parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested');
+}
+
+/**
+ * Redacts the free-text error of every `output-error` tool part before the
+ * assistant message is persisted. The persisted parts are replayed to the
+ * renderer by the history route, so they need the same scrub as the live
+ * chunk; provider-executed tools never pass through `onError`.
+ */
+function redactToolErrorParts(
+  parts: UIMessage['parts'],
+  redact: (error: unknown) => string,
+): UIMessage['parts'] {
+  return parts.map((part) =>
+    isToolUIPart(part) && part.state === 'output-error'
+      ? { ...part, errorText: redact(part.errorText) }
+      : part,
+  );
+}
+
+/**
+ * Copies a stream chunk with a redacted `errorText` when it is a tool error,
+ * leaving every other chunk untouched. This is the only scrub provider-executed
+ * tool failures get (they bypass the stream's `onError` callback).
+ */
+function redactToolErrorChunk(
+  chunk: UIMessageChunk,
+  redact: (error: unknown) => string,
+): UIMessageChunk {
+  if (chunk.type === 'tool-output-error' || chunk.type === 'tool-input-error') {
+    return { ...chunk, errorText: redact(chunk.errorText) };
+  }
+  return chunk;
+}
+
+/**
+ * Seeds the known-call map from the history the renderer sent, so a resumed run
+ * that starts from an answered approval (no `tool-input-available` chunk) still
+ * attributes its `tool-output-*` chunk to the real tool and input.
+ */
+function seedKnownToolCalls(
+  messages: readonly Record<string, unknown>[],
+): Map<string, KnownToolCall> {
+  const known = new Map<string, KnownToolCall>();
+
+  for (const message of messages) {
+    for (const part of asParts(message['parts'])) {
+      if (typeof part !== 'object' || part === null) continue;
+      const record = part as Record<string, unknown>;
+      const type = record['type'];
+      const toolCallId = record['toolCallId'];
+      if (typeof type !== 'string' || typeof toolCallId !== 'string') continue;
+
+      let tool: string | undefined;
+      if (type === 'dynamic-tool') {
+        const name = record['toolName'];
+        tool = typeof name === 'string' && name.length > 0 ? name : undefined;
+      } else if (type.startsWith('tool-') && type.length > 'tool-'.length) {
+        tool = type.slice('tool-'.length);
+      }
+      if (tool === undefined) continue;
+
+      known.set(toolCallId, { tool, input: record['input'] ?? null });
+    }
+  }
+
+  return known;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

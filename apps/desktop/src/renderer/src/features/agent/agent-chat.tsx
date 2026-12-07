@@ -3,7 +3,7 @@ import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/co
 import { Button } from '@product-intelligence/ui/components/button';
 import { Textarea } from '@product-intelligence/ui/components/textarea';
 import type { ChatTransport } from 'ai';
-import { lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
+import { isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
 import { CircleAlert, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -11,10 +11,14 @@ import type { FormEvent } from 'react';
 import { IpcChatTransport } from '../../lib/chat-transport';
 import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
 import { MessageParts } from './message-parts';
-import type { ToolApprovalResponse } from './tool-call-card';
+import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-call-card';
 import type { AgentUIMessage } from './types';
 
-function statusHint(status: string): string {
+function statusHint(status: string, approvalPending: boolean): string {
+  if (approvalPending) {
+    return 'Approve or deny the tool call above to continue.';
+  }
+
   switch (status) {
     case 'submitted':
       return 'Thinking…';
@@ -41,7 +45,7 @@ function AgentMessage({
   onApprovalResponse,
 }: {
   message: AgentUIMessage;
-  onApprovalResponse: (response: ToolApprovalResponse) => void;
+  onApprovalResponse: ToolApprovalHandler;
 }) {
   return (
     <article className="flex flex-col gap-2 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10">
@@ -129,6 +133,25 @@ export function AgentChat({
 
   const { messages, status, setMessages, sendMessage, addToolApprovalResponse } = chat;
 
+  // A route can reuse this component for a different session without
+  // remounting it. The once-only guards and the composer belong to the old
+  // conversation, so they are reset when the session id changes. Declared
+  // before the history/prompt effects so it runs first in the same commit.
+  const previousSessionRef = useRef(sessionId);
+  useEffect(() => {
+    if (previousSessionRef.current === sessionId) {
+      return;
+    }
+
+    previousSessionRef.current = sessionId;
+    initialPromptSentRef.current = false;
+    appliedHistoryRef.current = null;
+    sendingRef.current = false;
+    sendFailedRef.current = false;
+    setInput('');
+    setSending(false);
+  }, [sessionId]);
+
   // `useChat` memoizes its `Chat` on `id` and only reads `messages` at
   // construction. History that arrives after mount on the same id would be
   // dropped, so apply it once the chat is idle. Never overwrite a conversation
@@ -147,9 +170,12 @@ export function AgentChat({
     setMessages(initialMessages);
   }, [initialMessages, messages.length, sessionId, setMessages, status]);
 
-  // Send the route's initial prompt once the chat is ready and empty. Waiting
-  // for `ready` also lets an `initialMessages` array (if any) load first so a
-  // resumed conversation is never overwritten by a new prompt.
+  // Send the route's initial prompt once the chat is ready and empty. The
+  // emptiness check protects a conversation the chat was constructed with
+  // (`initialMessages` is applied at construction, so it is never overwritten);
+  // it is not a general precedence rule — history passed *after* mount is not a
+  // supported partner for `initialPrompt`, since both effects race on the same
+  // idle chat. Routes that pass a prompt mount a fresh, empty session.
   useEffect(() => {
     if (initialPrompt === undefined || initialPromptSentRef.current) {
       return;
@@ -166,20 +192,25 @@ export function AgentChat({
     });
   }, [initialPrompt, messages.length, sendMessage, status]);
 
-  const handleApprovalResponse = (response: ToolApprovalResponse): void => {
-    // The hook updates the message part and, with
-    // `sendAutomaticallyWhen`, issues the follow-up request itself.
-    void Promise.resolve(addToolApprovalResponse(response)).catch(() => {
+  const handleApprovalResponse = (response: ToolApprovalResponse): Promise<void> =>
+    // The hook updates the message part and, with `sendAutomaticallyWhen`,
+    // issues the follow-up request itself. Handing the promise back lets the
+    // tool card keep its buttons disabled until the update has landed.
+    Promise.resolve(addToolApprovalResponse(response)).catch(() => {
       // Errors surface through the chat's `error` state.
     });
-  };
 
   const busy = status === 'submitted' || status === 'streaming';
+  // While a tool call waits for the user, the agent cannot accept another
+  // message: the composer is disabled until the approval is answered.
+  const approvalPending = messages.some((message) =>
+    message.parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested'),
+  );
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const text = input.trim();
-    if (text === '' || busy || sendingRef.current) {
+    if (text === '' || busy || approvalPending || sendingRef.current) {
       return;
     }
 
@@ -243,14 +274,14 @@ export function AgentChat({
           aria-label="Message"
           placeholder="Describe the product opportunity to research…"
           value={input}
-          disabled={busy || sending}
+          disabled={busy || sending || approvalPending}
           onChange={(event) => {
             setInput(event.target.value);
           }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-xs text-muted-foreground">
-            {statusHint(status)}
+            {statusHint(status, approvalPending)}
           </p>
           <div className="flex items-center gap-2">
             {busy ? (
@@ -259,7 +290,11 @@ export function AgentChat({
                 Stop
               </Button>
             ) : null}
-            <Button type="submit" size="sm" disabled={busy || sending || input.trim() === ''}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || sending || approvalPending || input.trim() === ''}
+            >
               Send
             </Button>
           </div>

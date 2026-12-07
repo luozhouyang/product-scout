@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ChatTransport, UIMessageChunk } from 'ai';
+import { isToolUIPart } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AgentChat } from './agent-chat';
@@ -23,6 +24,58 @@ function emptyTransport(): ChatTransport<AgentUIMessage> {
     sendMessages: async () => closedStream(),
     reconnectToStream: async () => null,
   };
+}
+
+/** A conversation paused on a mutating tool call, as history replays it. */
+function approvalMessages(): AgentUIMessage[] {
+  return [
+    {
+      id: 'approval-user',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Research wall art.' }],
+    },
+    {
+      id: 'approval-assistant',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-open_listing',
+          toolCallId: 'call-approval',
+          state: 'approval-requested',
+          input: { listingId: '123' },
+          approval: { id: 'a1' },
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * A transport that answers an approval with the tool's output and a short
+ * assistant text message, the way a resumed run replays its tool result.
+ */
+function resumedTransport(toolCallId: string, output: unknown, text: string) {
+  const sendMessages = vi.fn(
+    async (
+      _options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0],
+    ): Promise<ReadableStream<UIMessageChunk>> =>
+      new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: 'start' });
+          controller.enqueue({ type: 'tool-output-available', toolCallId, output });
+          controller.enqueue({ type: 'text-start', id: 'reply' });
+          controller.enqueue({ type: 'text-delta', id: 'reply', delta: text });
+          controller.enqueue({ type: 'text-end', id: 'reply' });
+          controller.enqueue({ type: 'finish' });
+          controller.close();
+        },
+      }),
+  );
+  const transport: ChatTransport<AgentUIMessage> = {
+    sendMessages,
+    reconnectToStream: async () => null,
+  };
+  return { transport, sendMessages };
 }
 
 /** A transport whose response never closes, for exercising stop/streaming. */
@@ -294,6 +347,46 @@ describe('ToolCallCard', () => {
     await user.click(screen.getByRole('button', { name: 'Deny' }));
 
     expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-8', approved: false });
+  });
+
+  it('keeps the approval buttons disabled until the handler settles', async () => {
+    const user = userEvent.setup();
+    let settle: () => void = () => {};
+    const onApprovalResponse = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+    );
+
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-open_listing',
+          toolCallId: 'c9',
+          state: 'approval-requested',
+          input: { listingId: '789' },
+          approval: { id: 'approval-9' },
+        }}
+        onApprovalResponse={onApprovalResponse}
+      />,
+    );
+
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    await user.click(approve);
+
+    expect(approve).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+    expect(screen.getByText('Waiting for the agent…')).toBeInTheDocument();
+
+    await act(async () => {
+      settle();
+    });
+
+    await waitFor(() => {
+      expect(approve).toBeEnabled();
+    });
+    expect(screen.queryByText('Waiting for the agent…')).not.toBeInTheDocument();
   });
 
   it('reports approval-responded outcomes', () => {
@@ -579,6 +672,81 @@ describe('AgentChat', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     });
+  });
+
+  it('resumes the run after Approve with an approval-responded part', async () => {
+    const user = userEvent.setup();
+    const { transport, sendMessages } = resumedTransport(
+      'call-approval',
+      { listingId: '123', opened: true },
+      'Continuing after approval.',
+    );
+
+    render(
+      <AgentChat
+        sessionId="session-approval"
+        transport={transport}
+        initialMessages={approvalMessages()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+    // `sendAutomaticallyWhen` drives the follow-up request; nothing else sends.
+    expect(await screen.findByText('Continuing after approval.')).toBeInTheDocument();
+    expect(sendMessages).toHaveBeenCalledTimes(1);
+
+    const sent = sendMessages.mock.calls[0]?.[0]?.messages ?? [];
+    const toolPart = sent
+      .flatMap((message) => message.parts)
+      .find((part) => isToolUIPart(part) && part.toolCallId === 'call-approval');
+
+    expect(toolPart).toMatchObject({
+      state: 'approval-responded',
+      approval: { id: 'a1', approved: true },
+    });
+  });
+
+  it('disables the composer while an approval is pending', () => {
+    render(
+      <AgentChat
+        sessionId="session-approval-wait"
+        transport={emptyTransport()}
+        initialMessages={approvalMessages()}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(
+      screen.getByText('Approve or deny the tool call above to continue.'),
+    ).toBeInTheDocument();
+  });
+
+  it('sends the initial prompt again when the session changes', async () => {
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+
+    const { rerender } = render(
+      <AgentChat sessionId="session-a" transport={transport} initialPrompt="First goal" />,
+    );
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(<AgentChat sessionId="session-b" transport={transport} initialPrompt="Second goal" />);
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(2);
+    });
+    expect(JSON.stringify(sendMessages.mock.calls[1]?.[0]?.messages)).toContain('Second goal');
   });
 
   it('shows the destructive error banner and keeps the prompt', async () => {
