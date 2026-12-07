@@ -13,6 +13,7 @@
 
 import type { AgentEvent, AgentPlan } from '@product-intelligence/contracts';
 import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
+import type { z } from 'zod';
 
 import {
   addModelUsage,
@@ -53,12 +54,26 @@ export interface ToolCallContext {
 }
 
 /**
+ * Static description of a tool exposed by a `ToolProvider`. The AI SDK tool
+ * adapter uses it to build the native tool set (description, input schema and
+ * per-call timeout).
+ */
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: z.ZodType;
+  timeoutMs?: number;
+}
+
+/**
  * Port implemented by the MCP tool registry (Task 4.2). `names` is optional but
  * strongly recommended: when present the executor rejects unknown tools before
- * calling them.
+ * calling them. `definitions` is optional and lets the AI SDK adapter build
+ * schema-aware tools from the same registry.
  */
 export interface ToolProvider {
   readonly names?: readonly string[];
+  readonly definitions?: ReadonlyMap<string, ToolDefinition>;
   call(tool: string, input: unknown, context?: ToolCallContext): Promise<unknown>;
 }
 
