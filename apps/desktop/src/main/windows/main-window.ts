@@ -1,6 +1,10 @@
 import { BrowserWindow, shell } from 'electron';
 import { join } from 'node:path';
 
+export function getRendererRoot(): string {
+  return join(__dirname, '../renderer');
+}
+
 export function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
@@ -34,5 +38,5 @@ export async function loadMainWindow(window: BrowserWindow, devServerUrl?: strin
     return;
   }
 
-  await window.loadFile(join(__dirname, '../renderer/index.html'));
+  await window.loadFile(join(getRendererRoot(), 'index.html'));
 }

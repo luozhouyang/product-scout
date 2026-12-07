@@ -18,4 +18,31 @@ describe('isAllowedNavigation', () => {
       false,
     );
   });
+
+  it('allows files inside the bundled renderer root', () => {
+    expect(
+      isAllowedNavigation('file:///app/out/renderer/index.html', undefined, '/app/out/renderer'),
+    ).toBe(true);
+  });
+
+  it('rejects local files outside the renderer root', () => {
+    expect(isAllowedNavigation('file:///etc/passwd', undefined, '/app/out/renderer')).toBe(false);
+    expect(
+      isAllowedNavigation(
+        'file:///app/out/renderer/../../secrets.html',
+        undefined,
+        '/app/out/renderer',
+      ),
+    ).toBe(false);
+  });
+
+  it('rejects file URLs hosted outside the local bundle root', () => {
+    expect(
+      isAllowedNavigation(
+        'file://evil.example/app/out/renderer/index.html',
+        undefined,
+        '/app/out/renderer',
+      ),
+    ).toBe(false);
+  });
 });

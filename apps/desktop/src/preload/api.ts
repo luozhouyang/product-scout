@@ -22,7 +22,7 @@ export function createApi(): ProductIntelligenceApi {
     app: {
       getInfo: async () => ({
         name: 'Product Intelligence',
-        version: process.versions.electron ?? '0.0.0',
+        version: '0.1.0',
         platform: process.platform,
       }),
     },

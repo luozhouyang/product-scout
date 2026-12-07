@@ -4,9 +4,10 @@ import { createAppPaths } from './app-paths';
 import { registerLifecycle } from './lifecycle';
 import { createLogger } from './logging/logger';
 import { buildContentSecurityPolicy, installCsp } from './security/csp';
+import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
-import { createMainWindow, loadMainWindow } from './windows/main-window';
+import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
 
@@ -15,7 +16,11 @@ app.setName(APP_NAME);
 // windows created before our own lifecycle hooks run.
 app.enableSandbox();
 
-const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+const devServerUrl = resolveDevServerUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
+const userDataOverride = app.isPackaged ? undefined : process.env.PI_USER_DATA_DIR;
+if (userDataOverride) {
+  app.setPath('userData', userDataOverride);
+}
 
 async function bootstrap(): Promise<void> {
   const logger = createLogger();
@@ -25,7 +30,7 @@ async function bootstrap(): Promise<void> {
   const defaultSession = session.defaultSession;
   installCsp(defaultSession, buildContentSecurityPolicy({ devServerUrl }));
   installPermissionHandlers(defaultSession);
-  installNavigationGuard(app, devServerUrl);
+  installNavigationGuard(app, devServerUrl, getRendererRoot());
 
   registerLifecycle({
     createMainWindow: () => {

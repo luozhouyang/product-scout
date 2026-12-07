@@ -1,16 +1,46 @@
+import { Badge } from '@product-intelligence/ui/components/badge';
+import { Button } from '@product-intelligence/ui/components/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@product-intelligence/ui/components/card';
+
 import { Layout } from './layout';
 
 function Dashboard() {
   return (
     <section className="flex flex-1 items-center justify-center p-8">
-      <div className="w-full max-w-xl rounded-xl border border-border bg-card p-10 text-center shadow-sm">
-        <p className="text-sm font-medium text-muted-foreground">Workspace ready</p>
-        <h1 className="mt-3 text-2xl font-semibold tracking-tight">No research tasks yet</h1>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          Product opportunities, research runs and reports will appear here once the discovery
-          pipeline is connected.
-        </p>
-      </div>
+      <Card className="w-full max-w-xl shadow-sm">
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Badge variant="secondary">M1 shell</Badge>
+            <span className="text-sm font-medium text-muted-foreground">Workspace ready</span>
+          </div>
+          <CardTitle className="mt-2 text-2xl font-semibold tracking-tight">
+            No research tasks yet
+          </CardTitle>
+          <CardDescription className="leading-6">
+            Product opportunities, research runs and reports will appear here once the discovery
+            pipeline is connected.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-lg border border-dashed border-border p-4 text-left text-xs leading-5 text-muted-foreground">
+            The desktop shell is running with a sandboxed renderer, strict navigation and a
+            restrictive content security policy.
+          </div>
+        </CardContent>
+        <CardFooter className="gap-2">
+          <Button disabled>Connect data source</Button>
+          <Button variant="ghost" disabled>
+            Open settings
+          </Button>
+        </CardFooter>
+      </Card>
     </section>
   );
 }
