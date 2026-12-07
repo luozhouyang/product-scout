@@ -72,6 +72,7 @@ export {
   type AgentRuntimeOptions,
   type PlanExecutorPort,
 } from './runtime.ts';
+export { createToolApprovalPolicy, type ToolPolicyEntry } from './safety/tool-approval.ts';
 export {
   cancellationError,
   createAbortScope,

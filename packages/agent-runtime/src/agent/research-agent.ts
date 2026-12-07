@@ -1,7 +1,18 @@
 import { ToolLoopAgent, hasToolCall, isStepCount } from 'ai';
-import type { LanguageModel, ToolSet } from 'ai';
+import type { LanguageModel, ToolLoopAgentSettings, ToolSet } from 'ai';
 
 import { FINAL_TOOL, tokenBudgetStop } from './stop-conditions.ts';
+
+/**
+ * Tool approval configuration accepted by the underlying AI SDK agent.
+ *
+ * Derived from the installed `ToolLoopAgentSettings` because
+ * `ToolApprovalConfiguration` takes a second, non-defaulted runtime-context
+ * type argument in the installed AI SDK version.
+ */
+export type ResearchAgentToolApproval = NonNullable<
+  ToolLoopAgentSettings<never, ToolSet>['toolApproval']
+>;
 
 export interface ResearchAgentOptions {
   model: LanguageModel;
@@ -9,6 +20,7 @@ export interface ResearchAgentOptions {
   instructions: string;
   maxSteps?: number;
   maxTokens?: number;
+  toolApproval?: ResearchAgentToolApproval;
 }
 
 /**
@@ -28,5 +40,6 @@ export function createResearchAgent(options: ResearchAgentOptions): ToolLoopAgen
       tokenBudgetStop(options.maxTokens),
     ],
     toolCallConcurrency: 1,
+    ...(options.toolApproval != null ? { toolApproval: options.toolApproval } : {}),
   });
 }
