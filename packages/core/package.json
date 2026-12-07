@@ -19,6 +19,7 @@
     "@product-intelligence/database": "workspace:*",
     "@product-intelligence/intelligence": "workspace:*",
     "@product-intelligence/profit-engine": "workspace:*",
+    "@product-intelligence/report-engine": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
     "@product-intelligence/task-engine": "workspace:*"
   },

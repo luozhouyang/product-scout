@@ -555,6 +555,9 @@ importers:
       '@product-intelligence/profit-engine':
         specifier: workspace:*
         version: link:../profit-engine
+      '@product-intelligence/report-engine':
+        specifier: workspace:*
+        version: link:../report-engine
       '@product-intelligence/shared':
         specifier: workspace:*
         version: link:../shared
@@ -649,18 +652,9 @@ importers:
       '@product-intelligence/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/database':
+      '@product-intelligence/core':
         specifier: workspace:*
-        version: link:../database
-      '@product-intelligence/intelligence':
-        specifier: workspace:*
-        version: link:../intelligence
-      '@product-intelligence/profit-engine':
-        specifier: workspace:*
-        version: link:../profit-engine
-      '@product-intelligence/report-engine':
-        specifier: workspace:*
-        version: link:../report-engine
+        version: link:../core
       '@product-intelligence/shared':
         specifier: workspace:*
         version: link:../shared

@@ -1,4 +1,4 @@
-import type { ListingRecord } from '@product-intelligence/database';
+import type { ListingRecord } from '@product-intelligence/core';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';

@@ -26,6 +26,7 @@ export type {
   OpportunityRepositoryPort,
   ProfitEnginePort,
   ProfitRepositoryPort,
+  ReportEnginePort,
   ReportRepositoryPort,
   ResearchServicePort,
   SellerRepositoryPort,

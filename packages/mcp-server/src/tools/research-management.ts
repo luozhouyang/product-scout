@@ -3,7 +3,6 @@ import type {
   ResearchTask,
   ResearchTaskStep,
 } from '@product-intelligence/contracts';
-import { generateMarkdownReport } from '@product-intelligence/report-engine';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';
@@ -310,7 +309,7 @@ export function researchManagementTools(services: McpServices): McpToolDefinitio
         };
         const content =
           format === 'markdown'
-            ? generateMarkdownReport(document)
+            ? services.reportEngine.generateMarkdownReport(document)
             : JSON.stringify(
                 {
                   task: toTask(task),

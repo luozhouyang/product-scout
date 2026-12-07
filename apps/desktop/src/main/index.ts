@@ -8,7 +8,7 @@ import {
   createToolApprovalPolicy,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-intelligence/agent-runtime';
-import { AgentRepository, SellerRepository } from '@product-intelligence/database';
+import { AgentRepository } from '@product-intelligence/database';
 import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
 
 import { AgentService } from './agent/agent-service';
@@ -159,9 +159,10 @@ async function bootstrap(): Promise<void> {
     evidence: container.core.repositories.evidence,
     research: container.core.researchService,
     reports: container.core.repositories.research,
-    sellers: new SellerRepository(container.core.database.db),
+    sellers: container.core.repositories.sellers,
     intelligence: container.core.intelligence,
     profitEngine: container.core.profitEngine,
+    reportEngine: container.core.reportEngine,
   };
   const mcpClient = await createInProcessClient(mcpServices);
   const researchTools = await mcpClient.tools();

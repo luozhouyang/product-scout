@@ -16,6 +16,7 @@ import {
   PlatformRepository,
   ProfitRepository,
   ResearchRepository,
+  SellerRepository,
   type DatabaseHandle,
 } from '@product-intelligence/database';
 import {
@@ -30,6 +31,11 @@ import {
   resolveFeeRule,
   simulateProfit,
 } from '@product-intelligence/profit-engine';
+import {
+  generateCsvReport,
+  generateHtmlReport,
+  generateMarkdownReport,
+} from '@product-intelligence/report-engine';
 import { AppError, newId } from '@product-intelligence/shared';
 import {
   sharedTaskScheduler,
@@ -84,6 +90,36 @@ export type {
   CollectionTransportResult,
 } from './services/collection-service.ts';
 export type { CollectionGateway, CollectionGatewayRequest } from '@product-intelligence/connectors';
+export type {
+  ListingRecord,
+  OpportunityScoreRecord,
+  SellerRecord,
+  SellerStats,
+} from '@product-intelligence/database';
+
+/**
+ * Domain functions consumed by application adapters (MCP tools, IPC handlers).
+ *
+ * Re-exported here so adapters depend on the core application surface instead
+ * of the domain packages directly (architecture §13).
+ */
+export {
+  analyzeCompetition,
+  analyzeCustomerSegments,
+  discoverProductOpportunities,
+  validateMarket,
+} from '@product-intelligence/intelligence';
+export {
+  calculateBreakEvenPrice,
+  calculateProfit,
+  resolveFeeRule,
+  simulateProfit,
+} from '@product-intelligence/profit-engine';
+export {
+  generateCsvReport,
+  generateHtmlReport,
+  generateMarkdownReport,
+} from '@product-intelligence/report-engine';
 
 export interface CoreRepositories {
   collectionChunks: CollectionChunkRepository;
@@ -94,6 +130,7 @@ export interface CoreRepositories {
   platforms: PlatformRepository;
   profits: ProfitRepository;
   research: ResearchRepository;
+  sellers: SellerRepository;
 }
 
 export interface CoreContainer {
@@ -127,6 +164,11 @@ export interface CoreContainer {
     analyzeCompetition: typeof analyzeCompetition;
     analyzeCustomerSegments: typeof analyzeCustomerSegments;
     discoverProductOpportunities: typeof discoverProductOpportunities;
+  };
+  reportEngine: {
+    generateMarkdownReport: typeof generateMarkdownReport;
+    generateHtmlReport: typeof generateHtmlReport;
+    generateCsvReport: typeof generateCsvReport;
   };
   close(): void;
 }
@@ -167,6 +209,7 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
       platforms: new PlatformRepository(database.db),
       profits: new ProfitRepository(database.db),
       research: new ResearchRepository(database.db),
+      sellers: new SellerRepository(database.db),
     };
 
     const researchService = new ResearchService({
@@ -205,6 +248,11 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
         analyzeCompetition,
         analyzeCustomerSegments,
         discoverProductOpportunities,
+      },
+      reportEngine: {
+        generateMarkdownReport,
+        generateHtmlReport,
+        generateCsvReport,
       },
       close(): void {
         if (ownsDatabase) {

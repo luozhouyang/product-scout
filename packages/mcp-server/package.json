@@ -13,10 +13,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/database": "workspace:*",
-    "@product-intelligence/intelligence": "workspace:*",
-    "@product-intelligence/profit-engine": "workspace:*",
-    "@product-intelligence/report-engine": "workspace:*",
+    "@product-intelligence/core": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
     "ai": "7.1.1",
     "zod": "catalog:"

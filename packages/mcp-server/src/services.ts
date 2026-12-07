@@ -12,13 +12,12 @@ import type {
   SupplierQuote,
 } from '@product-intelligence/contracts';
 import type {
+  CoreContainer,
   ListingRecord,
   OpportunityScoreRecord,
   SellerRecord,
   SellerStats,
-} from '@product-intelligence/database';
-import type * as intelligence from '@product-intelligence/intelligence';
-import type * as profitEngine from '@product-intelligence/profit-engine';
+} from '@product-intelligence/core';
 
 /**
  * Narrow application-service ports used by the research tools.
@@ -82,19 +81,11 @@ export interface ReportRepositoryPort {
   listReports(taskId: string): ResearchReport[];
 }
 
-export interface IntelligencePort {
-  validateMarket: typeof intelligence.validateMarket;
-  analyzeCompetition: typeof intelligence.analyzeCompetition;
-  analyzeCustomerSegments: typeof intelligence.analyzeCustomerSegments;
-  discoverProductOpportunities: typeof intelligence.discoverProductOpportunities;
-}
+export type IntelligencePort = CoreContainer['intelligence'];
 
-export interface ProfitEnginePort {
-  calculateProfit: typeof profitEngine.calculateProfit;
-  calculateBreakEvenPrice: typeof profitEngine.calculateBreakEvenPrice;
-  resolveFeeRule: typeof profitEngine.resolveFeeRule;
-  simulateProfit: typeof profitEngine.simulateProfit;
-}
+export type ProfitEnginePort = CoreContainer['profitEngine'];
+
+export type ReportEnginePort = CoreContainer['reportEngine'];
 
 export interface McpServices {
   listings: ListingRepositoryPort;
@@ -108,6 +99,7 @@ export interface McpServices {
   sellers?: SellerRepositoryPort;
   intelligence: IntelligencePort;
   profitEngine: ProfitEnginePort;
+  reportEngine: ReportEnginePort;
   now?: () => Date;
   createId?: () => string;
 }

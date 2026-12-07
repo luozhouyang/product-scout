@@ -11,19 +11,20 @@ import type {
   ListingRecord,
   OpportunityScoreRecord,
   SellerRecord,
-} from '@product-intelligence/database';
+} from '@product-intelligence/core';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,
-  discoverProductOpportunities,
-  validateMarket,
-} from '@product-intelligence/intelligence';
-import {
   calculateBreakEvenPrice,
   calculateProfit,
+  discoverProductOpportunities,
+  generateCsvReport,
+  generateHtmlReport,
+  generateMarkdownReport,
   resolveFeeRule,
   simulateProfit,
-} from '@product-intelligence/profit-engine';
+  validateMarket,
+} from '@product-intelligence/core';
 
 import type { McpServices } from './services.ts';
 
@@ -219,6 +220,11 @@ export function createFakeServices(overrides: Partial<McpServices> = {}): McpSer
       calculateBreakEvenPrice,
       resolveFeeRule,
       simulateProfit,
+    },
+    reportEngine: {
+      generateMarkdownReport,
+      generateHtmlReport,
+      generateCsvReport,
     },
     now: () => new Date(NOW),
     createId: () => 'generated-id',
