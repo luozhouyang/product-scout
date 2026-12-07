@@ -1,6 +1,8 @@
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
 
 import { createAppPaths } from './app-paths';
+import { createResearchIpcHandlers } from './ipc/handlers/research';
+import { registerIpcHandlers } from './ipc/router';
 import { registerLifecycle } from './lifecycle';
 import { createLogger } from './logging/logger';
 import { buildContentSecurityPolicy, installCsp } from './security/csp';
@@ -82,12 +84,35 @@ async function bootstrap(): Promise<void> {
     logger.error({ err: error }, 'native messaging server failed to start');
   }
 
-  // TODO(Task 1.2/1.6): register the IPC router once it exists:
-  //   registerIpcHandlers(ipcMain, {
-  //     research: createResearchIpcHandlers(container.core.researchService),
-  //     container,
-  //   });
-  // The handler map lives in `src/main/ipc/handlers/research.ts` and is ready.
+  // Channels without a service yet resolve to a structured NOT_IMPLEMENTED
+  // error, so the renderer never hits Electron's opaque missing-handler fault.
+  registerIpcHandlers(
+    ipcMain,
+    {
+      app: {
+        getInfo: () => ({
+          name: APP_NAME,
+          version: app.getVersion(),
+          isPackaged: app.isPackaged,
+          platform: process.platform as 'darwin' | 'win32' | 'linux',
+          userDataPath: appPaths.userData,
+        }),
+      },
+      research: createResearchIpcHandlers(container.core.researchService),
+      platforms: {
+        list: () => container.core.repositories.platforms.list(),
+        setEnabled: (id, enabled) => {
+          container.core.repositories.platforms.setEnabled(id, enabled);
+          const platform = container.core.repositories.platforms.findById(id);
+          if (platform === undefined) {
+            throw new Error(`platform not found: ${id}`);
+          }
+          return platform;
+        },
+      },
+    },
+    { allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin] },
+  );
 
   registerLifecycle({
     createMainWindow: () => {

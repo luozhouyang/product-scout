@@ -7,6 +7,7 @@ import {
 import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
 
 import { getAppInfo, type AppService } from './handlers/app';
+import type { ResearchIpcHandlers } from './handlers/research';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
 import { getExtensionStatus, installNativeHost, type ExtensionService } from './handlers/extension';
@@ -115,6 +116,7 @@ export interface IpcServices {
   database?: DatabaseService;
   platforms?: PlatformsService;
   dashboard?: DashboardService;
+  research?: ResearchIpcHandlers;
 }
 
 export interface IpcRouterOptions {
@@ -299,6 +301,17 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['dashboard.getSummary'] = fromMap('dashboard.getSummary', () =>
     getDashboardSummary(services.dashboard),
   );
+
+  // Research handlers validate their own inputs and return contract-typed
+  // values, so they are attached directly rather than re-wrapped.
+  if (services.research !== undefined) {
+    const research = services.research;
+    for (const [channel, handler] of Object.entries(research)) {
+      if (channel in handlers) {
+        handlers[channel as IpcChannel] = async (_event, input) => handler(input);
+      }
+    }
+  }
 
   return handlers;
 }
