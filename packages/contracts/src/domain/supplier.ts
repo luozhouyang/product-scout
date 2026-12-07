@@ -110,3 +110,28 @@ export const ActionItemSchema = z.object({
 });
 
 export type ActionItem = z.infer<typeof ActionItemSchema>;
+
+export const ProductConceptSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().min(1),
+  differentiation: z.string().min(1),
+  evidenceIds: z.array(IdSchema).optional(),
+});
+
+export type ProductConcept = z.infer<typeof ProductConceptSchema>;
+
+export const MarketEntryStrategySchema = z.object({
+  opportunityId: IdSchema,
+  targetMarkets: z.array(z.string().min(1)),
+  productConcepts: z.array(ProductConceptSchema),
+  differentiationStrategies: z.array(z.string().min(1)),
+  sourcingRecommendations: z.array(SourcingRecommendationSchema),
+  pricingStrategy: PricingStrategySchema,
+  listingStrategy: ListingStrategySchema,
+  marketingStrategy: MarketingStrategySchema,
+  risks: z.array(RiskAssessmentSchema),
+  actionPlan: z.array(ActionItemSchema),
+  evidenceIds: z.array(IdSchema).optional(),
+});
+
+export type MarketEntryStrategy = z.infer<typeof MarketEntryStrategySchema>;

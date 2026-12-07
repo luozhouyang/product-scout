@@ -37,6 +37,12 @@ export const CollectResultPayloadSchema = z.object({
 
 export type CollectResultPayload = z.infer<typeof CollectResultPayloadSchema>;
 
-export const CollectMessageTypeSchema = z.enum(['collect.task', 'collect.result']);
+export const CollectMessageTypeSchema = z.enum([
+  'collect.task',
+  'collect.result',
+  'collect.pause',
+  'collect.resume',
+  'collect.cancel',
+]);
 
 export type CollectMessageType = z.infer<typeof CollectMessageTypeSchema>;

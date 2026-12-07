@@ -6,6 +6,7 @@ import {
   AgentSessionSchema,
   AgentToolCallSchema,
 } from '../domain/agent.ts';
+import { EvidenceSchema } from '../domain/evidence.ts';
 import { MarketSchema, TrendObservationSchema } from '../domain/market.ts';
 import {
   OpportunityEvidenceSchema,
@@ -451,6 +452,10 @@ export const IpcMap = {
     output: PlatformSchema,
   },
   'dashboard.getSummary': { input: z.undefined(), output: DashboardSummarySchema },
+  'evidence.get': {
+    input: z.object({ evidenceId: IdSchema }),
+    output: EvidenceSchema,
+  },
   'research.create': { input: ResearchTaskInputSchema, output: ResearchTaskSchema },
   'research.list': { input: ResearchListInputSchema, output: z.array(ResearchTaskSchema) },
   'research.get': { input: ResearchIdInputSchema, output: ResearchTaskSchema },

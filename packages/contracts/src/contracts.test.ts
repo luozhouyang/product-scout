@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { CollectTaskPayloadSchema, MessageEnvelopeSchema, PlatformListingSchema } from './index.ts';
+import {
+  CollectMessageTypeSchema,
+  CollectTaskPayloadSchema,
+  CollectionEventSchema,
+  EvidenceSchema,
+  IpcMap,
+  MessageEnvelopeSchema,
+  OpportunityScoreSchema,
+  PlatformListingSchema,
+} from './index.ts';
 
 describe('contracts', () => {
   it('parses a valid collect task envelope', () => {
@@ -48,6 +57,82 @@ describe('contracts', () => {
         platform: 'amazon',
         action: 'search',
         url: 'https://example.com',
+      }),
+    ).toThrow();
+  });
+
+  it('exposes the evidence.get ipc channel', () => {
+    expect(Object.hasOwn(IpcMap, 'evidence.get')).toBe(true);
+
+    const input = IpcMap['evidence.get'].input.parse({ evidenceId: 'evidence-1' });
+    expect(input).toEqual({ evidenceId: 'evidence-1' });
+    expect(IpcMap['evidence.get'].output).toBe(EvidenceSchema);
+
+    const evidence = IpcMap['evidence.get'].output.parse({
+      id: 'evidence-1',
+      sourceType: 'marketplace',
+      collectedAt: '2026-12-07T00:00:00.000Z',
+      metadata: {},
+    });
+    expect(evidence.sourceType).toBe('marketplace');
+  });
+
+  it('accepts collect pause, resume and cancel message types', () => {
+    expect(CollectMessageTypeSchema.parse('collect.pause')).toBe('collect.pause');
+    expect(CollectMessageTypeSchema.parse('collect.resume')).toBe('collect.resume');
+    expect(CollectMessageTypeSchema.parse('collect.cancel')).toBe('collect.cancel');
+    expect(() => CollectMessageTypeSchema.parse('collect.unknown')).toThrow();
+  });
+
+  it('validates opportunity score coverage and status', () => {
+    const score = OpportunityScoreSchema.parse({
+      opportunityId: 'opportunity-1',
+      totalScore: 78,
+      dimensions: {
+        demand: 80,
+        growth: 70,
+        competition: 60,
+        profitability: 90,
+        entryFeasibility: 75,
+      },
+      evidenceConfidence: 0.8,
+      missingData: ['salesEstimate'],
+      scoreVersion: 'v1',
+      coverage: 0.75,
+      status: 'low_confidence',
+    });
+
+    expect(score.coverage).toBe(0.75);
+    expect(score.status).toBe('low_confidence');
+
+    expect(() =>
+      OpportunityScoreSchema.parse({
+        ...score,
+        coverage: 1.5,
+      }),
+    ).toThrow();
+
+    expect(() =>
+      OpportunityScoreSchema.parse({
+        ...score,
+        status: 'unknown',
+      }),
+    ).toThrow();
+  });
+
+  it('parses collection events as a discriminated union', () => {
+    const failed = CollectionEventSchema.parse({
+      type: 'task.failed',
+      taskId: 'task-1',
+      error: 'page blocked',
+    });
+
+    expect(failed.type).toBe('task.failed');
+
+    expect(() =>
+      CollectionEventSchema.parse({
+        type: 'task.unknown',
+        taskId: 'task-1',
       }),
     ).toThrow();
   });

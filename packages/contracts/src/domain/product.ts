@@ -47,6 +47,23 @@ export const PlatformListingSchema = z.object({
 
 export type PlatformListing = z.infer<typeof PlatformListingSchema>;
 
+export const ListingSellerRefSchema = z.object({
+  externalId: z.string().min(1),
+  name: z.string().optional(),
+});
+
+export type ListingSellerRef = z.infer<typeof ListingSellerRefSchema>;
+
+/** Full listing payload returned by a platform adapter's detail extraction. */
+export const ListingDetailSchema = PlatformListingSchema.extend({
+  images: z.array(UrlSchema),
+  seller: ListingSellerRefSchema.optional(),
+  rating: z.number().min(0).max(5).optional(),
+  reviewCount: z.number().int().nonnegative().optional(),
+});
+
+export type ListingDetail = z.infer<typeof ListingDetailSchema>;
+
 export const ProductMatchTypeSchema = z.enum([
   'same_product',
   'similar_product',
