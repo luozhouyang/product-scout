@@ -1,9 +1,10 @@
 /**
  * Research planner (spec §13.1–13.2).
  *
- * The planner asks an injected model provider for a JSON plan, validates every
- * step with Zod, rejects unknown tools and cycles, and returns a typed
- * `AgentPlan`. It never executes tools and never reads configuration itself.
+ * The planner asks an injected AI SDK `LanguageModel` for a structured plan,
+ * validates every step with Zod, rejects unknown tools and cycles, and returns
+ * a typed `AgentPlan`. It never executes tools and never reads configuration
+ * itself.
  *
  * Usage is returned per call (`createPlanWithUsage`) so concurrent sessions
  * sharing one planner cannot attribute tokens to each other. Model calls are
@@ -12,14 +13,11 @@
 
 import type { AgentPlan } from '@product-intelligence/contracts';
 import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
+import { generateText, Output, type LanguageModel } from 'ai';
+import { z } from 'zod';
 
-import {
-  EMPTY_MODEL_USAGE,
-  normalizeModelError,
-  readUsage,
-  type GenerateCapableProvider,
-  type ModelUsage,
-} from '../model-providers/provider.ts';
+import { normalizeModelError } from '../model-providers/provider.ts';
+import { toModelUsage, type ModelUsage } from '../model/usage.ts';
 import {
   effectiveStepLimit,
   normalizePlan,
@@ -33,9 +31,24 @@ import {
   createAbortScope,
   isAborted,
   settleWithTimeout,
+  type AbortScope,
 } from '../utils/abort.ts';
 
 export const DEFAULT_PLANNER_TIMEOUT_MS = 120_000;
+
+/** Shape the model must produce. Normalization fills ids, names and deps after. */
+const PlannerOutputSchema = z.object({
+  steps: z.array(
+    z.object({
+      id: z.string().optional(),
+      name: z.string().min(1),
+      tool: z.string().min(1),
+      input: z.unknown(),
+      dependsOn: z.array(z.string()).optional(),
+      estimatedStage: z.string().optional(),
+    }),
+  ),
+});
 
 export interface PlannerCallOptions {
   signal?: AbortSignal;
@@ -49,7 +62,8 @@ export interface PlannerResult {
 }
 
 export interface ResearchPlannerOptions {
-  provider: GenerateCapableProvider;
+  /** The AI SDK model used for the planning call. */
+  model: LanguageModel;
   /** Registered tool names. Any tool outside this list is rejected. */
   allowedTools: readonly string[];
   /** Effective step limit, clamped to 12. */
@@ -81,7 +95,7 @@ export interface ResearchPlannerPort {
 }
 
 export class ResearchPlanner implements ResearchPlannerPort {
-  private readonly provider: GenerateCapableProvider;
+  private readonly model: LanguageModel;
   private readonly allowedTools: readonly string[];
   private readonly maxSteps: number;
   private readonly maxOutputTokens: number;
@@ -93,7 +107,7 @@ export class ResearchPlanner implements ResearchPlannerPort {
   private lastUsageValue: ModelUsage | undefined;
 
   constructor(options: ResearchPlannerOptions) {
-    this.provider = options.provider;
+    this.model = options.model;
     this.allowedTools = [...options.allowedTools];
     this.maxSteps = effectiveStepLimit(options.maxSteps);
     this.maxOutputTokens = sanitizeInteger(options.maxOutputTokens, 1024, 1);
@@ -144,61 +158,64 @@ export class ResearchPlanner implements ResearchPlannerPort {
         throw cancellationError('research planning cancelled');
       }
 
-      let response: unknown;
-      try {
-        response = await settleWithTimeout(
-          Promise.resolve().then(() =>
-            this.provider.generate({
-              system,
-              messages: [{ role: 'user', content: buildUserPrompt(goal, context) }],
-              responseFormat: 'json',
-              maxOutputTokens: this.maxOutputTokens,
-              signal: scope.signal,
-              ...(this.temperature === undefined ? {} : { temperature: this.temperature }),
-            }),
-          ),
-          timeoutMs,
-          scope,
-          new AppError('MODEL_ERROR', `research planner timed out after ${timeoutMs}ms`, {
-            retryable: true,
-            context: { timeoutMs },
-          }),
-          cancellationError('research planning cancelled'),
-        );
-      } catch (error) {
-        if (isAppError(error)) {
-          throw error;
-        }
-        throw normalizeModelError(error, 'research planner');
-      }
+      const output = await this.generatePlan(goal, context, system, scope, timeoutMs);
 
       if (isAborted(scope.signal)) {
         throw cancellationError('research planning cancelled');
       }
 
-      const usage = readUsage(response) ?? { ...EMPTY_MODEL_USAGE };
+      const plan = normalizePlan(
+        { steps: output.output.steps, goal },
+        {
+          allowedTools: this.allowedTools,
+          maxSteps: this.maxSteps,
+          planId: this.generateId(),
+          generateId: this.generateId,
+          now: this.now,
+        },
+      );
+      const usage = toModelUsage(output.usage);
       this.lastUsageValue = usage;
-      return { plan: this.normalizeResponse(goal, response), usage };
+      return { plan, usage };
     } finally {
       scope.dispose();
     }
   }
 
-  private normalizeResponse(goal: string, response: unknown): AgentPlan {
-    const payload = extractPlanPayload(response);
-    const rawPlan = extractRawPlan(payload);
-    const planInput: PlanInput = {
-      steps: rawPlan.steps,
-      goal,
-      ...(rawPlan.planId === undefined ? {} : { id: rawPlan.planId }),
-    };
-    return normalizePlan(planInput, {
-      allowedTools: this.allowedTools,
-      maxSteps: this.maxSteps,
-      planId: this.generateId(),
-      generateId: this.generateId,
-      now: this.now,
-    });
+  private async generatePlan(
+    goal: string,
+    context: Record<string, unknown>,
+    system: string,
+    scope: AbortScope,
+    timeoutMs: number,
+  ) {
+    try {
+      return await settleWithTimeout(
+        Promise.resolve().then(() =>
+          generateText({
+            model: this.model,
+            instructions: system,
+            prompt: buildUserPrompt(goal, context),
+            output: Output.object({ schema: PlannerOutputSchema }),
+            maxOutputTokens: this.maxOutputTokens,
+            abortSignal: scope.signal,
+            ...(this.temperature === undefined ? {} : { temperature: this.temperature }),
+          }),
+        ),
+        timeoutMs,
+        scope,
+        new AppError('MODEL_ERROR', `research planner timed out after ${timeoutMs}ms`, {
+          retryable: true,
+          context: { timeoutMs },
+        }),
+        cancellationError('research planning cancelled'),
+      );
+    } catch (error) {
+      if (isAppError(error)) {
+        throw error;
+      }
+      throw normalizeModelError(error, 'research planner');
+    }
   }
 }
 
@@ -215,61 +232,6 @@ function buildUserPrompt(goal: string, context: Record<string, unknown>): string
     '',
     'Return the JSON plan now.',
   ].join('\n');
-}
-
-interface RawPlan {
-  steps: PlanInput['steps'];
-  planId?: string;
-}
-
-/**
- * Accepts both real provider results (`{ text }`) and pre-parsed objects. A
- * couple of tests and tools pass the JSON payload directly, which keeps the
- * planner usable as a pure function.
- */
-function extractPlanPayload(response: unknown): unknown {
-  if (typeof response === 'string') {
-    return parseJson(response);
-  }
-  if (typeof response === 'object' && response !== null) {
-    const text = (response as { text?: unknown }).text;
-    if (typeof text === 'string') {
-      return parseJson(text);
-    }
-    if ('steps' in response) {
-      return response;
-    }
-  }
-  throw planError('model returned an invalid research plan response');
-}
-
-function extractRawPlan(payload: unknown): RawPlan {
-  if (typeof payload !== 'object' || payload === null) {
-    throw planError('model returned a non-object research plan');
-  }
-  const record = payload as Record<string, unknown>;
-  const steps = record['steps'];
-  if (!Array.isArray(steps)) {
-    throw planError('model plan is missing a steps array');
-  }
-  const planId = record['id'];
-  return {
-    steps: steps as PlanInput['steps'],
-    ...(typeof planId === 'string' && planId.length > 0 ? { planId } : {}),
-  };
-}
-
-function parseJson(text: string): unknown {
-  const trimmed = text.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  const candidate = fenced?.[1] ?? trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch (error) {
-    throw planError('model returned invalid JSON for the research plan', {
-      cause: error instanceof Error ? error.message : String(error),
-    });
-  }
 }
 
 function safeJson(value: unknown): string {

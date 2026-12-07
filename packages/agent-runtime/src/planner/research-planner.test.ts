@@ -1,26 +1,82 @@
-import { describe, expect, it, vi } from 'vitest';
+import { MockLanguageModelV4 } from 'ai/test';
+import { describe, expect, it } from 'vitest';
 
 import { ResearchPlanner } from './research-planner.ts';
 
-function jsonProvider(payload: unknown) {
-  return {
-    generate: vi.fn().mockResolvedValue({
-      text: JSON.stringify(payload),
-      model: 'test-model',
-      usage: { inputTokens: 10, outputTokens: 20 },
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 20, text: 20, reasoning: undefined },
+};
+
+function planModel(payload: unknown): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: 'text', text: JSON.stringify(payload) }],
+      finishReason: { unified: 'stop', raw: undefined },
+      usage,
+      warnings: [],
     }),
+  });
+}
+
+function textModel(text: string): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: 'text', text }],
+      finishReason: { unified: 'stop', raw: undefined },
+      usage,
+      warnings: [],
+    }),
+  });
+}
+
+function failingModel(error: Error): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw error;
+    },
+  });
+}
+
+function step(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    name: 'Search',
+    tool: 'search_marketplace_products',
+    input: {},
+    dependsOn: [],
+    ...overrides,
   };
 }
 
-describe('ResearchPlanner', () => {
-  it('rejects a plan with unknown tools', async () => {
-    const provider = {
-      generate: vi.fn().mockResolvedValue({
-        steps: [{ tool: 'drop_database', input: {} }],
-      }),
-    };
+describe('ResearchPlanner (AI SDK)', () => {
+  it('parses a plan and reports usage', async () => {
     const planner = new ResearchPlanner({
-      provider,
+      model: planModel({
+        steps: [
+          {
+            id: 's1',
+            name: 'Search Etsy',
+            tool: 'search_marketplace_products',
+            input: { query: 'wall art' },
+            dependsOn: [],
+          },
+        ],
+      }),
+      allowedTools: ['search_marketplace_products'],
+    });
+
+    const result = await planner.createPlanWithUsage('find niches', {});
+
+    expect(result.plan.steps).toHaveLength(1);
+    expect(result.plan.goal).toBe('find niches');
+    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 20 });
+  });
+
+  it('rejects a plan that uses an unregistered tool', async () => {
+    const planner = new ResearchPlanner({
+      model: planModel({
+        steps: [{ id: 's1', name: 'Drop', tool: 'drop_database', input: {}, dependsOn: [] }],
+      }),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -29,25 +85,19 @@ describe('ResearchPlanner', () => {
     });
   });
 
-  it('normalizes a fenced JSON plan from the model', async () => {
-    const provider = {
-      generate: vi.fn().mockResolvedValue({
-        text: [
-          '```json',
-          JSON.stringify({
-            steps: [
-              { id: 'collect', tool: 'search_marketplace_products', input: { query: 'botanical' } },
-              { name: 'Inspect detail', tool: 'get_listing_detail', dependsOn: ['collect'] },
-            ],
-          }),
-          '```',
-        ].join('\n'),
-        model: 'test-model',
-        usage: { inputTokens: 10, outputTokens: 20 },
-      }),
-    };
+  it('normalizes missing optional fields and records plan metadata', async () => {
     const planner = new ResearchPlanner({
-      provider,
+      model: planModel({
+        steps: [
+          { id: 'collect', name: 'Collect', tool: 'search_marketplace_products', input: {} },
+          {
+            name: 'Inspect detail',
+            tool: 'get_listing_detail',
+            input: { listingId: 'x' },
+            dependsOn: ['collect'],
+          },
+        ],
+      }),
       allowedTools: ['search_marketplace_products', 'get_listing_detail'],
     });
 
@@ -56,38 +106,44 @@ describe('ResearchPlanner', () => {
     expect(plan.goal).toBe('find niches');
     expect(plan.id).toEqual(expect.any(String));
     expect(plan.createdAt).toEqual(expect.any(String));
-    expect(plan.steps).toHaveLength(2);
     expect(plan.steps[0]).toMatchObject({
       id: 'collect',
-      name: 'search_marketplace_products',
+      name: 'Collect',
       tool: 'search_marketplace_products',
-      input: { query: 'botanical' },
+      input: {},
       dependsOn: [],
     });
     expect(plan.steps[1]).toMatchObject({
       id: 'step-2',
       name: 'Inspect detail',
       tool: 'get_listing_detail',
-      input: {},
+      input: { listingId: 'x' },
       dependsOn: ['collect'],
     });
-    expect(provider.generate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        responseFormat: 'json',
-        system: expect.stringContaining('search_marketplace_products'),
-      }),
+  });
+
+  it('requests structured JSON output from the model', async () => {
+    const model = planModel({ steps: [step()] });
+    const planner = new ResearchPlanner({
+      model,
+      allowedTools: ['search_marketplace_products'],
+    });
+
+    await planner.createPlan('find niches', {});
+
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(model.doGenerateCalls[0]).toMatchObject({
+      maxOutputTokens: 1024,
+      responseFormat: expect.objectContaining({ type: 'json' }),
+    });
+    expect(model.doGenerateCalls[0]?.responseFormat).toEqual(
+      expect.objectContaining({ schema: expect.any(Object) }),
     );
   });
 
   it('rejects a plan with more than twelve steps', async () => {
-    const provider = jsonProvider({
-      steps: Array.from({ length: 13 }, (_, index) => ({
-        tool: 'search_marketplace_products',
-        input: { index },
-      })),
-    });
     const planner = new ResearchPlanner({
-      provider,
+      model: planModel({ steps: Array.from({ length: 13 }, () => step()) }),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -98,7 +154,7 @@ describe('ResearchPlanner', () => {
 
   it('rejects an empty plan', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({ steps: [] }),
+      model: planModel({ steps: [] }),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -109,9 +165,7 @@ describe('ResearchPlanner', () => {
 
   it('rejects dependencies on unknown steps', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: [{ tool: 'search_marketplace_products', dependsOn: ['missing'] }],
-      }),
+      model: planModel({ steps: [step({ dependsOn: ['missing'] })] }),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -122,11 +176,8 @@ describe('ResearchPlanner', () => {
 
   it('rejects duplicate step ids', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: [
-          { id: 'same', tool: 'search_marketplace_products' },
-          { id: 'same', tool: 'search_marketplace_products' },
-        ],
+      model: planModel({
+        steps: [step({ id: 'same' }), step({ id: 'same' })],
       }),
       allowedTools: ['search_marketplace_products'],
     });
@@ -138,11 +189,8 @@ describe('ResearchPlanner', () => {
 
   it('rejects dependency cycles', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: [
-          { id: 'a', tool: 'search_marketplace_products', dependsOn: ['b'] },
-          { id: 'b', tool: 'search_marketplace_products', dependsOn: ['a'] },
-        ],
+      model: planModel({
+        steps: [step({ id: 'a', dependsOn: ['b'] }), step({ id: 'b', dependsOn: ['a'] })],
       }),
       allowedTools: ['search_marketplace_products'],
     });
@@ -152,20 +200,20 @@ describe('ResearchPlanner', () => {
     });
   });
 
-  it('rejects non-JSON model output', async () => {
+  it('wraps an unparsable model response as a model error', async () => {
     const planner = new ResearchPlanner({
-      provider: { generate: vi.fn().mockResolvedValue({ text: 'I will research this for you.' }) },
+      model: textModel('I will research this for you.'),
       allowedTools: ['search_marketplace_products'],
     });
 
     await expect(planner.createPlan('prose', {})).rejects.toMatchObject({
-      code: 'AGENT_ERROR',
+      code: 'MODEL_ERROR',
     });
   });
 
-  it('wraps provider failures as model errors', async () => {
+  it('wraps model failures as model errors', async () => {
     const planner = new ResearchPlanner({
-      provider: { generate: vi.fn().mockRejectedValue(new Error('network down')) },
+      model: failingModel(new Error('network down')),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -176,9 +224,7 @@ describe('ResearchPlanner', () => {
 
   it('honors a lower configured step limit', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: [{ tool: 'search_marketplace_products' }, { tool: 'search_marketplace_products' }],
-      }),
+      model: planModel({ steps: [step(), step()] }),
       allowedTools: ['search_marketplace_products'],
       maxSteps: 1,
     });
@@ -190,19 +236,17 @@ describe('ResearchPlanner', () => {
 
   it('aborts the model request when the planning timeout elapses', async () => {
     let observedAbort = false;
-    const provider = {
-      generate: vi.fn().mockImplementation(
-        (request: { signal?: AbortSignal }) =>
-          new Promise((_resolve, reject) => {
-            request.signal?.addEventListener('abort', () => {
-              observedAbort = true;
-              reject(new Error('aborted'));
-            });
-          }),
-      ),
-    };
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) =>
+        await new Promise((_resolve, reject) => {
+          options.abortSignal?.addEventListener('abort', () => {
+            observedAbort = true;
+            reject(new Error('aborted'));
+          });
+        }),
+    });
     const planner = new ResearchPlanner({
-      provider,
+      model,
       allowedTools: ['search_marketplace_products'],
       timeoutMs: 10,
     });
@@ -214,9 +258,9 @@ describe('ResearchPlanner', () => {
   });
 
   it('honors a pre-aborted signal without calling the model', async () => {
-    const provider = { generate: vi.fn() };
+    const model = planModel({ steps: [step()] });
     const planner = new ResearchPlanner({
-      provider,
+      model,
       allowedTools: ['search_marketplace_products'],
     });
     const controller = new AbortController();
@@ -225,14 +269,12 @@ describe('ResearchPlanner', () => {
     await expect(
       planner.createPlan('cancelled goal', {}, { signal: controller.signal }),
     ).rejects.toMatchObject({ code: 'TASK_CANCELLED' });
-    expect(provider.generate).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(0);
   });
 
-  it('returns usage from the planning call instead of shared state', async () => {
+  it('returns usage from each planning call instead of shared state', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: [{ tool: 'search_marketplace_products' }],
-      }),
+      model: planModel({ steps: [step()] }),
       allowedTools: ['search_marketplace_products'],
     });
 
@@ -247,11 +289,7 @@ describe('ResearchPlanner', () => {
 
   it('ignores non-finite step limits instead of removing the hard cap', async () => {
     const planner = new ResearchPlanner({
-      provider: jsonProvider({
-        steps: Array.from({ length: 13 }, () => ({
-          tool: 'search_marketplace_products',
-        })),
-      }),
+      model: planModel({ steps: Array.from({ length: 13 }, () => step()) }),
       allowedTools: ['search_marketplace_products'],
       maxSteps: Number.NaN,
     });
