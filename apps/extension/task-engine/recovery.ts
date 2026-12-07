@@ -31,20 +31,19 @@ export async function recoverInterruptedTasks(
   const withCheckpoint: string[] = [];
 
   for (const task of interrupted) {
-    const checkpoint =
-      task.checkpoint === undefined
-        ? await options.checkpoints?.get(task.taskId)
-        : { taskId: task.taskId };
+    const checkpointRecord = await options.checkpoints?.get(task.taskId);
+    const checkpoint = task.checkpoint ?? checkpointRecord?.cursor;
 
     const next: TaskRecord = {
       ...task,
       status: 'accepted',
       updatedAt: now(),
+      ...(checkpoint === undefined ? {} : { checkpoint }),
     };
     await options.store.put(next);
     recovered.push(next);
 
-    if (checkpoint !== undefined) {
+    if (checkpointRecord !== undefined || checkpoint !== undefined) {
       withCheckpoint.push(task.taskId);
     }
   }

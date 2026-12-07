@@ -83,7 +83,8 @@ export function getDatabase(name: string = DATABASE_NAME): Promise<ExtensionData
     return cached;
   }
 
-  const connection = openDB<ExtensionDatabase>(name, DATABASE_VERSION, {
+  let connection: Promise<ExtensionDatabaseHandle>;
+  connection = openDB<ExtensionDatabase>(name, DATABASE_VERSION, {
     upgrade(database) {
       if (!database.objectStoreNames.contains('tasks')) {
         const tasks = database.createObjectStore('tasks', { keyPath: 'taskId' });
@@ -101,10 +102,20 @@ export function getDatabase(name: string = DATABASE_NAME): Promise<ExtensionData
       }
     },
     blocked() {
+      // Another context holds this database open and must close it before our
+      // upgrade can proceed; nothing to do here except log the wait.
       console.warn(`[storage] upgrade blocked for database "${name}"`);
     },
     blocking() {
-      console.warn(`[storage] another context wants to upgrade database "${name}"`);
+      // A newer version wants to open: release our connection so it is not
+      // blocked forever. The next operation reopens at the new version.
+      console.warn(`[storage] closing database "${name}" to unblock an upgrade`);
+      connections.delete(name);
+      void connection
+        .then((database) => {
+          database.close();
+        })
+        .catch(() => undefined);
     },
   }).catch((error: unknown) => {
     connections.delete(name);

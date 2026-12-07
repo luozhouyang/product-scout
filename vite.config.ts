@@ -30,7 +30,7 @@ export default defineConfig({
           include: [
             'tests/**/*.test.ts',
             'packages/**/*.test.ts',
-            'apps/**/*.test.ts',
+            'apps/desktop/**/*.test.ts',
             'tools/**/*.test.ts',
             'resources/**/*.test.ts',
           ],
@@ -41,11 +41,15 @@ export default defineConfig({
           name: 'dom',
           environment: 'jsdom',
           setupFiles: ['./tests/setup/dom.ts'],
-          include: [
-            'packages/ui/**/*.test.tsx',
-            'apps/desktop/src/renderer/**/*.test.tsx',
-            'apps/extension/**/*.test.tsx',
-          ],
+          include: ['packages/ui/**/*.test.tsx', 'apps/desktop/src/renderer/**/*.test.tsx'],
+        },
+      },
+      {
+        test: {
+          name: 'extension',
+          environment: 'jsdom',
+          setupFiles: ['./tests/setup/extension.ts'],
+          include: ['apps/extension/**/*.test.{ts,tsx}'],
         },
       },
     ],

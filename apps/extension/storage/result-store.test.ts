@@ -1,0 +1,101 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { ResultStore, deriveResultId } from './result-store';
+import { TaskStore } from './task-store';
+
+const TASK_ID = 'task-results';
+const EXTRACTED_AT = '2026-12-07T00:00:00.000Z';
+
+function task() {
+  return {
+    taskId: TASK_ID,
+    status: 'running' as const,
+    recordsCollected: 0,
+    updatedAt: EXTRACTED_AT,
+  };
+}
+
+function chunk(chunkIndex: number, records: unknown[], pageIndex = 0) {
+  return {
+    taskId: TASK_ID,
+    platform: 'etsy',
+    pageUrl: 'https://www.etsy.com/search?q=test',
+    records,
+    extractedAt: EXTRACTED_AT,
+    pageIndex,
+    chunkIndex,
+  };
+}
+
+let tasks: TaskStore;
+let results: ResultStore;
+
+beforeEach(async () => {
+  tasks = await TaskStore.open('result-store-test');
+  results = await ResultStore.open('result-store-test');
+});
+
+describe('ResultStore.ingest', () => {
+  it('ingests the same chunk twice into one row with stable counters', async () => {
+    await tasks.put(task());
+
+    const input = chunk(0, [{ id: 1 }, { id: 2 }]);
+    const first = await results.ingest(input, { receivedAt: EXTRACTED_AT });
+    const second = await results.ingest(input, { receivedAt: EXTRACTED_AT });
+
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(false);
+    expect(first.record.resultId).toBe(`${TASK_ID}:0:0`);
+    expect(await results.countByTask(TASK_ID)).toBe(1);
+
+    const stored = await tasks.get(TASK_ID);
+    expect(stored).toMatchObject({ recordsCollected: 2, resultCount: 1 });
+  });
+
+  it('recomputes counters from the store instead of adding deltas', async () => {
+    await tasks.put(task());
+
+    await results.ingest(chunk(0, [{ id: 1 }, { id: 2 }]), { receivedAt: EXTRACTED_AT });
+    await results.ingest(chunk(1, [{ id: 3 }]), { receivedAt: EXTRACTED_AT });
+    // Replay of the first chunk must not inflate either counter.
+    await results.ingest(chunk(0, [{ id: 1 }, { id: 2 }]), { receivedAt: EXTRACTED_AT });
+
+    const stored = await tasks.get(TASK_ID);
+    expect(stored).toMatchObject({ recordsCollected: 3, resultCount: 2 });
+    expect(await results.countByTask(TASK_ID)).toBe(2);
+  });
+
+  it('keeps the checkpoint supplied with a chunk', async () => {
+    await tasks.put(task());
+
+    await results.ingest(
+      { ...chunk(0, [{ id: 1 }]), checkpoint: 'cursor-2' },
+      { receivedAt: EXTRACTED_AT },
+    );
+
+    expect((await tasks.get(TASK_ID))?.checkpoint).toBe('cursor-2');
+  });
+
+  it('persists a result even when the task row is missing', async () => {
+    const outcome = await results.ingest(chunk(0, [{ id: 1 }]));
+
+    expect(outcome.created).toBe(true);
+    expect(outcome.task).toBeUndefined();
+    expect(await results.countByTask(TASK_ID)).toBe(1);
+  });
+
+  it('derives ids from page and chunk and falls back to the envelope id', () => {
+    expect(deriveResultId(chunk(3, [], 2))).toBe(`${TASK_ID}:2:3`);
+    expect(
+      deriveResultId({ ...chunk(0, []), chunkIndex: undefined, pageIndex: undefined }, 'env-1'),
+    ).toBe('env-1');
+    expect(
+      deriveResultId({
+        ...chunk(0, []),
+        chunkIndex: undefined,
+        pageIndex: undefined,
+        resultId: 'r-1',
+      }),
+    ).toBe('r-1');
+  });
+});

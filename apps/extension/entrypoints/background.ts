@@ -1,8 +1,4 @@
-import {
-  CollectResultPayloadSchema,
-  CollectTaskPayloadSchema,
-  type MessageEnvelope,
-} from '@product-intelligence/contracts';
+import { CollectTaskPayloadSchema, type MessageEnvelope } from '@product-intelligence/contracts';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 
@@ -15,13 +11,14 @@ import {
   type InternalResponse,
 } from '../messaging/internal';
 import {
-  createNativeClient,
-  NATIVE_HOST_TOKEN_STORAGE_KEY,
-  type NativeClient,
+  NATIVE_HOST_NAME,
+  NativeClient,
   type NativeClientStatus,
 } from '../messaging/native-client';
+import { OutboundMessenger } from '../messaging/outbound';
 import { CheckpointStore } from '../storage/checkpoint-store';
-import { ResultStore } from '../storage/result-store';
+import type { TaskRecord } from '../storage/db';
+import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
 import { TaskDispatcher } from '../task-engine/dispatcher';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
@@ -42,14 +39,23 @@ class ExtensionRuntime {
   private scheduler!: Scheduler;
   private tabs!: TabManager;
   private nativeClient: NativeClient | null = null;
+  private messenger: OutboundMessenger | null = null;
   private readonly router = new EventRouter();
+  private readonly announcedTasks = new Set<string>();
   private connection: NativeClientStatus = { status: 'disconnected' };
   private started: Promise<void> | null = null;
   private initialized = false;
 
   /** Idempotent bootstrap shared by messages, alarms and startup. */
   start(): Promise<void> {
-    this.started ??= this.bootstrap();
+    if (this.started === null) {
+      this.started = this.bootstrap().catch((error: unknown) => {
+        // A failed bootstrap must be retried by the next message/wakeup
+        // instead of being cached as a permanently rejected promise.
+        this.started = null;
+        throw error;
+      });
+    }
     return this.started;
   }
 
@@ -62,9 +68,13 @@ class ExtensionRuntime {
           return { ok: true, state: await this.snapshot() };
         case 'task.pause':
           await this.dispatcher.pause(request.taskId);
+          if (this.scheduler.activeTask === request.taskId) {
+            await this.scheduler.release(request.taskId);
+          }
           return { ok: true, state: await this.snapshot() };
         case 'task.resume':
           await this.dispatcher.resume(request.taskId);
+          await this.scheduler.kick();
           return { ok: true, state: await this.snapshot() };
         case 'task.cancel':
           await this.dispatcher.cancel(request.taskId);
@@ -72,10 +82,6 @@ class ExtensionRuntime {
           await this.tabs.closeAllTaskTabs();
           return { ok: true, state: await this.snapshot() };
         case 'native.reconnect':
-          await this.reconnect();
-          return { ok: true, state: await this.snapshot() };
-        case 'native.token':
-          await this.saveToken(request.token);
           await this.reconnect();
           return { ok: true, state: await this.snapshot() };
       }
@@ -93,9 +99,12 @@ class ExtensionRuntime {
     this.checkpoints = await CheckpointStore.open();
 
     this.tabs = new TabManager();
+    await this.tabs.restore();
+
     this.dispatcher = new TaskDispatcher({
       store: this.store,
-      onChange: () => {
+      onChange: (task) => {
+        this.publishTaskChange(task);
         void this.publish();
       },
     });
@@ -127,45 +136,48 @@ class ExtensionRuntime {
 
     await recoverInterruptedTasks({ store: this.store, checkpoints: this.checkpoints });
 
-    const token = await this.readToken();
-    this.bindNative(token);
-    if (token !== '') {
-      await this.nativeClient?.connect();
-    } else {
-      this.connection = {
-        status: 'disconnected',
-        lastError: 'Native host token is not configured',
-      };
-      await this.publish();
-    }
+    this.bindNative();
+    await this.nativeClient?.connect();
 
     this.initialized = true;
+    await this.publish();
   }
 
-  private bindNative(token: string): void {
-    this.nativeClient = createNativeClient(token);
-    this.nativeClient.onStatus((status) => {
+  private bindNative(): void {
+    this.nativeClient?.disconnect();
+    const client = new NativeClient({ hostName: NATIVE_HOST_NAME });
+    this.nativeClient = client;
+    this.messenger = new OutboundMessenger(client);
+
+    client.onStatus((status) => {
       this.connection = status;
       void this.publish();
     });
-    this.nativeClient.onEnvelope((envelope) => {
+    client.onEnvelope((envelope) => {
       this.router.dispatch(envelope);
     });
   }
 
   private async reconnect(): Promise<void> {
-    const token = await this.readToken();
-    this.nativeClient?.disconnect();
-    this.bindNative(token);
-    if (token === '') {
-      this.connection = {
-        status: 'disconnected',
-        lastError: 'Native host token is not configured',
-      };
-      await this.publish();
+    this.bindNative();
+    await this.nativeClient?.connect();
+    await this.publish();
+  }
+
+  private publishTaskChange(task: TaskRecord): void {
+    if (this.messenger === null) {
       return;
     }
-    await this.nativeClient?.connect();
+
+    // Announce a task once per worker lifetime; every other transition is a
+    // progress event. `task.accepted` never depends on extraction.
+    if (task.status === 'accepted' && !this.announcedTasks.has(task.taskId)) {
+      this.announcedTasks.add(task.taskId);
+      this.messenger.taskAccepted(task);
+      return;
+    }
+
+    this.messenger.taskProgress(task);
   }
 
   private async handleHostMessage(envelope: MessageEnvelope): Promise<void> {
@@ -181,52 +193,13 @@ class ExtensionRuntime {
           await this.scheduler.kick();
           break;
         }
-        case 'collect.result': {
-          const payload = CollectResultPayloadSchema.safeParse(envelope.payload);
-          if (!payload.success) {
-            console.error('[background] dropped collect.result with an invalid payload');
-            return;
-          }
-          await this.results.append({
-            ...(payload.data.chunkIndex === undefined
-              ? {}
-              : { chunkIndex: payload.data.chunkIndex }),
-            ...(payload.data.pageIndex === undefined ? {} : { pageIndex: payload.data.pageIndex }),
-            ...(payload.data.totalChunks === undefined
-              ? {}
-              : { totalChunks: payload.data.totalChunks }),
-            platform: payload.data.platform,
-            taskId: payload.data.taskId,
-            pageUrl: payload.data.pageUrl,
-            records: payload.data.records,
-            extractedAt: payload.data.extractedAt,
-            warnings: payload.data.warnings,
-          });
-
-          const task = await this.dispatcher.get(payload.data.taskId);
-          if (task !== undefined) {
-            await this.dispatcher.recordProgress(payload.data.taskId, {
-              recordsCollected: task.recordsCollected + payload.data.records.length,
-              resultCount: (task.resultCount ?? 0) + 1,
-              ...(payload.data.nextCheckpoint === undefined
-                ? {}
-                : { checkpoint: payload.data.nextCheckpoint }),
-            });
-            if (payload.data.nextCheckpoint !== undefined) {
-              await this.checkpoints.save({
-                taskId: payload.data.taskId,
-                updatedAt: new Date().toISOString(),
-                cursor: payload.data.nextCheckpoint,
-                url: payload.data.pageUrl,
-              });
-            }
-          }
-          break;
-        }
         case 'collect.pause': {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
             await this.dispatcher.pause(taskId);
+            if (this.scheduler.activeTask === taskId) {
+              await this.scheduler.release(taskId);
+            }
           }
           break;
         }
@@ -234,6 +207,7 @@ class ExtensionRuntime {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
             await this.dispatcher.resume(taskId);
+            await this.scheduler.kick();
           }
           break;
         }
@@ -246,6 +220,12 @@ class ExtensionRuntime {
           }
           break;
         }
+        case 'collect.result':
+          // Results flow extension → desktop. Ingest is driven by the
+          // collection runner (Task 2.x) through `ingestResult`, never by an
+          // inbound host message.
+          console.warn('[background] ignored inbound collect.result; results are outbound-only');
+          return;
         default:
           return;
       }
@@ -253,7 +233,41 @@ class ExtensionRuntime {
       await this.publish();
     } catch (error) {
       console.error(`[background] failed to handle ${envelope.type}`, error);
+      this.connection = {
+        status: this.connection.status,
+        lastError: error instanceof Error ? error.message : String(error),
+      };
+      await this.publish();
     }
+  }
+
+  /**
+   * Idempotent ingestion entry point for the collection runner.
+   *
+   * Persists the chunk (deterministic id), recomputes task counters in the same
+   * transaction, updates the checkpoint, and only then emits the result and
+   * progress envelopes.
+   */
+  async ingestResult(input: ResultInput): Promise<IngestResult> {
+    await this.start();
+    const outcome = await this.results.ingest(input);
+
+    if (input.pageIndex !== undefined || input.checkpoint !== undefined) {
+      await this.checkpoints.save({
+        taskId: input.taskId,
+        updatedAt: new Date().toISOString(),
+        url: input.pageUrl,
+        ...(input.pageIndex === undefined ? {} : { pageIndex: input.pageIndex }),
+        ...(input.checkpoint === undefined ? {} : { cursor: input.checkpoint }),
+      });
+    }
+
+    this.messenger?.collectResult(outcome.record);
+    if (outcome.task !== undefined) {
+      this.messenger?.taskProgress(outcome.task);
+    }
+    await this.publish();
+    return outcome;
   }
 
   private async forwardToOverlay(envelope: MessageEnvelope): Promise<void> {
@@ -290,16 +304,6 @@ class ExtensionRuntime {
       return;
     }
     broadcastState(await this.snapshot());
-  }
-
-  private async readToken(): Promise<string> {
-    const stored = await browser.storage.local.get(NATIVE_HOST_TOKEN_STORAGE_KEY);
-    const value = stored[NATIVE_HOST_TOKEN_STORAGE_KEY];
-    return typeof value === 'string' ? value : '';
-  }
-
-  private async saveToken(token: string): Promise<void> {
-    await browser.storage.local.set({ [NATIVE_HOST_TOKEN_STORAGE_KEY]: token.trim() });
   }
 }
 

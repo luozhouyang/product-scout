@@ -3,6 +3,7 @@ import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 
 import { adapterRegistry } from '../adapters/base/registry';
+import { applyPreferredColorScheme } from '../src/theme';
 import { CONTENT_PING_MESSAGE, type ContentPingResponse } from '../task-engine/tab-manager';
 import { mountOverlay, OVERLAY_IDLE_MESSAGE, type OverlayController } from '../ui/content-overlay';
 
@@ -29,6 +30,7 @@ export default defineContentScript({
       onMount: (container) => mountOverlay(container),
     });
     ui.mount();
+    const disposeTheme = applyPreferredColorScheme(ui.uiContainer);
 
     const overlay = ui.mounted;
     if (overlay !== undefined) {
@@ -59,6 +61,7 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener(listener);
     ctx.onInvalidated(() => {
       browser.runtime.onMessage.removeListener(listener);
+      disposeTheme();
       overlay?.destroy();
     });
   },

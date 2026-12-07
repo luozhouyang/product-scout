@@ -3,12 +3,6 @@ import { browser } from 'wxt/browser';
 
 export const NATIVE_HOST_NAME = 'com.product_intelligence.host';
 
-/** Protocol version shared with `resources/native-host`. */
-export const NATIVE_PROTOCOL_VERSION = 1;
-
-/** Where the desktop installer writes the per-install native host token. */
-export const NATIVE_HOST_TOKEN_STORAGE_KEY = 'nativeHostToken';
-
 export type ConnectionStatus = 'connected' | 'disconnected' | 'host-missing';
 
 export interface NativeClientStatus {
@@ -31,68 +25,74 @@ export interface NativePortLike {
     addListener(listener: () => void): void;
     removeListener(listener: () => void): void;
   };
+  /** Set by the browser when the host exits with an error. */
+  error?: { message?: string } | undefined;
 }
 
 export interface NativeClientOptions {
   hostName?: string;
-  token?: string;
-  protocolVersion?: number;
-  extensionVersion?: string;
   /** First reconnect delay; doubled per failed attempt. */
   baseReconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
-  now?: () => string;
+  /** A connection that stays open this long is considered ready. */
+  stableConnectionMs?: number;
   createPort?: (hostName: string) => NativePortLike;
-  extensionVersionFallback?: string;
 }
 
 const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
+const DEFAULT_STABLE_CONNECTION_MS = 500;
+const MAX_OUTBOX_SIZE = 200;
 
 function defaultCreatePort(hostName: string): NativePortLike {
   return browser.runtime.connectNative(hostName) as unknown as NativePortLike;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function isHostMissingError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /not found|not installed|no such|host.*missing/i.test(message);
+  return /not found|not installed|no such|host.*missing/i.test(errorMessage(error));
 }
 
 /**
  * Owns the native messaging port for the extension.
  *
- * - `host.hello` is always the first message after (re)connecting.
- * - Messages sent while the port is down are queued and replayed after the
- *   handshake, so an unacknowledged result is never silently dropped.
+ * Authentication happens between the native host and the desktop app
+ * (`resources/native-host` sends `host.hello` over its socket); the extension
+ * therefore opens the port without a custom token or extension-side hello.
+ *
+ * - Messages sent before the connection is ready are queued and replayed once
+ *   the first valid inbound envelope arrives (or the connection stays stable).
+ * - Reconnect delay grows exponentially and is reset only after readiness, so
+ *   a host that accepts and immediately closes cannot spin at 1s forever.
  * - `disconnect()` is a clean shutdown: it stops reconnection timers and
  *   detaches listeners, unlike a transport-level disconnect.
  */
 export class NativeClient {
-  private readonly options: Required<
-    Pick<
-      NativeClientOptions,
-      'hostName' | 'protocolVersion' | 'baseReconnectDelayMs' | 'maxReconnectDelayMs'
-    >
-  > &
-    NativeClientOptions;
+  private readonly hostName: string;
+  private readonly baseReconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+  private readonly stableConnectionMs: number;
+  private readonly createPort: (hostName: string) => NativePortLike;
   private readonly envelopeListeners = new Set<EnvelopeListener>();
   private readonly statusListeners = new Set<StatusListener>();
   private readonly outbox: MessageEnvelope[] = [];
   private port: NativePortLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private stabilityTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
+  private ready = false;
   private stopped = true;
   private currentStatus: NativeClientStatus = { status: 'disconnected' };
 
   constructor(options: NativeClientOptions = {}) {
-    const hostName = options.hostName ?? NATIVE_HOST_NAME;
-    this.options = {
-      ...options,
-      hostName,
-      protocolVersion: options.protocolVersion ?? NATIVE_PROTOCOL_VERSION,
-      baseReconnectDelayMs: options.baseReconnectDelayMs ?? DEFAULT_BASE_RECONNECT_DELAY_MS,
-      maxReconnectDelayMs: options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS,
-    };
+    this.hostName = options.hostName ?? NATIVE_HOST_NAME;
+    this.baseReconnectDelayMs = options.baseReconnectDelayMs ?? DEFAULT_BASE_RECONNECT_DELAY_MS;
+    this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
+    this.stableConnectionMs = options.stableConnectionMs ?? DEFAULT_STABLE_CONNECTION_MS;
+    this.createPort = options.createPort ?? ((hostName: string) => defaultCreatePort(hostName));
   }
 
   get status(): NativeClientStatus {
@@ -103,7 +103,11 @@ export class NativeClient {
     return this.port !== null;
   }
 
-  /** Opens the native port and performs the `host.hello` handshake. */
+  get isReady(): boolean {
+    return this.ready;
+  }
+
+  /** Opens the native port. No extension-side handshake is required. */
   async connect(): Promise<void> {
     this.stopped = false;
     if (this.port !== null) {
@@ -112,58 +116,51 @@ export class NativeClient {
 
     let port: NativePortLike;
     try {
-      const createPort =
-        this.options.createPort ?? ((hostName: string) => defaultCreatePort(hostName));
-      port = createPort(this.options.hostName);
+      port = this.createPort(this.hostName);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       this.setStatus({
         status: isHostMissingError(error) ? 'host-missing' : 'disconnected',
-        lastError: message,
+        lastError: errorMessage(error),
       });
       this.scheduleReconnect();
       return;
     }
 
     this.port = port;
+    this.ready = false;
     port.onMessage.addListener(this.handleMessage);
     port.onDisconnect.addListener(this.handleDisconnect);
-    this.reconnectAttempts = 0;
     this.setStatus({ status: 'connected' });
 
-    try {
-      port.postMessage(this.createHello());
-      this.flushOutbox();
-    } catch (error) {
-      this.setStatus({
-        status: 'disconnected',
-        lastError: error instanceof Error ? error.message : String(error),
-      });
-      this.dropPort();
-      this.scheduleReconnect();
-    }
+    this.stabilityTimer = setTimeout(() => {
+      this.stabilityTimer = null;
+      if (this.port !== null) {
+        // The host accepted and kept the port open; treat it as ready even if
+        // it never sends an envelope.
+        this.markReady();
+      }
+    }, this.stableConnectionMs);
   }
 
-  /** Sends an envelope, queueing it until the handshake completes. */
+  /** Sends an envelope, queueing it until the connection is ready. */
   send(envelope: MessageEnvelope): void {
-    if (this.port === null) {
-      this.outbox.push(envelope);
-      if (this.stopped) {
-        void this.connect();
+    if (this.port !== null && this.ready) {
+      try {
+        this.port.postMessage(envelope);
+        return;
+      } catch (error) {
+        this.setStatus({
+          status: 'disconnected',
+          lastError: errorMessage(error),
+        });
+        this.dropPort();
+        this.scheduleReconnect();
       }
-      return;
     }
 
-    try {
-      this.port.postMessage(envelope);
-    } catch (error) {
-      this.outbox.push(envelope);
-      this.setStatus({
-        status: 'disconnected',
-        lastError: error instanceof Error ? error.message : String(error),
-      });
-      this.dropPort();
-      this.scheduleReconnect();
+    this.enqueue(envelope);
+    if (this.port === null && this.stopped) {
+      void this.connect();
     }
   }
 
@@ -184,10 +181,9 @@ export class NativeClient {
   /** Clean shutdown used when the extension suspends or tests tear down. */
   disconnect(): void {
     this.stopped = true;
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.ready = false;
+    this.clearReconnectTimer();
+    this.clearStabilityTimer();
     this.dropPort();
     this.envelopeListeners.clear();
     this.statusListeners.clear();
@@ -198,9 +194,15 @@ export class NativeClient {
   private readonly handleMessage = (message: unknown): void => {
     const parsed = MessageEnvelopeSchema.safeParse(message);
     if (!parsed.success) {
-      console.warn('[native-client] dropped message with an invalid envelope');
+      // Stay connected but surface the drop instead of failing silently.
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: 'Dropped an inbound message with an invalid envelope',
+      });
       return;
     }
+
+    this.markReady();
 
     const envelope = parsed.data as MessageEnvelope;
     for (const listener of this.envelopeListeners) {
@@ -208,21 +210,80 @@ export class NativeClient {
         listener(envelope);
       } catch (error) {
         console.error('[native-client] envelope listener failed', error);
+        this.setStatus({
+          status: this.currentStatus.status,
+          lastError: `Envelope listener failed: ${errorMessage(error)}`,
+        });
       }
     }
   };
 
   private readonly handleDisconnect = (): void => {
+    const portError = this.port?.error?.message;
     this.dropPort();
     if (this.stopped) {
       return;
     }
 
-    this.setStatus({ status: 'disconnected' });
+    this.setStatus({
+      status: 'disconnected',
+      lastError:
+        portError === undefined || portError.length === 0
+          ? 'Native host closed the connection'
+          : portError,
+    });
     this.scheduleReconnect();
   };
 
+  private markReady(): void {
+    this.ready = true;
+    this.reconnectAttempts = 0;
+    this.clearStabilityTimer();
+    this.setStatus({ status: 'connected' });
+    this.flushOutbox();
+  }
+
+  private enqueue(envelope: MessageEnvelope): void {
+    this.outbox.push(envelope);
+    if (this.outbox.length > MAX_OUTBOX_SIZE) {
+      this.outbox.shift();
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: `Outbox exceeded ${MAX_OUTBOX_SIZE} messages; dropped the oldest`,
+      });
+    }
+  }
+
+  private flushOutbox(): void {
+    if (this.port === null || !this.ready) {
+      return;
+    }
+
+    while (this.outbox.length > 0) {
+      const envelope = this.outbox.shift();
+      if (envelope === undefined) {
+        break;
+      }
+
+      try {
+        this.port.postMessage(envelope);
+      } catch (error) {
+        this.outbox.unshift(envelope);
+        this.setStatus({
+          status: 'disconnected',
+          lastError: errorMessage(error),
+        });
+        this.dropPort();
+        this.scheduleReconnect();
+        return;
+      }
+    }
+  }
+
   private dropPort(): void {
+    this.ready = false;
+    this.clearStabilityTimer();
+
     const port = this.port;
     this.port = null;
     if (port === null) {
@@ -244,8 +305,8 @@ export class NativeClient {
     }
 
     const delay = Math.min(
-      this.options.baseReconnectDelayMs * 2 ** this.reconnectAttempts,
-      this.options.maxReconnectDelayMs,
+      this.baseReconnectDelayMs * 2 ** this.reconnectAttempts,
+      this.maxReconnectDelayMs,
     );
     this.reconnectAttempts += 1;
     this.reconnectTimer = setTimeout(() => {
@@ -254,43 +315,17 @@ export class NativeClient {
     }, delay);
   }
 
-  private flushOutbox(): void {
-    while (this.outbox.length > 0 && this.port !== null) {
-      const envelope = this.outbox.shift();
-      if (envelope === undefined) {
-        break;
-      }
-      this.port.postMessage(envelope);
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
   }
 
-  private createHello(): MessageEnvelope {
-    const extensionVersion =
-      this.options.extensionVersion ??
-      this.readExtensionVersion() ??
-      this.options.extensionVersionFallback ??
-      '0.0.0';
-
-    return {
-      id: globalThis.crypto.randomUUID(),
-      version: '1',
-      type: 'host.hello',
-      timestamp: (this.options.now ?? (() => new Date().toISOString()))(),
-      source: 'extension',
-      target: 'desktop',
-      payload: {
-        token: this.options.token ?? '',
-        protocolVersion: this.options.protocolVersion,
-        extensionVersion,
-      },
-    };
-  }
-
-  private readExtensionVersion(): string | undefined {
-    try {
-      return browser.runtime.getManifest().version;
-    } catch {
-      return undefined;
+  private clearStabilityTimer(): void {
+    if (this.stabilityTimer !== null) {
+      clearTimeout(this.stabilityTimer);
+      this.stabilityTimer = null;
     }
   }
 
@@ -304,9 +339,4 @@ export class NativeClient {
       }
     }
   }
-}
-
-/** Builds the native client used by the background worker. */
-export function createNativeClient(token: string): NativeClient {
-  return new NativeClient({ token, extensionVersionFallback: '0.1.0' });
 }

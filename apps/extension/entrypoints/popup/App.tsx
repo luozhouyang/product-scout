@@ -23,7 +23,6 @@ import {
 import type { TaskRecord, TaskStatus } from '../../storage/db';
 
 const DASHBOARD_DEV_URL = 'http://localhost:5173';
-const DASHBOARD_PROD_URL = 'product-intelligence://app';
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   accepted: 'Queued',
@@ -78,16 +77,15 @@ export function App() {
   }
 
   async function openDashboard(): Promise<void> {
-    const url = import.meta.env.DEV ? DASHBOARD_DEV_URL : DASHBOARD_PROD_URL;
+    if (!import.meta.env.DEV) {
+      setError('Open the dashboard from the Product Intelligence desktop app.');
+      return;
+    }
+
     try {
-      await browser.tabs.create({ url });
+      await browser.tabs.create({ url: DASHBOARD_DEV_URL });
     } catch {
-      try {
-        await navigator.clipboard.writeText(url);
-        setError(`Dashboard unavailable. Address copied: ${url}`);
-      } catch {
-        setError(`Open the dashboard manually: ${url}`);
-      }
+      setError(`Could not open ${DASHBOARD_DEV_URL}`);
     }
   }
 

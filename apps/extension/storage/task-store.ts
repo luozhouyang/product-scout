@@ -10,6 +10,11 @@ import {
 
 export type { TaskRecord, TaskStatus } from './db';
 
+export interface MutateResult {
+  record: TaskRecord | undefined;
+  changed: boolean;
+}
+
 /**
  * Persists collection task lifecycle state in IndexedDB.
  *
@@ -46,18 +51,47 @@ export class TaskStore {
     return accepted.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))[0];
   }
 
+  /**
+   * Atomic read-modify-write inside one `readwrite` transaction.
+   *
+   * IndexedDB serializes transactions on the same store, so concurrent
+   * dispatcher transitions can never resurrect a stale status or counter.
+   * The mutator returns `null` to leave the record unchanged.
+   */
+  async mutate(
+    taskId: string,
+    mutator: (current: TaskRecord) => TaskRecord | null,
+  ): Promise<MutateResult> {
+    const transaction = this.db.transaction('tasks', 'readwrite');
+    const store = transaction.objectStore('tasks');
+    const current = await store.get(taskId);
+
+    if (current === undefined) {
+      await transaction.done;
+      return { record: undefined, changed: false };
+    }
+
+    const next = mutator(current);
+    if (next === null) {
+      await transaction.done;
+      return { record: current, changed: false };
+    }
+
+    await store.put({ ...next, taskId });
+    await transaction.done;
+    return { record: { ...next, taskId }, changed: true };
+  }
+
   async update(
     taskId: string,
     patch: Partial<Omit<TaskRecord, 'taskId'>>,
   ): Promise<TaskRecord | undefined> {
-    const current = await this.get(taskId);
-    if (current === undefined) {
-      return undefined;
-    }
-
-    const next: TaskRecord = { ...current, ...patch, taskId };
-    await this.put(next);
-    return next;
+    const result = await this.mutate(taskId, (current) => ({
+      ...current,
+      ...patch,
+      taskId,
+    }));
+    return result.record;
   }
 
   async delete(taskId: string): Promise<void> {

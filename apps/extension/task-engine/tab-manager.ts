@@ -16,11 +16,36 @@ export interface TabManagerOptions {
   focusTab?: (tabId: number) => Promise<void>;
   closeTab?: (tabId: number) => Promise<void>;
   sendMessage?: (tabId: number, message: unknown) => Promise<unknown>;
+  getTab?: (tabId: number) => Promise<unknown>;
   sleep?: (milliseconds: number) => Promise<void>;
+  ownership?: TabOwnershipStore;
 }
+
+/** Persists owned tab ids across MV3 worker suspensions. */
+export interface TabOwnershipStore {
+  load(): Promise<number[]>;
+  save(tabIds: number[]): Promise<void>;
+}
+
+export const OWNED_TABS_STORAGE_KEY = 'pi.ownedTaskTabIds';
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_POLL_INTERVAL_MS = 250;
+
+function defaultOwnershipStore(): TabOwnershipStore {
+  return {
+    async load(): Promise<number[]> {
+      const stored = await browser.storage.local.get(OWNED_TABS_STORAGE_KEY);
+      const value = stored[OWNED_TABS_STORAGE_KEY];
+      return Array.isArray(value)
+        ? value.filter((entry): entry is number => typeof entry === 'number')
+        : [];
+    },
+    async save(tabIds: number[]): Promise<void> {
+      await browser.storage.local.set({ [OWNED_TABS_STORAGE_KEY]: tabIds });
+    },
+  };
+}
 
 function defaultSleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -42,7 +67,9 @@ export class TabManager {
   private readonly focusTab: (tabId: number) => Promise<void>;
   private readonly closeTab: (tabId: number) => Promise<void>;
   private readonly sendMessage: (tabId: number, message: unknown) => Promise<unknown>;
+  private readonly getTab: (tabId: number) => Promise<unknown>;
   private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly ownership: TabOwnershipStore;
 
   constructor(options: TabManagerOptions = {}) {
     this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
@@ -66,7 +93,39 @@ export class TabManager {
     this.sendMessage =
       options.sendMessage ??
       ((tabId, message) => browser.tabs.sendMessage(tabId, message) as Promise<unknown>);
+    this.getTab =
+      options.getTab ?? ((tabId) => browser.tabs.get(tabId) as unknown as Promise<unknown>);
     this.sleep = options.sleep ?? defaultSleep;
+    this.ownership = options.ownership ?? defaultOwnershipStore();
+  }
+
+  /** Reloads persisted tab ownership and prunes tabs that no longer exist. */
+  async restore(): Promise<number[]> {
+    const stored = await this.ownership.load().catch(() => []);
+    const alive: number[] = [];
+    for (const tabId of stored) {
+      try {
+        await this.getTab(tabId);
+        alive.push(tabId);
+      } catch {
+        // The user closed the tab while the worker was suspended.
+      }
+    }
+
+    this.ownedTabs.clear();
+    for (const tabId of alive) {
+      this.ownedTabs.add(tabId);
+    }
+    await this.persist();
+    return alive;
+  }
+
+  private async persist(): Promise<void> {
+    try {
+      await this.ownership.save(this.ownedTabIds());
+    } catch {
+      // Storage can fail during shutdown; ownership is still in memory.
+    }
   }
 
   ownsTab(tabId: number): boolean {
@@ -84,6 +143,7 @@ export class TabManager {
       throw new AppError('INTERNAL_ERROR', 'The browser did not return a tab id');
     }
     this.ownedTabs.add(tabId);
+    await this.persist();
     return tabId;
   }
 
@@ -134,6 +194,7 @@ export class TabManager {
     if (!this.ownedTabs.delete(tabId)) {
       return;
     }
+    await this.persist();
     try {
       await this.closeTab(tabId);
     } catch {

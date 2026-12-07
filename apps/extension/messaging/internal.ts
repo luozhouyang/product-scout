@@ -14,8 +14,7 @@ export type InternalAction =
   | 'task.pause'
   | 'task.resume'
   | 'task.cancel'
-  | 'native.reconnect'
-  | 'native.token';
+  | 'native.reconnect';
 
 export interface TaskActionRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
@@ -23,18 +22,12 @@ export interface TaskActionRequest {
   taskId: string;
 }
 
-export interface TokenRequest {
-  type: typeof INTERNAL_MESSAGE_TYPE;
-  action: 'native.token';
-  token: string;
-}
-
 export interface SimpleRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
   action: 'state.request' | 'native.reconnect';
 }
 
-export type InternalRequest = TaskActionRequest | TokenRequest | SimpleRequest;
+export type InternalRequest = TaskActionRequest | SimpleRequest;
 
 /** Serializable snapshot rendered by popup and options. */
 export interface ExtensionState {
@@ -70,9 +63,6 @@ export function isInternalRequest(value: unknown): value is InternalRequest {
   const action = record['action'];
   if (TASK_ACTIONS.has(action)) {
     return typeof record['taskId'] === 'string' && record['taskId'].length > 0;
-  }
-  if (action === 'native.token') {
-    return typeof record['token'] === 'string';
   }
   return SIMPLE_ACTIONS.has(action);
 }

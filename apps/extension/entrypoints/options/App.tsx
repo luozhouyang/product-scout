@@ -10,8 +10,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@product-intelligence/ui/components/card';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Label } from '@product-intelligence/ui/components/label';
 import { Separator } from '@product-intelligence/ui/components/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-intelligence/ui/components/tabs';
 
@@ -22,18 +20,15 @@ import {
   sendInternalRequest,
   type ExtensionState,
 } from '../../messaging/internal';
-import { NATIVE_HOST_TOKEN_STORAGE_KEY } from '../../messaging/native-client';
 
 const HOST_INSTALL_STEPS = [
   'Open the Product Intelligence desktop app.',
   'Go to Settings → Integrations and choose “Install browser host”.',
-  'Copy the generated host token into the field above and save.',
   'Restart the browser, then open this page and confirm the status reads Connected.',
 ];
 
 export function App() {
   const [state, setState] = useState<ExtensionState | null>(null);
-  const [token, setToken] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,37 +51,11 @@ export function App() {
       },
     );
 
-    void browser.storage.local.get(NATIVE_HOST_TOKEN_STORAGE_KEY).then((stored) => {
-      if (cancelled) {
-        return;
-      }
-      const value = stored[NATIVE_HOST_TOKEN_STORAGE_KEY];
-      if (typeof value === 'string') {
-        setToken(value);
-      }
-    });
-
     return () => {
       cancelled = true;
       unsubscribe();
     };
   }, []);
-
-  async function saveToken(): Promise<void> {
-    const response = await sendInternalRequest({
-      type: INTERNAL_MESSAGE_TYPE,
-      action: 'native.token',
-      token: token.trim(),
-    });
-    if (response.ok) {
-      setState(response.state);
-      setNotice('Native host token saved.');
-      setError(null);
-    } else {
-      setError(response.error);
-      setNotice(null);
-    }
-  }
 
   async function reconnect(): Promise<void> {
     const response = await sendInternalRequest({
@@ -143,23 +112,11 @@ export function App() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="native-token">Host token</Label>
-                <Input
-                  id="native-token"
-                  type="password"
-                  autoComplete="off"
-                  placeholder="Token from the desktop app"
-                  value={token}
-                  onChange={(event) => {
-                    setToken(event.target.value);
-                  }}
-                />
-              </div>
+              <p className="text-xs text-muted-foreground">
+                Authentication happens between the native host and the desktop app. No token needs
+                to be configured in the extension.
+              </p>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => void saveToken()}>
-                  Save token
-                </Button>
                 <Button size="sm" variant="outline" onClick={() => void reconnect()}>
                   Reconnect
                 </Button>
@@ -215,12 +172,13 @@ export function App() {
                   className="flex items-center justify-between rounded-lg border border-border px-3 py-2"
                 >
                   <span className="text-sm font-medium capitalize">{adapter.platform}</span>
-                  <Badge variant="secondary">Ready</Badge>
+                  <Badge variant="secondary">Detection only</Badge>
                 </div>
               ))}
               <p className="pt-2 text-xs text-muted-foreground">
-                Permissions: tabs, scripting, storage, alarms and native messaging. Page access is
-                limited to Etsy and Temu host permissions.
+                Page detection is available now; extraction arrives with the platform adapter work
+                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage, alarms and native messaging.
+                Page access is limited to Etsy and Temu host permissions.
               </p>
             </CardContent>
           </Card>

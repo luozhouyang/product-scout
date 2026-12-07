@@ -105,21 +105,24 @@ export class TaskDispatcher {
     taskId: string,
     update: { recordsCollected: number; resultCount?: number; checkpoint?: string },
   ): Promise<TaskRecord | undefined> {
-    const current = await this.store.get(taskId);
-    if (current === undefined || TERMINAL.has(current.status)) {
-      return current;
-    }
+    const result = await this.store.mutate(taskId, (current) => {
+      if (TERMINAL.has(current.status)) {
+        return null;
+      }
 
-    const next: TaskRecord = {
-      ...current,
-      recordsCollected: update.recordsCollected,
-      updatedAt: this.now(),
-      ...(update.resultCount === undefined ? {} : { resultCount: update.resultCount }),
-      ...(update.checkpoint === undefined ? {} : { checkpoint: update.checkpoint }),
-    };
-    await this.store.put(next);
-    this.notify(next);
-    return next;
+      return {
+        ...current,
+        recordsCollected: update.recordsCollected,
+        updatedAt: this.now(),
+        ...(update.resultCount === undefined ? {} : { resultCount: update.resultCount }),
+        ...(update.checkpoint === undefined ? {} : { checkpoint: update.checkpoint }),
+      };
+    });
+
+    if (result.record !== undefined && result.changed) {
+      this.notify(result.record);
+    }
+    return result.record;
   }
 
   async get(taskId: string): Promise<TaskRecord | undefined> {
@@ -136,24 +139,24 @@ export class TaskDispatcher {
     allowed: ReadonlySet<TaskStatus>,
     patch: Partial<Omit<TaskRecord, 'taskId' | 'status'>> = {},
   ): Promise<TaskRecord | undefined> {
-    const current = await this.store.get(taskId);
-    if (current === undefined) {
-      return undefined;
-    }
-    if (!allowed.has(current.status)) {
-      return current;
-    }
+    const result = await this.store.mutate(taskId, (current) => {
+      if (!allowed.has(current.status)) {
+        return null;
+      }
 
-    const next: TaskRecord = {
-      ...current,
-      ...patch,
-      taskId,
-      status,
-      updatedAt: this.now(),
-    };
-    await this.store.put(next);
-    this.notify(next);
-    return next;
+      return {
+        ...current,
+        ...patch,
+        taskId,
+        status,
+        updatedAt: this.now(),
+      };
+    });
+
+    if (result.record !== undefined && result.changed) {
+      this.notify(result.record);
+    }
+    return result.record;
   }
 
   private notify(task: TaskRecord): void {

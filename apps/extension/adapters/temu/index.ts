@@ -16,7 +16,7 @@ export function detectTemuPageType(url: string): PageType {
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  if (!hostname.endsWith('temu.com')) {
+  if (hostname !== 'temu.com' && !hostname.endsWith('.temu.com')) {
     return 'unknown';
   }
 

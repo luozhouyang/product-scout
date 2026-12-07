@@ -8,6 +8,7 @@
     "build": "wxt build",
     "zip": "wxt zip",
     "test": "vp test",
+    "postinstall": "wxt prepare",
     "prepare:types": "wxt prepare"
   },
   "dependencies": {

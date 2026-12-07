@@ -1,0 +1,77 @@
+import { newId } from '@product-intelligence/shared';
+import type { MessageEnvelope } from '@product-intelligence/contracts';
+
+import type { ResultRecord, TaskRecord } from '../storage/db';
+import type { NativeClient } from './native-client';
+
+/**
+ * Builds and sends extension → desktop envelopes after state is persisted.
+ *
+ * `NativeClient.send` queues while the port is closed, so callers never need to
+ * care about connection state; ordering is preserved by the client's outbox.
+ */
+export class OutboundMessenger {
+  constructor(
+    private readonly client: NativeClient,
+    private readonly now: () => string = () => new Date().toISOString(),
+  ) {}
+
+  taskAccepted(task: TaskRecord): void {
+    this.send('task.accepted', { taskId: task.taskId }, task.taskId);
+  }
+
+  taskProgress(task: TaskRecord): void {
+    const progress =
+      task.maxItems === undefined || task.maxItems === 0
+        ? 0
+        : Math.min(1, task.recordsCollected / task.maxItems);
+    this.send(
+      'task.progress',
+      {
+        taskId: task.taskId,
+        progress,
+        status: task.status,
+        recordsCollected: task.recordsCollected,
+        resultCount: task.resultCount ?? 0,
+      },
+      task.taskId,
+    );
+  }
+
+  /** Sends one persisted result chunk to the desktop. */
+  collectResult(result: ResultRecord): void {
+    this.send(
+      'collect.result',
+      {
+        taskId: result.taskId,
+        platform: result.platform,
+        pageUrl: result.pageUrl,
+        records: result.records,
+        extractedAt: result.extractedAt,
+        warnings: result.warnings,
+        ...(result.pageIndex === undefined ? {} : { pageIndex: result.pageIndex }),
+        ...(result.chunkIndex === undefined ? {} : { chunkIndex: result.chunkIndex }),
+        ...(result.totalChunks === undefined ? {} : { totalChunks: result.totalChunks }),
+      },
+      result.taskId,
+    );
+  }
+
+  taskFailed(task: TaskRecord, error: string): void {
+    this.send('task.failed', { taskId: task.taskId, error }, task.taskId);
+  }
+
+  private send(type: string, payload: Record<string, unknown>, correlationId: string): void {
+    const envelope: MessageEnvelope = {
+      id: newId(),
+      version: '1',
+      type,
+      timestamp: this.now(),
+      source: 'extension',
+      target: 'desktop',
+      correlationId,
+      payload,
+    };
+    this.client.send(envelope);
+  }
+}

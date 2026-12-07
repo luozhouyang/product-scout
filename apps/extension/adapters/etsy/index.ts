@@ -15,7 +15,7 @@ export function detectEtsyPageType(url: string): PageType {
     return 'unknown';
   }
 
-  if (parsed.hostname !== 'www.etsy.com' && parsed.hostname !== 'etsy.com') {
+  if (parsed.hostname !== 'www.etsy.com') {
     return 'unknown';
   }
 

@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+
+import type { MessageEnvelope } from '@product-intelligence/contracts';
+
+import { EventRouter } from './event-router';
+
+const TIMESTAMP = '2026-12-07T00:00:00.000Z';
+
+function envelope(overrides: Partial<MessageEnvelope> = {}): MessageEnvelope {
+  return {
+    id: 'message-1',
+    version: '1',
+    type: 'collect.task',
+    timestamp: TIMESTAMP,
+    source: 'desktop',
+    target: 'extension',
+    payload: { taskId: 'task-1' },
+    ...overrides,
+  };
+}
+
+describe('EventRouter', () => {
+  it('routes known desktop → extension types to their surface', () => {
+    const router = new EventRouter();
+
+    expect(router.route(envelope())).toMatchObject({ ok: true, target: 'dispatcher' });
+    expect(router.route(envelope({ type: 'task.progress' }))).toMatchObject({
+      ok: true,
+      target: 'popup',
+    });
+    expect(router.route(envelope({ type: 'overlay.status' }))).toMatchObject({
+      ok: true,
+      target: 'overlay',
+    });
+  });
+
+  it('drops malformed envelopes with a code', () => {
+    const router = new EventRouter();
+
+    expect(router.route(null)).toEqual({ ok: false, code: 'invalid-envelope' });
+    expect(router.route({ type: 'collect.task' })).toEqual({
+      ok: false,
+      code: 'invalid-envelope',
+    });
+    expect(router.route(envelope({ timestamp: 'not-a-date' }))).toEqual({
+      ok: false,
+      code: 'invalid-envelope',
+    });
+  });
+
+  it('drops messages from the wrong source', () => {
+    const router = new EventRouter();
+    expect(router.route(envelope({ source: 'extension' }))).toEqual({
+      ok: false,
+      code: 'invalid-source',
+    });
+  });
+
+  it('drops messages addressed to another endpoint', () => {
+    const router = new EventRouter();
+    expect(router.route(envelope({ target: 'desktop' }))).toEqual({
+      ok: false,
+      code: 'invalid-target',
+    });
+  });
+
+  it('drops unknown message types instead of forwarding them', () => {
+    const router = new EventRouter();
+    const listeners: string[] = [];
+    router.subscribe('dispatcher', (message) => {
+      listeners.push(message.type);
+    });
+
+    expect(router.route(envelope({ type: 'unknown.type' }))).toEqual({
+      ok: false,
+      code: 'unknown-type',
+    });
+    expect(router.dispatch(envelope({ type: 'unknown.type' }))).toEqual({
+      ok: false,
+      code: 'unknown-type',
+    });
+    expect(listeners).toEqual([]);
+  });
+
+  it('fans out to subscribers and supports unsubscribe', () => {
+    const router = new EventRouter();
+    const received: string[] = [];
+    const unsubscribe = router.subscribe('dispatcher', (message) => {
+      received.push(message.type);
+    });
+
+    router.dispatch(envelope({ type: 'collect.task' }));
+    unsubscribe();
+    router.dispatch(envelope({ type: 'collect.task' }));
+
+    expect(received).toEqual(['collect.task']);
+  });
+});
