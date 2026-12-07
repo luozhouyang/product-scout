@@ -38,6 +38,8 @@ export interface ExtensionState {
   tasks: TaskRecord[];
   activeTask: TaskRecord | null;
   resultCount: number;
+  /** Last persisted `task.failed` code, for the popup's error state. */
+  lastErrorCode: string | null;
 }
 
 export type InternalResponse = { ok: true; state: ExtensionState } | { ok: false; error: string };

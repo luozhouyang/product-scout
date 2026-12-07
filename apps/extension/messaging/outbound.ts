@@ -58,7 +58,15 @@ export class OutboundMessenger {
   }
 
   taskFailed(task: TaskRecord, error: string): void {
-    this.send('task.failed', { taskId: task.taskId, error }, task.taskId);
+    this.send(
+      'task.failed',
+      {
+        taskId: task.taskId,
+        error,
+        ...(task.errorCode === undefined ? {} : { errorCode: task.errorCode }),
+      },
+      task.taskId,
+    );
   }
 
   private send(type: string, payload: Record<string, unknown>, correlationId: string): void {

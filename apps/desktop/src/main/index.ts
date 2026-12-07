@@ -43,8 +43,10 @@ app.on('before-quit', (event) => {
 });
 
 async function bootstrap(): Promise<void> {
-  const logger = createLogger();
   const appPaths = createAppPaths();
+  // One logger per process; every module and IPC handler shares this instance
+  // (and therefore one pino-roll transport).
+  const logger = createLogger({ logsDir: appPaths.logs });
   logger.info({ userData: appPaths.userData }, 'product intelligence starting');
 
   const defaultSession = session.defaultSession;
@@ -111,7 +113,10 @@ async function bootstrap(): Promise<void> {
         },
       },
     },
-    { allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin] },
+    {
+      allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin],
+      logger,
+    },
   );
 
   registerLifecycle({

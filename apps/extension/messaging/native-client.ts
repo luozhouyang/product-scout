@@ -8,6 +8,8 @@ export type ConnectionStatus = 'connected' | 'disconnected' | 'host-missing';
 export interface NativeClientStatus {
   status: ConnectionStatus;
   lastError?: string;
+  /** Last `task.failed` code seen from the host, for popup diagnostics. */
+  lastErrorCode?: string;
 }
 
 export type EnvelopeListener = (envelope: MessageEnvelope) => void;
@@ -54,6 +56,15 @@ function errorMessage(error: unknown): string {
 
 function isHostMissingError(error: unknown): boolean {
   return /not found|not installed|no such|host.*missing/i.test(errorMessage(error));
+}
+
+/** Reads a stable `errorCode` from a task.failed payload without trusting it. */
+function errorCodeOf(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) {
+    return undefined;
+  }
+  const value = (payload as Record<string, unknown>)['errorCode'];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 /**
@@ -205,6 +216,12 @@ export class NativeClient {
     this.markReady();
 
     const envelope = parsed.data as MessageEnvelope;
+    if (envelope.type === 'task.failed') {
+      const errorCode = errorCodeOf(envelope.payload);
+      if (errorCode !== undefined) {
+        this.setStatus({ status: this.currentStatus.status, lastErrorCode: errorCode });
+      }
+    }
     for (const listener of this.envelopeListeners) {
       try {
         listener(envelope);
@@ -330,7 +347,8 @@ export class NativeClient {
   }
 
   private setStatus(status: NativeClientStatus): void {
-    this.currentStatus = status;
+    const lastErrorCode = status.lastErrorCode ?? this.currentStatus.lastErrorCode;
+    this.currentStatus = lastErrorCode === undefined ? status : { ...status, lastErrorCode };
     for (const listener of this.statusListeners) {
       try {
         listener(status);

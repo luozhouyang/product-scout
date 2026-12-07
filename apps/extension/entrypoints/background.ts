@@ -292,9 +292,9 @@ class ExtensionRuntime {
   }
 
   /** Persists a failure and sends `task.failed` with the error code/message. */
-  async failTask(taskId: string, error: string): Promise<void> {
+  async failTask(taskId: string, error: string, errorCode?: string): Promise<void> {
     await this.start();
-    const outcome = await this.dispatcher.failOnce(taskId, error);
+    const outcome = await this.dispatcher.failOnce(taskId, error, errorCode);
     if (outcome === undefined || !outcome.changed) {
       return;
     }
@@ -321,6 +321,10 @@ class ExtensionRuntime {
       tasks.find((task) => task.status === 'accepted') ??
       tasks.find((task) => task.status === 'paused') ??
       null;
+    const lastErrorCode =
+      tasks.find((task) => task.status === 'failed' && task.errorCode !== undefined)?.errorCode ??
+      this.connection.lastErrorCode ??
+      null;
 
     return {
       connection: this.connection.status,
@@ -329,6 +333,7 @@ class ExtensionRuntime {
       tasks,
       activeTask,
       resultCount: await this.results.count(),
+      lastErrorCode,
     };
   }
 

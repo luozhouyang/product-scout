@@ -20,6 +20,8 @@ export interface TaskRecord {
   recordsCollected: number;
   resultCount?: number | undefined;
   error?: string | undefined;
+  /** Stable error classification for `task.failed` (e.g. EXTRACTION_FAILED). */
+  errorCode?: string | undefined;
   createdAt?: string | undefined;
   updatedAt: string;
 }

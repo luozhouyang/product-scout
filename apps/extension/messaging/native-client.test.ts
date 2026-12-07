@@ -217,6 +217,23 @@ describe('NativeClient', () => {
     expect(client.isReady).toBe(false);
   });
 
+  it('remembers the last task.failed error code for popup diagnostics', async () => {
+    const { client, ports } = createHarness();
+    connected = client;
+    await client.connect();
+
+    ports[0]?.receive({
+      ...inbound(),
+      type: 'task.failed',
+      payload: { taskId: 'task-1', error: 'page blocked', errorCode: 'EXTRACTION_FAILED' },
+    });
+
+    expect(client.status).toMatchObject({
+      status: 'connected',
+      lastErrorCode: 'EXTRACTION_FAILED',
+    });
+  });
+
   it('does not reconnect after a clean disconnect', async () => {
     const { client, ports } = createHarness();
     connected = client;
@@ -265,9 +282,20 @@ describe('OutboundMessenger', () => {
       pageIndex: 0,
       chunkIndex: 0,
     });
+    messenger.taskFailed(
+      {
+        taskId: 'task-1',
+        status: 'failed',
+        recordsCollected: 2,
+        error: 'page blocked',
+        errorCode: 'EXTRACTION_FAILED',
+        updatedAt: TIMESTAMP,
+      },
+      'page blocked',
+    );
 
     const sent = ports[0]?.messages ?? [];
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(4);
     for (const message of sent) {
       expect(MessageEnvelopeSchema.safeParse(message).success).toBe(true);
       expect((message as MessageEnvelope).source).toBe('extension');
@@ -277,5 +305,9 @@ describe('OutboundMessenger', () => {
     expect((sent[0] as MessageEnvelope).type).toBe('task.accepted');
     expect((sent[1] as MessageEnvelope).payload).toMatchObject({ progress: 0.5 });
     expect((sent[2] as MessageEnvelope).type).toBe('collect.result');
+    expect((sent[3] as MessageEnvelope).payload).toMatchObject({
+      taskId: 'task-1',
+      errorCode: 'EXTRACTION_FAILED',
+    });
   });
 });

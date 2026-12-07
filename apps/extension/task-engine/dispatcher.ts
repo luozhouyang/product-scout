@@ -104,9 +104,10 @@ export class TaskDispatcher {
     return this.transition(taskId, 'completed', new Set<TaskStatus>(['accepted', 'running']));
   }
 
-  async fail(taskId: string, error: string): Promise<TaskRecord | undefined> {
+  async fail(taskId: string, error: string, errorCode?: string): Promise<TaskRecord | undefined> {
     return this.transition(taskId, 'failed', new Set<TaskStatus>(['accepted', 'running']), {
       error,
+      ...(errorCode === undefined ? {} : { errorCode }),
     });
   }
 
@@ -121,8 +122,15 @@ export class TaskDispatcher {
   }
 
   /** Atomic failure counterpart of `completeOnce`. */
-  async failOnce(taskId: string, error: string): Promise<TerminalTransition | undefined> {
-    return this.terminalOnce(taskId, 'failed', { error });
+  async failOnce(
+    taskId: string,
+    error: string,
+    errorCode?: string,
+  ): Promise<TerminalTransition | undefined> {
+    return this.terminalOnce(taskId, 'failed', {
+      error,
+      ...(errorCode === undefined ? {} : { errorCode }),
+    });
   }
 
   private async terminalOnce(
@@ -267,6 +275,10 @@ export function taskFailedEnvelope(
     source: 'extension',
     target: 'desktop',
     correlationId: task.taskId,
-    payload: { taskId: task.taskId, error },
+    payload: {
+      taskId: task.taskId,
+      error,
+      ...(task.errorCode === undefined ? {} : { errorCode: task.errorCode }),
+    },
   };
 }

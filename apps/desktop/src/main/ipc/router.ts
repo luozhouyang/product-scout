@@ -7,6 +7,7 @@ import {
   type IpcSerializedError,
 } from '@product-intelligence/contracts';
 import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
+import type { Logger } from 'pino';
 
 import { getRendererRoot } from '../renderer-root';
 import { isAllowedNavigation } from '../security/navigation';
@@ -112,6 +113,8 @@ export interface IpcSenderPolicy {
 }
 
 export interface IpcRouterOptions extends IpcSenderPolicy {
+  /** Structured logger; handler failures are logged with code and correlation id. */
+  logger?: Logger;
   /** Full override used by tests or non-standard shells. */
   isTrustedSender?: (event: IpcInvokeEvent) => boolean;
 }
@@ -372,6 +375,64 @@ export function isTrustedIpcSender(event: IpcInvokeEvent, policy: IpcSenderPolic
   return false;
 }
 
+const CORRELATION_KEYS = ['correlationId', 'taskId', 'id'] as const;
+
+/**
+ * Extracts a safe correlation identifier from raw IPC input.
+ *
+ * Only identifier-shaped fields are considered, and only the string value is
+ * used: the rest of the payload (which may contain credentials or page data)
+ * is never logged.
+ */
+function correlationIdOf(input: unknown): string | undefined {
+  if (typeof input !== 'object' || input === null) {
+    return undefined;
+  }
+  const record = input as Record<string, unknown>;
+  for (const key of CORRELATION_KEYS) {
+    const value = record[key];
+    if (typeof value === 'string' && value.length > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function errorCodeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' && code.length > 0 ? code : 'INTERNAL_ERROR';
+}
+
+function isRetryable(error: unknown): boolean {
+  return (error as { retryable?: unknown } | null | undefined)?.retryable === true;
+}
+
+/**
+ * Logs a failed IPC call without the input payload, error stack or error
+ * message. The renderer keeps receiving the existing structured error payload.
+ */
+function logIpcFailure(
+  logger: Logger | undefined,
+  channel: string,
+  input: unknown,
+  error: unknown,
+): void {
+  if (logger === undefined) {
+    return;
+  }
+  const correlationId = correlationIdOf(input);
+  logger.error(
+    {
+      module: 'ipc',
+      channel,
+      errorCode: errorCodeOf(error),
+      retryable: isRetryable(error),
+      ...(correlationId === undefined ? {} : { correlationId }),
+    },
+    'ipc handler failed',
+  );
+}
+
 export function createIpcRouter(services: IpcServices, options: IpcRouterOptions = {}): IpcRouter {
   const handlers = buildHandlers(services);
   const channels = Object.keys(IpcMap) as IpcChannel[];
@@ -386,23 +447,28 @@ export function createIpcRouter(services: IpcServices, options: IpcRouterOptions
   return {
     channels,
     async invoke(channel, event, input) {
-      if (!Object.hasOwn(handlers, channel)) {
-        throw new IpcError({
-          code: 'INVALID_INPUT',
-          message: `Unknown IPC channel "${channel}"`,
-          retryable: false,
-        });
-      }
+      try {
+        if (!Object.hasOwn(handlers, channel)) {
+          throw new IpcError({
+            code: 'INVALID_INPUT',
+            message: `Unknown IPC channel "${channel}"`,
+            retryable: false,
+          });
+        }
 
-      if (!trusted(event)) {
-        throw new IpcError({
-          code: 'INVALID_INPUT',
-          message: 'Untrusted IPC sender',
-          retryable: false,
-        });
-      }
+        if (!trusted(event)) {
+          throw new IpcError({
+            code: 'INVALID_INPUT',
+            message: 'Untrusted IPC sender',
+            retryable: false,
+          });
+        }
 
-      return handlers[channel as IpcChannel](event, input);
+        return await handlers[channel as IpcChannel](event, input);
+      } catch (error) {
+        logIpcFailure(options.logger, channel, input, error);
+        throw error;
+      }
     },
   };
 }

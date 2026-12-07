@@ -120,6 +120,26 @@ describe('TaskDispatcher', () => {
     });
   });
 
+  it('persists a failure error code and carries it on task.failed', async () => {
+    await dispatcher.accept(input());
+    await dispatcher.markRunning('task-1');
+
+    const outcome = await dispatcher.failOnce('task-1', 'page blocked', 'EXTRACTION_FAILED');
+    expect(outcome).toMatchObject({
+      changed: true,
+      task: { status: 'failed', error: 'page blocked', errorCode: 'EXTRACTION_FAILED' },
+    });
+
+    expect(await store.get('task-1')).toMatchObject({
+      status: 'failed',
+      errorCode: 'EXTRACTION_FAILED',
+    });
+    expect(taskFailedEnvelope(outcome!.task, 'page blocked', NOW)).toMatchObject({
+      type: 'task.failed',
+      payload: { taskId: 'task-1', error: 'page blocked', errorCode: 'EXTRACTION_FAILED' },
+    });
+  });
+
   it('lets only one concurrent terminal transition win', async () => {
     await dispatcher.accept(input());
     await dispatcher.markRunning('task-1');

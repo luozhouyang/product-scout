@@ -133,6 +133,12 @@ export function App() {
               <TaskCard task={activeTask} onAction={runTaskAction} />
             )}
 
+            {state_.lastErrorCode === null ? null : (
+              <p className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
+                Last error code: <code className="font-mono">{state_.lastErrorCode}</code>
+              </p>
+            )}
+
             <Card size="sm">
               <CardContent className="flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">Collected results</span>
