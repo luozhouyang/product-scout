@@ -1,7 +1,6 @@
 import { cp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const source = fileURLToPath(new URL('../src/migrations', import.meta.url));
 const destination = fileURLToPath(new URL('../dist/migrations', import.meta.url));
 

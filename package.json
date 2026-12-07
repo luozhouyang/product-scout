@@ -13,7 +13,15 @@
     "ready": "vp check && pnpm check:boundaries && vp run -r test && vp run -r build"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/node": "catalog:",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   },

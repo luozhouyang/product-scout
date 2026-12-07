@@ -1,0 +1,20 @@
+{
+  "name": "@product-intelligence/native-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp pack && pkg pkg.config.json",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@product-intelligence/contracts": "workspace:*",
+    "@product-intelligence/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@yao-pkg/pkg": "^6.26.3",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}
