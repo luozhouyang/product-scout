@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
+
 import type { ProductMatch } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
 
 /**
  * Product matching v1 (entity resolution, Spec §10).
@@ -10,20 +11,28 @@ import { newId } from '@product-intelligence/shared';
  * - `same_product`: both records expose the same non-empty platform-scoped
  *   external id (`platform` + `externalId`), confidence 1.
  * - `similar_product`: title token Jaccard >= 0.55 AND attribute consistency
- *   >= 0.6. When neither record carries comparable attributes the title score
- *   alone must reach 0.55 (documented fallback for sparse platforms).
+ *   >= 0.6. Records without comparable shared attributes are never similar by
+ *   default; sparse platforms can opt in with `allowTitleOnlySimilarity` (which
+ *   still needs >= 3 title tokens and never reaches exact-match confidence).
  * - `same_product_concept`: title token Jaccard >= 0.4 AND the normalized
  *   category is non-empty and equal on both sides. Attributes may disagree;
  *   the proposal just says the listings belong to the same concept.
  *
  * Anything else is intentionally not matched. Candidates are returned in a
  * deterministic order (confidence desc, target listing id asc) so repeated
- * runs write the same proposals.
+ * runs write the same proposals. Non-external-id proposals are capped below
+ * `same_product` confidence.
  */
 
 export const TITLE_JACCARD_THRESHOLD = 0.55;
 export const ATTRIBUTE_SIMILARITY_THRESHOLD = 0.6;
 export const CONCEPT_TITLE_JACCARD_THRESHOLD = 0.4;
+/** Title-only proposals are capped below an exact external-id match. */
+export const MAX_TITLE_ONLY_CONFIDENCE = 0.85;
+/** Attribute-backed proposals are capped below an exact external-id match. */
+export const MAX_SIMILAR_CONFIDENCE = 0.95;
+/** Minimum informative title tokens for the opt-in title-only path. */
+export const MIN_TITLE_ONLY_TOKENS = 3;
 
 const STOP_WORDS = new Set([
   'a',
@@ -66,6 +75,12 @@ export interface ProductMatcherOptions {
   attributeThreshold?: number;
   /** Title token Jaccard required for `same_product_concept`. Defaults to 0.4. */
   conceptTitleThreshold?: number;
+  /**
+   * Opt-in sparse-platform fallback. When true, two records with no comparable
+   * attributes may match on title alone, but only with >= 3 title tokens and a
+   * confidence capped at `MAX_TITLE_ONLY_CONFIDENCE`. Defaults to false.
+   */
+  allowTitleOnlySimilarity?: boolean;
   /** Maximum candidates returned per source listing. Defaults to unlimited. */
   maxResults?: number;
   /** Id factory, injectable for deterministic tests. */
@@ -75,6 +90,25 @@ export interface ProductMatcherOptions {
 export interface AttributeComparison {
   similarity?: number;
   sharedKeys: number;
+}
+
+/**
+ * Stable proposal id for an unordered listing pair and match type. Repeated
+ * matcher runs produce the same id, matching the repository's canonical pairs.
+ */
+export function derivedMatchId(
+  sourceListingId: string,
+  targetListingId: string,
+  matchType: ProductMatch['matchType'],
+): string {
+  const [first, second] =
+    sourceListingId <= targetListingId
+      ? [sourceListingId, targetListingId]
+      : [targetListingId, sourceListingId];
+  const hash = createHash('sha256')
+    .update(`${first}\u0000${second}\u0000${matchType}`)
+    .digest('hex');
+  return `match-${hash.slice(0, 32)}`;
 }
 
 function round(value: number): number {
@@ -218,6 +252,7 @@ interface MatchThresholds {
   titleThreshold: number;
   attributeThreshold: number;
   conceptTitleThreshold: number;
+  allowTitleOnlySimilarity: boolean;
 }
 
 function evaluateMatch(
@@ -257,28 +292,35 @@ function evaluateMatch(
   const hasAttributeEvidence = attributes.similarity !== undefined;
   const categoriesMatch = sameCategory(source, target);
 
-  if (
-    textScore >= options.titleThreshold &&
-    (!hasAttributeEvidence || (attributes.similarity ?? 0) >= options.attributeThreshold)
-  ) {
-    const confidence = hasAttributeEvidence
-      ? round(0.6 * textScore + 0.4 * (attributes.similarity as number))
-      : textScore;
-    const matchingMethod =
-      hasAttributeEvidence && (attributes.similarity as number) >= textScore
-        ? 'attribute'
-        : 'text_similarity';
-    return {
-      matchType: 'similar_product',
-      confidence: round(Math.min(1, confidence)),
-      matchingMethod,
-    };
+  if (hasAttributeEvidence && textScore >= options.titleThreshold) {
+    if ((attributes.similarity as number) >= options.attributeThreshold) {
+      const weighted = round(0.6 * textScore + 0.4 * (attributes.similarity as number));
+      return {
+        matchType: 'similar_product',
+        // Never let a text/attribute proposal look like an exact id match.
+        confidence: round(Math.min(MAX_SIMILAR_CONFIDENCE, weighted)),
+        matchingMethod:
+          (attributes.similarity as number) >= textScore ? 'attribute' : 'text_similarity',
+      };
+    }
+  } else if (options.allowTitleOnlySimilarity && !hasAttributeEvidence) {
+    const informativeTokens = Math.min(
+      tokenizeTitle(source.title).length,
+      tokenizeTitle(target.title).length,
+    );
+    if (textScore >= options.titleThreshold && informativeTokens >= MIN_TITLE_ONLY_TOKENS) {
+      return {
+        matchType: 'similar_product',
+        confidence: round(Math.min(MAX_TITLE_ONLY_CONFIDENCE, textScore)),
+        matchingMethod: 'text_similarity',
+      };
+    }
   }
 
   if (textScore >= options.conceptTitleThreshold && categoriesMatch) {
     return {
       matchType: 'same_product_concept',
-      // Concepts are weaker than confirmed similar products.
+      // Concepts are weaker than similar products; category is the only evidence.
       confidence: round(Math.min(0.65, 0.5 * textScore + 0.15)),
       matchingMethod: 'attribute',
     };
@@ -316,8 +358,9 @@ export class ProductMatcher {
       titleThreshold: options.titleThreshold ?? TITLE_JACCARD_THRESHOLD,
       attributeThreshold: options.attributeThreshold ?? ATTRIBUTE_SIMILARITY_THRESHOLD,
       conceptTitleThreshold: options.conceptTitleThreshold ?? CONCEPT_TITLE_JACCARD_THRESHOLD,
+      allowTitleOnlySimilarity: options.allowTitleOnlySimilarity ?? false,
     };
-    const createId = options.createId ?? newId;
+    const createId = options.createId;
 
     const matched: Array<{ confidence: number; match: ProductMatch }> = [];
     for (const target of candidates) {
@@ -328,7 +371,10 @@ export class ProductMatcher {
       matched.push({
         confidence: evaluation.confidence,
         match: {
-          id: createId(),
+          id:
+            createId === undefined
+              ? derivedMatchId(source.listingId, target.listingId, evaluation.matchType)
+              : createId(),
           sourceListingId: source.listingId,
           targetListingId: target.listingId,
           matchType: evaluation.matchType,

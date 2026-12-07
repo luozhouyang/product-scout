@@ -5,7 +5,6 @@ import type {
   Evidence,
   EvidenceSourceType,
   JsonObject,
-  ListingObservation,
   NormalizedListing,
   NormalizedReview,
   ProductMatch,
@@ -41,6 +40,29 @@ import { assessQuality } from './quality/quality-assessor.ts';
  * `CollectionService` injects repository ports backed by
  * `@product-intelligence/database`, which keeps this package unit-testable and
  * free of Electron dependencies.
+ *
+ * Controller wiring (CollectionService, owned by Task 2.4):
+ *
+ * ```ts
+ * sellers: {
+ *   upsert: (input) => new SellerRepository(db).upsert(input),
+ *   stats: (sellerId) => new SellerRepository(db).statsForSeller(sellerId),
+ *   observe: (observation) => new SellerRepository(db).observe(observation),
+ * }
+ * matches: { insertMany: (matches) => new MatchRepository(db).insertMany(matches) }
+ * matchCandidates: {
+ *   findCandidates: (query) =>
+ *     new ListingRepository(db).findMatchCandidates(query).map((listing) => ({
+ *       listingId: listing.id,
+ *       platform: listing.platformId,
+ *       externalId: listing.externalId,
+ *       title: listing.title,
+ *       ...(listing.category === undefined ? {} : { category: listing.category }),
+ *       attributes: listing.attributes,
+ *     })),
+ * }
+ * unitOfWork: { run: (work) => db.$client.transaction(work)() }
+ * ```
  */
 
 export interface PipelineRawReview {
@@ -125,10 +147,49 @@ export interface PipelineSellerUpsert {
   name?: string;
 }
 
+export interface PipelineSellerStats {
+  listingCount: number;
+  totalReviewCount: number;
+  /** Omitted when the seller has no rated reviews. */
+  averageRating?: number;
+}
+
 export interface PipelineSellerPort {
   upsert(input: PipelineSellerUpsert): { id: string };
+  /**
+   * Optional repository-wide stats. Seller observations are written only when
+   * this port is provided, because chunk-local counts would misstate a
+   * seller-level metric.
+   */
+  stats?(sellerId: string): PipelineSellerStats | undefined;
   /** Optional append-only seller history. */
   observe?(observation: SellerObservation): unknown;
+}
+
+export interface PipelineMatchCandidateQuery {
+  /** Listing currently being matched; candidates must exclude it. */
+  listingId: string;
+  platform: string;
+  category?: string;
+  limit: number;
+}
+
+/**
+ * Optional repository candidate lookup. Without it the pipeline still matches
+ * within the current chunk, but cross-run/cross-platform proposals need it.
+ */
+export interface PipelineMatchCandidatePort {
+  findCandidates(query: PipelineMatchCandidateQuery): MatchCandidate[];
+}
+
+/**
+ * Transaction boundary. Callers that own a database should run the pipeline in
+ * one unit of work so partial failures roll back listing, seller, observation,
+ * match, evidence and review writes. The pipeline is synchronous once raw input
+ * is normalized, so `run` can wrap the whole write phase.
+ */
+export interface PipelineUnitOfWorkPort {
+  run<T>(work: () => T): T;
 }
 
 export interface PipelineMatchPort {
@@ -155,12 +216,18 @@ export interface PipelineDeps {
   evidence?: PipelineEvidencePort;
   sellers?: PipelineSellerPort;
   matches?: PipelineMatchPort;
+  /** Repository candidate lookup for cross-run matching. */
+  matchCandidates?: PipelineMatchCandidatePort;
+  /** Runs the write phase atomically when provided. */
+  unitOfWork?: PipelineUnitOfWorkPort;
   /** Optional audit log of raw collection chunks; replaying a chunk is a no-op. */
   chunks?: PipelineChunkPort;
   sourceId?: string;
   sourceType?: EvidenceSourceType;
   /** Tuning for entity-resolution proposals; defaults live in ProductMatcher. */
   matcherOptions?: ProductMatcherOptions;
+  /** Candidate lookup cap per listing. Defaults to 50. */
+  matchCandidateLimit?: number;
   now?: string;
 }
 
@@ -207,15 +274,10 @@ type SellerResolution =
   | { kind: 'missing_external_id' }
   | { kind: 'persisted'; id: string };
 
-interface SellerAggregate {
+interface SellerSeen {
   sellerId: string;
   platform: string;
   externalId: string;
-  listingCount: number;
-  totalReviewCount: number;
-  ratingSum: number;
-  ratingCount: number;
-  evidenceId?: string;
 }
 
 function resolveSeller(
@@ -239,41 +301,23 @@ function resolveSeller(
 }
 
 function accumulateSeller(
-  aggregates: Map<string, SellerAggregate>,
+  seen: Map<string, SellerSeen>,
   listing: NormalizedListing,
   sellerId: string,
-  evidenceId: string | undefined,
 ): void {
   if (listing.seller === undefined) {
     return;
   }
 
-  const key = `${listing.platform}\u0000${listing.seller.externalId.trim()}`;
-  const aggregate = aggregates.get(key) ?? {
-    sellerId,
-    platform: listing.platform,
-    externalId: listing.seller.externalId.trim(),
-    listingCount: 0,
-    totalReviewCount: 0,
-    ratingSum: 0,
-    ratingCount: 0,
-  };
-
-  aggregate.listingCount += 1;
-  aggregate.totalReviewCount += listing.reviewCount ?? 0;
-  if (listing.rating !== undefined) {
-    aggregate.ratingSum += listing.rating;
-    aggregate.ratingCount += 1;
+  const externalId = listing.seller.externalId.trim();
+  const key = `${listing.platform}\u0000${externalId}`;
+  if (!seen.has(key)) {
+    seen.set(key, { sellerId, platform: listing.platform, externalId });
   }
-  if (aggregate.evidenceId === undefined && evidenceId !== undefined) {
-    aggregate.evidenceId = evidenceId;
-  }
-
-  aggregates.set(key, aggregate);
 }
 
 function persistSellerHistory(
-  aggregates: Map<string, SellerAggregate>,
+  seen: Map<string, SellerSeen>,
   port: PipelineSellerPort | undefined,
   collectedAt: string,
   sourceId: string | undefined,
@@ -283,32 +327,43 @@ function persistSellerHistory(
     return;
   }
 
-  for (const aggregate of aggregates.values()) {
-    if (aggregate.ratingCount === 0) {
+  for (const seller of seen.values()) {
+    if (port.stats === undefined) {
       warnings.push(
-        `seller observation skipped: no rating (${aggregate.platform}:${aggregate.externalId})`,
+        `seller observation skipped: repository stats unavailable (${seller.platform}:${seller.externalId})`,
+      );
+      continue;
+    }
+
+    const stats = port.stats(seller.sellerId);
+    if (stats === undefined || stats.averageRating === undefined) {
+      warnings.push(
+        `seller observation skipped: no rated reviews (${seller.platform}:${seller.externalId})`,
       );
       continue;
     }
 
     const built = tryBuildSellerObservation({
-      sellerId: aggregate.sellerId,
+      sellerId: seller.sellerId,
       observedAt: collectedAt,
-      listingCount: aggregate.listingCount,
-      totalReviewCount: aggregate.totalReviewCount,
-      averageRating: aggregate.ratingSum / aggregate.ratingCount,
-      sourceId: sourceId ?? aggregate.platform,
-      ...(aggregate.evidenceId === undefined ? {} : { evidenceId: aggregate.evidenceId }),
+      listingCount: stats.listingCount,
+      totalReviewCount: stats.totalReviewCount,
+      averageRating: stats.averageRating,
+      sourceId: sourceId ?? seller.platform,
     });
 
     if (built.observation === undefined) {
       warnings.push(
-        `seller observation skipped: ${built.issues.map((issue) => issue.field).join(', ')} (${aggregate.platform}:${aggregate.externalId})`,
+        `seller observation skipped: ${built.issues.map((issue) => issue.field).join(', ')} (${seller.platform}:${seller.externalId})`,
       );
     } else {
       port.observe(built.observation);
     }
   }
+}
+
+function canonicalPairKey(first: string, second: string): string {
+  return first <= second ? `${first}\u0000${second}` : `${second}\u0000${first}`;
 }
 
 function toMatchCandidate(entry: { listing: NormalizedListing; id: string }): MatchCandidate {
@@ -326,6 +381,13 @@ export async function runDataPipeline(
   raw: PipelineRawInput,
   deps: PipelineDeps,
 ): Promise<PipelineResult> {
+  if (deps.unitOfWork === undefined) {
+    return executePipeline(raw, deps);
+  }
+  return deps.unitOfWork.run(() => executePipeline(raw, deps));
+}
+
+function executePipeline(raw: PipelineRawInput, deps: PipelineDeps): PipelineResult {
   const collectedAt = raw.collectedAt ?? deps.now ?? new Date().toISOString();
   const chunkId =
     raw.chunkId ?? stableHash(JSON.stringify({ items: raw.items, reviews: raw.reviews ?? [] }));
@@ -362,7 +424,7 @@ export async function runDataPipeline(
   const allReviews: NormalizedReview[] = [];
   const allMatches: ProductMatch[] = [];
   const quality: PipelineQuality[] = [];
-  const sellerStats = new Map<string, SellerAggregate>();
+  const sellerStats = new Map<string, SellerSeen>();
   let observationCount = 0;
 
   for (const listing of deduplicated) {
@@ -383,7 +445,7 @@ export async function runDataPipeline(
       );
     }
     if (seller.kind === 'persisted') {
-      accumulateSeller(sellerStats, listing, seller.id, listingEvidence[0]?.id);
+      accumulateSeller(sellerStats, listing, seller.id);
     }
 
     const existing = deps.listings.findByPlatformExternalId?.(listing.platform, listing.externalId);
@@ -478,27 +540,58 @@ export async function runDataPipeline(
           warnings.push(`observation ${issue.field} dropped (${issue.message})`);
         }
         if (deps.observations.insertOrIgnore !== undefined) {
-          deps.observations.insertOrIgnore(built.observation);
+          const inserted = deps.observations.insertOrIgnore(built.observation);
+          // Convention: insertOrIgnore returns undefined when the row already existed.
+          if (inserted !== undefined) {
+            observationCount += 1;
+          }
         } else {
           deps.observations.insert(built.observation);
+          observationCount += 1;
         }
-        observationCount += 1;
       }
     }
   }
 
-  persistSellerHistory(sellerStats, deps.sellers, collectedAt, sourceId, warnings);
-
-  if (deps.matches !== undefined && persisted.length > 1) {
+  if (deps.matches !== undefined && persisted.length > 0) {
     const matcher = new ProductMatcher(deps.matcherOptions ?? {});
-    const candidates = persisted.map(toMatchCandidate);
-    for (let index = 0; index < candidates.length - 1; index += 1) {
-      const source = candidates[index];
-      if (source === undefined) {
-        continue;
+    const inChunk = persisted.map(toMatchCandidate);
+    const seenPairs = new Set<string>();
+    const candidateLimit = deps.matchCandidateLimit ?? 50;
+
+    for (const entry of persisted) {
+      const source = toMatchCandidate(entry);
+      const pool = new Map<string, MatchCandidate>();
+      for (const candidate of inChunk) {
+        if (candidate.listingId !== source.listingId) {
+          pool.set(candidate.listingId, candidate);
+        }
       }
-      allMatches.push(...matcher.match(source, candidates.slice(index + 1)));
+
+      if (deps.matchCandidates !== undefined) {
+        const stored = deps.matchCandidates.findCandidates({
+          listingId: source.listingId,
+          platform: entry.listing.platform,
+          ...(entry.listing.category === undefined ? {} : { category: entry.listing.category }),
+          limit: candidateLimit,
+        });
+        for (const candidate of stored) {
+          if (candidate.listingId !== source.listingId) {
+            pool.set(candidate.listingId, candidate);
+          }
+        }
+      }
+
+      for (const match of matcher.match(source, [...pool.values()])) {
+        const pairKey = canonicalPairKey(match.sourceListingId, match.targetListingId);
+        if (seenPairs.has(pairKey)) {
+          continue;
+        }
+        seenPairs.add(pairKey);
+        allMatches.push(match);
+      }
     }
+
     if (allMatches.length > 0) {
       deps.matches.insertMany(allMatches);
     }
@@ -523,7 +616,7 @@ export async function runDataPipeline(
         continue;
       }
       allReviews.push({
-        id: newId(),
+        id: `review-${stableHash(`${target.id}\u0000${review.externalId}`).slice(0, 32)}`,
         listingId: target.id,
         externalId: review.externalId,
         rating: review.rating,
@@ -556,6 +649,8 @@ export async function runDataPipeline(
       })),
     );
   }
+
+  persistSellerHistory(sellerStats, deps.sellers, collectedAt, sourceId, warnings);
 
   deps.chunks?.save?.({
     id: chunkId,

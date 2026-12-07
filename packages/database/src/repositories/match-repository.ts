@@ -1,7 +1,8 @@
-import { and, asc, eq, isNull, or } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 
 import type { ProductMatch } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
 
 import type { DatabaseClient } from '../client.ts';
 import { productMatches } from '../schema/index.ts';
@@ -38,7 +39,11 @@ export class MatchRepository {
   upsert(input: ProductMatchInput): ProductMatch {
     assertMatch(input);
 
-    const existing = this.findByPair(input.sourceListingId, input.targetListingId, input.matchType);
+    const [sourceListingId, targetListingId] = canonicalPair(
+      input.sourceListingId,
+      input.targetListingId,
+    );
+    const existing = this.findByPair(sourceListingId, targetListingId, input.matchType);
 
     if (existing !== undefined) {
       const row = this.db
@@ -58,9 +63,9 @@ export class MatchRepository {
     const row = this.db
       .insert(productMatches)
       .values({
-        id: input.id ?? newId(),
-        sourceListingId: input.sourceListingId,
-        targetListingId: input.targetListingId,
+        id: input.id ?? derivedMatchId(sourceListingId, targetListingId, input.matchType),
+        sourceListingId,
+        targetListingId,
         matchType: input.matchType,
         confidence: input.confidence,
         matchingMethod: input.matchingMethod,
@@ -73,8 +78,58 @@ export class MatchRepository {
     return toMatch(row);
   }
 
+  /** Canonicalizes pairs and writes the batch in one transaction. */
   insertMany(inputs: ProductMatchInput[]): ProductMatch[] {
-    return inputs.map((input) => this.upsert(input));
+    if (inputs.length === 0) {
+      return [];
+    }
+
+    const unique = new Map<string, ProductMatchInput>();
+    for (const input of inputs) {
+      assertMatch(input);
+      const [sourceListingId, targetListingId] = canonicalPair(
+        input.sourceListingId,
+        input.targetListingId,
+      );
+      unique.set(`${sourceListingId}\u0000${targetListingId}\u0000${input.matchType}`, {
+        ...input,
+        sourceListingId,
+        targetListingId,
+        id: input.id ?? derivedMatchId(sourceListingId, targetListingId, input.matchType),
+      });
+    }
+
+    const values = [...unique.values()].map((input) => ({
+      id: input.id as string,
+      sourceListingId: input.sourceListingId,
+      targetListingId: input.targetListingId,
+      matchType: input.matchType,
+      confidence: input.confidence,
+      matchingMethod: input.matchingMethod,
+      reviewedAt: input.reviewedAt ?? null,
+      createdAt: input.createdAt ?? nowIso(),
+    }));
+
+    return this.db.transaction((tx) =>
+      tx
+        .insert(productMatches)
+        .values(values)
+        .onConflictDoUpdate({
+          target: [
+            productMatches.sourceListingId,
+            productMatches.targetListingId,
+            productMatches.matchType,
+          ],
+          set: {
+            confidence: sql`excluded.confidence`,
+            matchingMethod: sql`excluded.matching_method`,
+            reviewedAt: sql`coalesce(${productMatches.reviewedAt}, excluded.reviewed_at)`,
+          },
+        })
+        .returning()
+        .all()
+        .map(toMatch),
+    );
   }
 
   findById(id: string): ProductMatch | undefined {
@@ -87,13 +142,14 @@ export class MatchRepository {
     targetListingId: string,
     matchType: ProductMatch['matchType'],
   ): ProductMatch | undefined {
+    const [canonicalSource, canonicalTarget] = canonicalPair(sourceListingId, targetListingId);
     const row = this.db
       .select()
       .from(productMatches)
       .where(
         and(
-          eq(productMatches.sourceListingId, sourceListingId),
-          eq(productMatches.targetListingId, targetListingId),
+          eq(productMatches.sourceListingId, canonicalSource),
+          eq(productMatches.targetListingId, canonicalTarget),
           eq(productMatches.matchType, matchType),
         ),
       )
@@ -139,6 +195,23 @@ export class MatchRepository {
       .get();
     return row === undefined ? undefined : toMatch(row);
   }
+}
+
+function canonicalPair(first: string, second: string): [string, string] {
+  return first <= second ? [first, second] : [second, first];
+}
+
+/** Stable id for the canonical (unordered) listing pair and match type. */
+export function derivedMatchId(
+  sourceListingId: string,
+  targetListingId: string,
+  matchType: ProductMatch['matchType'],
+): string {
+  const [first, second] = canonicalPair(sourceListingId, targetListingId);
+  const hash = createHash('sha256')
+    .update(`${first}\u0000${second}\u0000${matchType}`)
+    .digest('hex');
+  return `match-${hash.slice(0, 32)}`;
 }
 
 function assertMatch(input: ProductMatchInput): void {

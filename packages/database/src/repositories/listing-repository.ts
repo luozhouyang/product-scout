@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 
 import type { JsonObject } from '@product-intelligence/contracts';
 
@@ -41,6 +41,13 @@ export interface ListingRecord {
   attributes: JsonObject;
   firstSeenAt: string;
   lastSeenAt: string;
+}
+
+export interface MatchCandidateQuery {
+  /** Current listing id, excluded from the result. */
+  listingId: string;
+  category?: string | undefined;
+  limit?: number | undefined;
 }
 
 interface RawListingRow {
@@ -111,6 +118,27 @@ export class ListingRepository {
       )
       .get();
     return row ? toRecord(row) : undefined;
+  }
+
+  /**
+   * Repository candidates for cross-run product matching: most recently seen
+   * listings in the same category (or any category when omitted).
+   */
+  findMatchCandidates(query: MatchCandidateQuery): ListingRecord[] {
+    const limit = Math.max(1, query.limit ?? 50);
+    const conditions =
+      query.category === undefined || query.category.trim().length === 0
+        ? [ne(platformListings.id, query.listingId)]
+        : [ne(platformListings.id, query.listingId), eq(platformListings.category, query.category)];
+
+    return this.db
+      .select()
+      .from(platformListings)
+      .where(and(...conditions))
+      .orderBy(desc(platformListings.lastSeenAt))
+      .limit(limit)
+      .all()
+      .map(toRecord);
   }
 
   /** Full-text search over title and description. */

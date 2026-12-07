@@ -55,10 +55,10 @@ export class EvidenceRepository {
     }
 
     return this.db.transaction((tx) =>
-      inputs.map((input) => {
-        const row = tx
-          .insert(evidence)
-          .values({
+      tx
+        .insert(evidence)
+        .values(
+          inputs.map((input) => ({
             id: input.id,
             sourceType: input.sourceType,
             sourceId: input.sourceId ?? null,
@@ -71,12 +71,12 @@ export class EvidenceRepository {
             methodology: input.methodology ?? null,
             confidence: input.confidence ?? null,
             metadataJson: stringifyJson(input.metadata ?? {}),
-          })
-          .returning()
-          .get();
-
-        return toEvidence(row);
-      }),
+          })),
+        )
+        .onConflictDoNothing()
+        .returning()
+        .all()
+        .map(toEvidence),
     );
   }
 

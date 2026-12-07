@@ -142,6 +142,39 @@ describe('buildListingObservation', () => {
     );
     expect(result.issues.every((issue) => issue.fatal === false)).toBe(true);
   });
+
+  it('strict builders tolerate non-fatal issues but reject fatal ones', () => {
+    const observation = buildListingObservation({
+      listingId: 'listing-1',
+      observedAt: '2026-12-07T00:00:00.000Z',
+      price: -1,
+      sourceId: 'etsy',
+    });
+
+    expect(observation.price).toBeUndefined();
+    expect(observation.listingId).toBe('listing-1');
+
+    expect(() =>
+      buildListingObservation({
+        listingId: ' ',
+        observedAt: '2026-12-07T00:00:00.000Z',
+        sourceId: 'etsy',
+      }),
+    ).toThrow(ObservationBuildError);
+  });
+
+  it('rejects date-only timestamps instead of accepting loose dates', () => {
+    const result = tryBuildListingObservation({
+      listingId: 'listing-1',
+      observedAt: '2026-12-07',
+      sourceId: 'etsy',
+    });
+
+    expect(result.observation).toBeUndefined();
+    expect(result.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'observedAt', fatal: true })]),
+    );
+  });
 });
 
 describe('buildSellerObservation', () => {

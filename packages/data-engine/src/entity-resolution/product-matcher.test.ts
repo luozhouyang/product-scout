@@ -114,8 +114,18 @@ describe('ProductMatcher.match', () => {
     expect(matches[0]?.confidence).toBeLessThanOrEqual(1);
   });
 
-  it('matches title-only candidates when both sides have no attributes', () => {
+  it('does not match title-only candidates by default', () => {
     const matches = matcher.match(
+      candidate({ listingId: 'l1', title: 'Botanical Wall Art Print Poster Set' }),
+      [candidate({ listingId: 'l2', title: 'Botanical Wall Art Print Poster' })],
+    );
+
+    expect(matches).toEqual([]);
+  });
+
+  it('supports an explicit sparse-platform title-only opt-in with capped confidence', () => {
+    const sparse = new ProductMatcher({ allowTitleOnlySimilarity: true });
+    const matches = sparse.match(
       candidate({ listingId: 'l1', title: 'Botanical Wall Art Print Poster Set' }),
       [candidate({ listingId: 'l2', title: 'Botanical Wall Art Print Poster' })],
     );
@@ -123,6 +133,71 @@ describe('ProductMatcher.match', () => {
     expect(matches).toHaveLength(1);
     expect(matches[0]?.matchType).toBe('similar_product');
     expect(matches[0]?.matchingMethod).toBe('text_similarity');
+    expect(matches[0]?.confidence).toBeLessThanOrEqual(0.85);
+    expect(matches[0]?.confidence).toBeLessThan(1);
+  });
+
+  it('rejects one- and two-token titles on the title-only path', () => {
+    const sparse = new ProductMatcher({ allowTitleOnlySimilarity: true });
+
+    expect(
+      sparse.match(candidate({ listingId: 'l1', title: 'Wall Art' }), [
+        candidate({ listingId: 'l2', title: 'Wall Art' }),
+      ]),
+    ).toEqual([]);
+    expect(
+      sparse.match(candidate({ listingId: 'l1', title: 'Wall Art Print' }), [
+        candidate({ listingId: 'l2', title: 'Wall Art Print' }),
+      ]),
+    ).toHaveLength(1);
+    expect(
+      sparse.match(candidate({ listingId: 'l1', title: 'Poster' }), [
+        candidate({ listingId: 'l2', title: 'Poster' }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('caps attribute-backed similarity below exact external-id confidence', () => {
+    const matches = matcher.match(
+      candidate({
+        listingId: 'l1',
+        title: 'Botanical Wall Art Print Poster Set',
+        attributes: { material: 'paper', color: 'green' },
+      }),
+      [
+        candidate({
+          listingId: 'l2',
+          title: 'Botanical Wall Art Print Poster Set',
+          attributes: { material: 'paper', color: 'green' },
+        }),
+      ],
+    );
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.matchType).toBe('similar_product');
+    expect(matches[0]?.confidence).toBeLessThanOrEqual(0.95);
+    expect(matches[0]?.confidence).toBeLessThan(1);
+  });
+
+  it('emits a capped concept instead of similar when attributes are unavailable but shared', () => {
+    const matches = matcher.match(
+      candidate({
+        listingId: 'l1',
+        title: 'Botanical Wall Art Print',
+        category: 'art-prints',
+      }),
+      [
+        candidate({
+          listingId: 'l2',
+          title: 'Botanical Wall Art Decor Frame',
+          category: 'art-prints',
+        }),
+      ],
+    );
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.matchType).toBe('same_product_concept');
+    expect(matches[0]?.confidence).toBeLessThanOrEqual(0.65);
   });
 
   it('downgrades to a product concept when attributes conflict but the category matches', () => {
@@ -217,10 +292,22 @@ describe('ProductMatcher.match', () => {
   it('honors maxResults without changing the deterministic order', () => {
     const limited = new ProductMatcher({ maxResults: 1 });
     const matches = limited.match(
-      candidate({ listingId: 'source', title: 'Botanical Wall Art Print Poster Set' }),
+      candidate({
+        listingId: 'source',
+        title: 'Botanical Wall Art Print Poster Set',
+        attributes: { material: 'paper' },
+      }),
       [
-        candidate({ listingId: 'a', title: 'Botanical Wall Art Print Poster' }),
-        candidate({ listingId: 'b', title: 'Botanical Wall Art Print' }),
+        candidate({
+          listingId: 'a',
+          title: 'Botanical Wall Art Print Poster',
+          attributes: { material: 'paper' },
+        }),
+        candidate({
+          listingId: 'b',
+          title: 'Botanical Wall Art Print',
+          attributes: { material: 'paper' },
+        }),
       ],
     );
 

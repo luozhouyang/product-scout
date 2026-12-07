@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
+
 import type {
   Evidence,
   EvidenceSourceType,
   JsonObject,
   NormalizedListing,
 } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
 
 import type { AdapterListing } from '../normalization/listing-normalizer.ts';
 
@@ -127,6 +128,18 @@ function normalizedFallbackRaw(listing: NormalizedListing, field: string): strin
   }
 }
 
+/**
+ * Stable evidence id for a listing field at an observation time. Retrying the
+ * same chunk at the same second reuses the id, which keeps replayed writes
+ * idempotent when the caller uses conflict-tolerant inserts.
+ */
+function evidenceId(listing: NormalizedListing, field: string, observedAt: string): string {
+  const hash = createHash('sha256')
+    .update(`${listing.platform}\u0000${listing.externalId}\u0000${field}\u0000${observedAt}`)
+    .digest('hex');
+  return `evidence-${hash.slice(0, 32)}`;
+}
+
 export function generateEvidence(input: EvidenceGenerationInput): Evidence[] {
   const { listing } = input;
   const fields = input.fields ?? DEFAULT_FIELDS;
@@ -144,7 +157,7 @@ export function generateEvidence(input: EvidenceGenerationInput): Evidence[] {
     const raw = formatRaw(rawField(input.raw, field)) ?? normalizedFallbackRaw(listing, field);
 
     evidence.push({
-      id: newId(),
+      id: evidenceId(listing, field, input.observedAt ?? collectedAt),
       sourceType,
       ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
       sourceUrl: input.sourceUrl ?? listing.source.sourceUrl,

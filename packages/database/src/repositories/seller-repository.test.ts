@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDatabase } from '../client.ts';
+import { ListingRepository } from './listing-repository.ts';
 import { SellerRepository } from './seller-repository.ts';
 
 let handle: ReturnType<typeof createDatabase>;
@@ -60,11 +61,89 @@ describe('SellerRepository', () => {
     expect(sellers.list()).toHaveLength(0);
   });
 
+  it('does not clobber good fields with blanks and normalizes the platform', () => {
+    const sellers = new SellerRepository(handle.db);
+
+    const first = sellers.upsert({
+      platform: 'Etsy',
+      externalId: 'shop-1',
+      name: 'Studio',
+      country: 'US',
+      shopUrl: 'https://www.etsy.com/shop/Studio',
+      metadata: { source: 'catalog' },
+    });
+    const second = sellers.upsert({
+      platform: ' etsy ',
+      externalId: 'shop-1',
+      name: '   ',
+      country: '',
+      shopUrl: '  ',
+      metadata: {},
+    });
+
+    expect(first.platform).toBe('etsy');
+    expect(second).toMatchObject({
+      id: first.id,
+      platform: 'etsy',
+      name: 'Studio',
+      country: 'US',
+      shopUrl: 'https://www.etsy.com/shop/Studio',
+      metadata: { source: 'catalog' },
+    });
+  });
+
+  it('computes repository-wide seller stats from listings and reviews', () => {
+    const sellers = new SellerRepository(handle.db);
+    const listings = new ListingRepository(handle.db);
+    const seller = sellers.upsert({ platform: 'etsy', externalId: 'shop-1', name: 'Studio' });
+
+    for (const [index, rating] of [5, 4].entries()) {
+      const listingId = `listing-${index + 1}`;
+      listings.upsert({
+        id: listingId,
+        platformId: 'etsy',
+        externalId: `ext-${index + 1}`,
+        url: `https://www.etsy.com/listing/${index + 1}`,
+        title: `Listing ${index + 1}`,
+        sellerId: seller.id,
+        imageUrls: [],
+        attributes: {},
+        firstSeenAt: '2026-12-01T00:00:00.000Z',
+        lastSeenAt: '2026-12-07T00:00:00.000Z',
+      });
+      handle.sqlite
+        .prepare(
+          `INSERT INTO reviews (id, listing_id, external_id, rating, content, created_at, collected_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          `review-${index + 1}`,
+          listingId,
+          `review-ext-${index + 1}`,
+          rating,
+          'Nice',
+          '2026-12-07T00:00:00.000Z',
+          '2026-12-07T00:00:00.000Z',
+        );
+    }
+
+    expect(sellers.statsForSeller(seller.id)).toEqual({
+      listingCount: 2,
+      totalReviewCount: 2,
+      averageRating: 4.5,
+    });
+    expect(sellers.statsForSeller('missing')).toEqual({
+      listingCount: 0,
+      totalReviewCount: 0,
+    });
+  });
+
   it('appends seller observation history and is idempotent per second', () => {
     const sellers = new SellerRepository(handle.db);
     sellers.upsert({ id: 'seller-1', platform: 'etsy', externalId: 'shop-1', name: 'Studio' });
 
     const first = sellers.observe({
+      id: 'seller-obs-1',
       sellerId: 'seller-1',
       observedAt: '2026-12-06T00:00:00.100Z',
       listingCount: 10,
@@ -73,6 +152,7 @@ describe('SellerRepository', () => {
       sourceId: 'etsy',
     });
     const replay = sellers.observe({
+      id: 'seller-obs-replay',
       sellerId: 'seller-1',
       observedAt: '2026-12-06T00:00:00.900Z',
       listingCount: 99,
@@ -81,6 +161,7 @@ describe('SellerRepository', () => {
       sourceId: 'etsy',
     });
     const later = sellers.observe({
+      id: 'seller-obs-2',
       sellerId: 'seller-1',
       observedAt: '2026-12-07T00:00:00.000Z',
       listingCount: 12,

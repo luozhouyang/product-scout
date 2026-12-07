@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 import { and, asc, eq } from 'drizzle-orm';
 
 import type { JsonObject, SellerObservation } from '@product-intelligence/contracts';
@@ -34,7 +32,8 @@ export interface SellerRecord {
 }
 
 export interface AppendSellerObservationInput {
-  id?: string | undefined;
+  /** Identity is owned by the observation builder, not the repository. */
+  id: string;
   sellerId: string;
   observedAt: string;
   listingCount: number;
@@ -43,6 +42,12 @@ export interface AppendSellerObservationInput {
   sourceId: string;
   evidenceId?: string | undefined;
   createdAt?: string | undefined;
+}
+
+export interface SellerStats {
+  listingCount: number;
+  totalReviewCount: number;
+  averageRating?: number | undefined;
 }
 
 type SellerRow = typeof sellers.$inferSelect;
@@ -57,7 +62,7 @@ export class SellerRepository {
   constructor(private readonly db: DatabaseClient) {}
 
   upsert(input: UpsertSellerInput): SellerRecord {
-    const platform = input.platform.trim();
+    const platform = input.platform.trim().toLowerCase();
     const externalId = input.externalId.trim();
 
     if (platform.length === 0) {
@@ -73,10 +78,10 @@ export class SellerRepository {
       id: existing?.id ?? input.id ?? newId(),
       platform,
       externalId,
-      name: input.name ?? existing?.name ?? null,
-      country: input.country ?? existing?.country ?? null,
-      shopUrl: input.shopUrl ?? existing?.shopUrl ?? null,
-      metadataJson: stringifyJson(input.metadata ?? existing?.metadata ?? {}),
+      name: nonBlank(input.name) ?? existing?.name ?? null,
+      country: nonBlank(input.country) ?? existing?.country ?? null,
+      shopUrl: nonBlank(input.shopUrl) ?? existing?.shopUrl ?? null,
+      metadataJson: stringifyJson(nonEmptyObject(input.metadata) ?? existing?.metadata ?? {}),
       createdAt: existing?.createdAt ?? input.createdAt ?? timestamp,
       updatedAt: timestamp,
     };
@@ -133,6 +138,33 @@ export class SellerRepository {
       .map(toSeller);
   }
 
+  /**
+   * Repository-wide seller aggregates from persisted listings and reviews.
+   * `averageRating` is omitted when the seller has no rated reviews, so callers
+   * can skip the observation instead of recording a fabricated 0.
+   */
+  statsForSeller(sellerId: string): SellerStats {
+    const listingRow = this.db.$client
+      .prepare('SELECT COUNT(*) AS count FROM platform_listings WHERE seller_id = ?')
+      .get(sellerId) as { count: number } | undefined;
+    const reviewRow = this.db.$client
+      .prepare(
+        `SELECT COUNT(*) AS count, AVG(r.rating) AS average
+           FROM reviews AS r
+           JOIN platform_listings AS l ON l.id = r.listing_id
+          WHERE l.seller_id = ?`,
+      )
+      .get(sellerId) as { count: number; average: number | null } | undefined;
+
+    return {
+      listingCount: Number(listingRow?.count ?? 0),
+      totalReviewCount: Number(reviewRow?.count ?? 0),
+      ...(reviewRow?.average === null || reviewRow?.average === undefined
+        ? {}
+        : { averageRating: reviewRow.average }),
+    };
+  }
+
   /** Appends one seller observation; the same seller and second is a no-op. */
   observe(input: AppendSellerObservationInput): SellerObservation {
     assertSellerObservation(input);
@@ -154,14 +186,10 @@ export class SellerRepository {
       return toSellerObservation(existing);
     }
 
-    const id =
-      input.id?.trim() ||
-      `seller-observation-${sha256(`${sellerId}\u0000${observedAt}`).slice(0, 32)}`;
-
     const row = this.db
       .insert(sellerObservations)
       .values({
-        id,
+        id: input.id.trim(),
         sellerId,
         observedAt,
         listingCount: input.listingCount,
@@ -188,9 +216,24 @@ export class SellerRepository {
   }
 }
 
+function nonBlank(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? undefined : trimmed;
+}
+
+function nonEmptyObject(value: JsonObject | undefined): JsonObject | undefined {
+  return value === undefined || Object.keys(value).length === 0 ? undefined : value;
+}
+
 function assertSellerObservation(input: AppendSellerObservationInput): void {
   const field = (name: string): Error => new Error(`seller observation ${name} is invalid`);
 
+  if (input.id.trim().length === 0) {
+    throw field('id');
+  }
   if (input.sellerId.trim().length === 0) {
     throw field('sellerId');
   }
@@ -217,10 +260,6 @@ function truncateToSecond(value: string): string {
     return '';
   }
   return new Date(Math.floor(timestamp / 1000) * 1000).toISOString();
-}
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function toSeller(row: SellerRow): SellerRecord {

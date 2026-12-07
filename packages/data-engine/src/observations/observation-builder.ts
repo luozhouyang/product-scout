@@ -74,8 +74,13 @@ export interface SellerObservationInput extends SellerObservationStats {
   evidenceId?: string;
 }
 
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 /** Truncates an ISO timestamp to whole-second precision (UTC). */
 export function truncateToSecond(value: string): string {
+  if (!ISO_DATE_TIME.test(value)) {
+    return '';
+  }
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) {
     return '';
@@ -245,10 +250,11 @@ export function tryBuildListingObservation(
 
 export function buildListingObservation(input: ListingObservationInput): ListingObservation {
   const { observation, issues } = tryBuildListingObservation(input);
-  if (observation === undefined || issues.length > 0) {
+  if (observation === undefined) {
+    const fatal = issues.filter((issue) => issue.fatal);
     throw new ObservationBuildError(
-      issues.length > 0
-        ? issues
+      fatal.length > 0
+        ? fatal
         : [{ field: 'observation', message: 'could not be built', fatal: true }],
     );
   }
@@ -328,10 +334,11 @@ export function tryBuildSellerObservation(
 
 export function buildSellerObservation(input: SellerObservationInput): SellerObservation {
   const { observation, issues } = tryBuildSellerObservation(input);
-  if (observation === undefined || issues.length > 0) {
+  if (observation === undefined) {
+    const fatal = issues.filter((issue) => issue.fatal);
     throw new ObservationBuildError(
-      issues.length > 0
-        ? issues
+      fatal.length > 0
+        ? fatal
         : [{ field: 'observation', message: 'could not be built', fatal: true }],
     );
   }

@@ -42,6 +42,63 @@ describe('MatchRepository', () => {
     expect(matches.listPending()).toHaveLength(1);
   });
 
+  it('canonicalizes reversed pairs so replayed proposals stay unique', () => {
+    const matches = new MatchRepository(handle.db);
+
+    const first = matches.upsert({
+      sourceListingId: 'listing-b',
+      targetListingId: 'listing-a',
+      matchType: 'similar_product',
+      confidence: 0.7,
+      matchingMethod: 'text_similarity',
+    });
+    const replay = matches.upsert({
+      sourceListingId: 'listing-a',
+      targetListingId: 'listing-b',
+      matchType: 'similar_product',
+      confidence: 0.8,
+      matchingMethod: 'attribute',
+    });
+
+    expect(replay.id).toBe(first.id);
+    expect(replay).toMatchObject({
+      sourceListingId: 'listing-a',
+      targetListingId: 'listing-b',
+      confidence: 0.8,
+    });
+    expect(matches.listPending()).toHaveLength(1);
+    expect(matches.findByPair('listing-b', 'listing-a', 'similar_product')?.id).toBe(first.id);
+  });
+
+  it('batch upserts deduplicated pairs in one transaction', () => {
+    const matches = new MatchRepository(handle.db);
+
+    const inserted = matches.insertMany([
+      {
+        sourceListingId: 'listing-2',
+        targetListingId: 'listing-1',
+        matchType: 'similar_product',
+        confidence: 0.7,
+        matchingMethod: 'text_similarity',
+      },
+      {
+        sourceListingId: 'listing-1',
+        targetListingId: 'listing-2',
+        matchType: 'similar_product',
+        confidence: 0.8,
+        matchingMethod: 'attribute',
+      },
+    ]);
+
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      sourceListingId: 'listing-1',
+      targetListingId: 'listing-2',
+      confidence: 0.8,
+    });
+    expect(matches.listPending()).toHaveLength(1);
+  });
+
   it('stores different match types for the same pair separately', () => {
     const matches = new MatchRepository(handle.db);
 

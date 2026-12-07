@@ -75,25 +75,36 @@ describe('matchProducts', () => {
     ).toBeUndefined();
   });
 
-  it('matches similar titles above the Jaccard threshold', () => {
+  it('matches similar titles and consistent attributes above the thresholds', () => {
     const match = matchProducts(
       {
         listingId: 'l1',
         platform: 'etsy',
         externalId: 'a',
         title: 'Botanical Wall Art Print Poster',
+        attributes: { material: 'paper', color: 'green', size: 'a3' },
       },
       {
         listingId: 'l2',
         platform: 'etsy',
         externalId: 'b',
         title: 'Botanical Wall Art Poster',
+        attributes: { material: 'paper', color: 'green', size: 'a4' },
       },
     );
 
     expect(match?.matchType).toBe('similar_product');
     expect(match?.matchingMethod).toBe('text_similarity');
     expect(match?.confidence).toBeGreaterThanOrEqual(0.55);
+  });
+
+  it('does not match on title alone without the opt-in', () => {
+    expect(
+      matchProducts(
+        { listingId: 'l1', platform: 'etsy', externalId: 'a', title: 'Botanical Wall Art Poster' },
+        { listingId: 'l2', platform: 'etsy', externalId: 'b', title: 'Botanical Wall Art Print' },
+      ),
+    ).toBeUndefined();
   });
 
   it('returns undefined below the thresholds', () => {
@@ -251,5 +262,61 @@ describe('runDataPipeline', () => {
         entry.fieldPath === 'title' && entry.metadata.externalId === result.listings[0]?.externalId,
     );
     expect(rawTitle?.rawValue).toBe('  Botanical   Wall Art ');
+  });
+
+  it('deduplicates sellers and writes match proposals through injected ports', async () => {
+    const sellersById = new Map<string, { id: string }>();
+    const sellerObservations: unknown[] = [];
+    const matches: unknown[] = [];
+
+    const deps: PipelineDeps = {
+      listings: { upsert: (input) => ({ id: input.id }) },
+      sellers: {
+        upsert: (input) => {
+          const key = `${input.platform}:${input.externalId}`;
+          const existing = sellersById.get(key);
+          if (existing !== undefined) {
+            return existing;
+          }
+          const record = { id: `seller-${sellersById.size + 1}` };
+          sellersById.set(key, record);
+          return record;
+        },
+        stats: () => ({ listingCount: 2, totalReviewCount: 10, averageRating: 4.6 }),
+        observe: (observation) => sellerObservations.push(observation),
+      },
+      matches: { insertMany: (inputs) => matches.push(...inputs) },
+      now: '2026-12-07T00:00:00.000Z',
+    };
+
+    const result = await runDataPipeline(
+      {
+        items: [
+          {
+            ...baseRaw,
+            externalId: 'a',
+            title: 'Botanical Wall Art Print Poster Set',
+            seller: { externalId: 'shop-1', name: 'Studio' },
+            attributes: { material: 'paper', color: 'green' },
+          },
+          {
+            ...baseRaw,
+            externalId: 'b',
+            title: 'Botanical Wall Art Print Poster',
+            url: 'https://www.etsy.com/listing/b',
+            seller: { externalId: 'shop-1', name: 'Studio' },
+            attributes: { material: 'paper', color: 'green' },
+          },
+        ],
+      },
+      deps,
+    );
+
+    expect(sellersById.size).toBe(1);
+    expect(sellerObservations).toHaveLength(1);
+    expect(sellerObservations[0]).toMatchObject({ listingCount: 2, averageRating: 4.6 });
+    expect(matches).toHaveLength(1);
+    expect(result.counts.matches).toBe(1);
+    expect(result.matches[0]).toMatchObject({ matchType: 'similar_product' });
   });
 });

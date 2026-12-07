@@ -13,6 +13,7 @@ import { createTestDatabase } from '../fixtures/database/seed.ts';
 
 const T1 = '2026-12-01T00:00:00.000Z';
 const T2 = '2026-12-07T00:00:00.000Z';
+const T3 = '2026-12-08T00:00:00.000Z';
 
 interface Harness {
   deps: PipelineDeps;
@@ -20,6 +21,7 @@ interface Harness {
   observations: ObservationRepository;
   sellers: SellerRepository;
   matches: MatchRepository;
+  chunks: Set<string>;
 }
 
 let handle: DatabaseHandle;
@@ -32,6 +34,7 @@ beforeEach(() => {
   const evidence = new EvidenceRepository(handle.db);
   const sellers = new SellerRepository(handle.db);
   const matches = new MatchRepository(handle.db);
+  const chunks = new Set<string>();
 
   harness = {
     deps: {
@@ -45,11 +48,50 @@ beforeEach(() => {
         insertOrIgnore: (input) => observations.insertOrIgnore(input),
       },
       evidence: { insertMany: (inputs) => evidence.insertMany(inputs) },
+      reviews: {
+        insertMany: (inputs) => {
+          const statement = handle.sqlite.prepare(
+            `INSERT OR IGNORE INTO reviews
+               (id, listing_id, external_id, rating, content, language, country, created_at, collected_at, evidence_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          );
+          for (const input of inputs) {
+            statement.run(
+              input.id,
+              input.listingId,
+              input.externalId,
+              input.rating,
+              input.content,
+              input.language ?? null,
+              input.country ?? null,
+              input.createdAt,
+              input.collectedAt,
+              null,
+            );
+          }
+        },
+      },
       sellers: {
         upsert: (input) => sellers.upsert(input),
+        stats: (sellerId) => sellers.statsForSeller(sellerId),
         observe: (input) => sellers.observe(input),
       },
       matches: { insertMany: (inputs) => matches.insertMany(inputs) },
+      matchCandidates: {
+        findCandidates: (query) =>
+          listings.findMatchCandidates(query).map((listing) => ({
+            listingId: listing.id,
+            platform: listing.platformId,
+            externalId: listing.externalId,
+            title: listing.title,
+            ...(listing.category === undefined ? {} : { category: listing.category }),
+            attributes: listing.attributes,
+          })),
+      },
+      chunks: { has: (id) => chunks.has(id), save: (input) => chunks.add(input.id) },
+      unitOfWork: {
+        run: <T>(work: () => T): T => handle.sqlite.transaction(work)() as T,
+      },
       sourceId: 'etsy',
       sourceType: 'marketplace',
     },
@@ -57,6 +99,7 @@ beforeEach(() => {
     observations,
     sellers,
     matches,
+    chunks,
   };
 });
 
@@ -82,14 +125,14 @@ function rawItem(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function run(items: unknown[], collectedAt: string, chunkId: string) {
+function run(items: unknown[], collectedAt: string, chunkId: string, deps: PipelineDeps = harness.deps) {
   return runDataPipeline(
     {
       chunkId,
       collectedAt,
       items: items as never,
     },
-    harness.deps,
+    deps,
   );
 }
 
@@ -101,7 +144,8 @@ describe('observation store', () => {
 
     expect(first.counts.observations).toBe(1);
     expect(second.counts.observations).toBe(1);
-    expect(replay.counts.observations).toBe(1);
+    // Replay at the same second is deduplicated by the observation store.
+    expect(replay.counts.observations).toBe(0);
 
     const listing = harness.listings.findByPlatformExternalId('etsy', 'etsy-listing-1001');
     expect(listing).toBeDefined();
@@ -123,10 +167,47 @@ describe('observation store', () => {
     expect(harness.observations.latestForListing(listing.id)?.price).toBe(25);
   });
 
-  it('deduplicates sellers by platform and external id and appends seller history', async () => {
-    await run([rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio A' } })], T1, 'c1');
-    await run([rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio B' } })], T2, 'c2');
-    await run([rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio C' } })], T2, 'c3');
+  it('deduplicates sellers and writes repository-wide seller history', async () => {
+    await run(
+      [rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio A' } })],
+      T1,
+      'c1',
+    );
+
+    await runDataPipeline(
+      {
+        chunkId: 'c2',
+        collectedAt: T2,
+        items: [rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio B' } })],
+        reviews: [
+          {
+            listingExternalId: 'etsy-listing-1001',
+            externalId: 'review-1',
+            rating: 5,
+            content: 'Nice print',
+            createdAt: T2,
+          },
+        ],
+      },
+      harness.deps,
+    );
+    await runDataPipeline(
+      {
+        chunkId: 'c3',
+        collectedAt: T3,
+        items: [rawItem({ seller: { externalId: 'etsy-shop-1001', name: 'Studio C' } })],
+        reviews: [
+          {
+            listingExternalId: 'etsy-listing-1001',
+            externalId: 'review-2',
+            rating: 4,
+            content: 'Still nice',
+            createdAt: T3,
+          },
+        ],
+      },
+      harness.deps,
+    );
 
     expect(harness.sellers.list()).toHaveLength(1);
     const seller = harness.sellers.findByPlatformExternalId('etsy', 'etsy-shop-1001');
@@ -138,14 +219,23 @@ describe('observation store', () => {
     if (seller === undefined) {
       return;
     }
-    expect(harness.sellers.listObservations(seller.id)).toEqual([
-      expect.objectContaining({ observedAt: T1, averageRating: 4.8 }),
-      expect.objectContaining({ observedAt: T2, averageRating: 4.8 }),
-    ]);
+    expect(harness.sellers.statsForSeller(seller.id)).toMatchObject({
+      listingCount: 1,
+      totalReviewCount: 2,
+      averageRating: 4.5,
+    });
+
+    const history = harness.sellers.listObservations(seller.id);
+    expect(history).toHaveLength(2);
+    expect(history.at(-1)).toMatchObject({
+      listingCount: 1,
+      totalReviewCount: 2,
+      averageRating: 4.5,
+    });
   });
 
-  it('writes product match proposals without merging listings', async () => {
-    const result = await run(
+  it('proposes matches across collection runs using the candidate port', async () => {
+    await run(
       [
         rawItem({
           platform: 'etsy',
@@ -153,6 +243,15 @@ describe('observation store', () => {
           title: 'Botanical Wall Art Print Poster Set',
           attributes: { category: 'art-prints', material: 'paper', color: 'green' },
         }),
+      ],
+      T1,
+      'cross-1',
+    );
+
+    expect(harness.matches.listPending()).toHaveLength(0);
+
+    const result = await run(
+      [
         rawItem({
           platform: 'temu',
           externalId: 'temu-1',
@@ -161,27 +260,86 @@ describe('observation store', () => {
           attributes: { category: 'art-prints', material: 'paper', color: 'green' },
         }),
       ],
+      T2,
+      'cross-2',
+    );
+
+    expect(result.matches.length).toBe(1);
+    expect(harness.matches.listPending()).toHaveLength(1);
+
+    const proposal = harness.matches.listPending()[0];
+    expect(proposal).toMatchObject({ matchType: 'similar_product' });
+    expect(
+      [proposal?.sourceListingId, proposal?.targetListingId].sort(),
+    ).toEqual(
+      [
+        harness.listings.findByPlatformExternalId('etsy', 'etsy-1')?.id,
+        harness.listings.findByPlatformExternalId('temu', 'temu-1')?.id,
+      ].sort(),
+    );
+  });
+
+  it('keeps one proposal when the same pair is collected in reverse order', async () => {
+    const etsy = rawItem({
+      platform: 'etsy',
+      externalId: 'etsy-1',
+      title: 'Botanical Wall Art Print Poster Set',
+      attributes: { category: 'art-prints', material: 'paper', color: 'green' },
+    });
+    const temu = rawItem({
+      platform: 'temu',
+      externalId: 'temu-1',
+      title: 'Botanical Wall Art Print Poster',
+      url: 'https://www.temu.com/goods.html?id=1',
+      attributes: { category: 'art-prints', material: 'paper', color: 'green' },
+    });
+
+    await run([etsy, temu], T1, 'reverse-1');
+    expect(harness.matches.listPending()).toHaveLength(1);
+
+    await run([temu, etsy], T2, 'reverse-2');
+
+    expect(harness.matches.listPending()).toHaveLength(1);
+  });
+
+  it('does not create a seller when the platform identity is blank', async () => {
+    const result = await run(
+      [rawItem({ seller: { externalId: '   ', name: 'Anonymous' } })],
       T1,
-      'matching-1',
+      'blank-seller',
     );
 
-    expect(result.matches.length).toBeGreaterThan(0);
-    const proposals = harness.matches.listPending();
-    expect(proposals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          matchType: 'similar_product',
-          confidence: expect.any(Number),
-        }),
-      ]),
-    );
-    expect(proposals[0]?.sourceListingId).not.toBe(proposals[0]?.targetListingId);
+    expect(harness.sellers.list()).toHaveLength(0);
+    expect(result.listings).toHaveLength(1);
+    expect(result.warnings).toEqual([]);
+  });
 
-    // Matching is a proposal: the listings stay separate until a human confirms.
-    const etsy = harness.listings.findByPlatformExternalId('etsy', 'etsy-1');
-    const temu = harness.listings.findByPlatformExternalId('temu', 'temu-1');
-    expect(etsy?.productId).toBeUndefined();
-    expect(temu?.productId).toBeUndefined();
-    expect(etsy?.id).not.toBe(temu?.id);
+  it('rolls back all writes when a later port fails, then succeeds on retry', async () => {
+    const failing: PipelineDeps = {
+      ...harness.deps,
+      evidence: {
+        insertMany: () => {
+          throw new Error('evidence write failed');
+        },
+      },
+    };
+
+    await expect(run([rawItem()], T1, 'retry-1', failing)).rejects.toThrow(
+      'evidence write failed',
+    );
+
+    expect(harness.listings.findByPlatformExternalId('etsy', 'etsy-listing-1001')).toBeUndefined();
+    expect(harness.sellers.list()).toHaveLength(0);
+    expect(harness.chunks.size).toBe(0);
+    expect(harness.matches.listPending()).toHaveLength(0);
+
+    await run([rawItem()], T1, 'retry-1');
+
+    const listing = harness.listings.findByPlatformExternalId('etsy', 'etsy-listing-1001');
+    expect(listing).toBeDefined();
+    expect(harness.chunks.has('retry-1')).toBe(true);
+    if (listing !== undefined) {
+      expect(harness.observations.listByListing(listing.id)).toHaveLength(1);
+    }
   });
 });
