@@ -3,6 +3,7 @@ import {
   AppSettingsSchema,
   IpcMap,
   PlatformSchema,
+  type AgentSession,
   type AppInfo,
   type IpcChannel,
 } from '@product-intelligence/contracts';
@@ -42,6 +43,14 @@ const APP_INFO: AppInfo = {
   isPackaged: false,
   platform: 'darwin',
   userDataPath: '/tmp/product-intelligence',
+};
+
+const AGENT_SESSION: AgentSession = {
+  id: 's1',
+  goal: 'Find wall art niches',
+  status: 'active',
+  createdAt: '2026-12-07T00:00:00.000Z',
+  metadata: {},
 };
 
 function trustedRouter(services: IpcServices = {}, options: IpcRouterOptions = {}) {
@@ -273,6 +282,127 @@ describe('createIpcRouter', () => {
     ).resolves.toEqual({ ...platform, enabled: false });
     expect(PlatformSchema.parse(platform)).toEqual(platform);
     expect(setEnabled).toHaveBeenCalledWith('etsy', false);
+  });
+
+  it('forwards agent chat calls and the IPC sender to start', async () => {
+    const start = vi.fn(async () => ({ runId: 'r1' }));
+    const cancel = vi.fn(async () => ({ cancelled: true }));
+    const reconnect = vi.fn(() => ({ runId: 'r1', chunks: [] }));
+    const getSession = vi.fn(() => ({ session: AGENT_SESSION, messages: [] }));
+    const listSessions = vi.fn(() => [AGENT_SESSION]);
+    const router = trustedRouter({
+      agentChat: { start, cancel, reconnect, getSession, listSessions },
+    });
+    const sender = { id: 7, send: vi.fn() };
+    const event: IpcInvokeEvent = { ...FILE_EVENT, sender };
+
+    const startInput = {
+      sessionId: 's1',
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      trigger: 'submit-message' as const,
+    };
+    await expect(router.invoke('agent.chat.start', event, startInput)).resolves.toEqual({
+      runId: 'r1',
+    });
+    expect(start).toHaveBeenCalledWith(startInput, sender);
+
+    await expect(
+      router.invoke('agent.chat.cancel', event, { sessionId: 's1', runId: 'r1' }),
+    ).resolves.toEqual({ cancelled: true });
+    expect(cancel).toHaveBeenCalledWith({ sessionId: 's1', runId: 'r1' });
+
+    await expect(
+      router.invoke('agent.chat.reconnect', event, { sessionId: 's1' }),
+    ).resolves.toEqual({ runId: 'r1', chunks: [] });
+    expect(reconnect).toHaveBeenCalledWith({ sessionId: 's1' });
+
+    await expect(router.invoke('agent.listSessions', event, undefined)).resolves.toEqual([
+      AGENT_SESSION,
+    ]);
+    expect(listSessions).toHaveBeenCalledTimes(1);
+
+    await expect(router.invoke('agent.getSession', event, { sessionId: 's1' })).resolves.toEqual({
+      session: AGENT_SESSION,
+      messages: [],
+    });
+    expect(getSession).toHaveBeenCalledWith({ sessionId: 's1' });
+  });
+
+  it('requires an IPC sender before starting an agent run', async () => {
+    const start = vi.fn(async () => ({ runId: 'r1' }));
+    const router = trustedRouter({
+      agentChat: {
+        start,
+        cancel: vi.fn(),
+        reconnect: vi.fn(),
+        getSession: vi.fn(),
+        listSessions: vi.fn(() => []),
+      },
+    });
+
+    const error = await router
+      .invoke('agent.chat.start', FILE_EVENT, {
+        sessionId: 's1',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+        trigger: 'submit-message',
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'INTERNAL_ERROR' });
+    expect(transportPayload(error)).toMatchObject({
+      message: 'IPC sender is unavailable',
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('wires the ai provider channels', async () => {
+    const listProviders = vi.fn(async () => []);
+    const saveProvider = vi.fn(async (input: { name: string; kind: 'openai'; model: string }) => ({
+      id: 'p1',
+      name: input.name,
+      kind: input.kind,
+      model: input.model,
+      enabled: true,
+      hasApiKey: false,
+    }));
+    const testProvider = vi.fn(async () => ({ ok: true, latencyMs: 3 }));
+    const router = trustedRouter({ ai: { listProviders, saveProvider, testProvider } });
+
+    await expect(router.invoke('ai.listProviders', FILE_EVENT, undefined)).resolves.toEqual([]);
+    expect(listProviders).toHaveBeenCalledTimes(1);
+
+    const saveInput = { name: 'OpenAI', kind: 'openai' as const, model: 'gpt-4o-mini' };
+    await expect(router.invoke('ai.saveProvider', FILE_EVENT, saveInput)).resolves.toEqual({
+      id: 'p1',
+      name: 'OpenAI',
+      kind: 'openai',
+      model: 'gpt-4o-mini',
+      enabled: true,
+      hasApiKey: false,
+    });
+    expect(saveProvider).toHaveBeenCalledWith(saveInput);
+
+    await expect(
+      router.invoke('ai.testProvider', FILE_EVENT, { providerId: 'p1' }),
+    ).resolves.toEqual({ ok: true, latencyMs: 3 });
+    expect(testProvider).toHaveBeenCalledWith({ providerId: 'p1' });
+  });
+
+  it('keeps agent and ai channels NOT_IMPLEMENTED without services', async () => {
+    const router = trustedRouter();
+
+    await expect(
+      router.invoke('agent.chat.start', FILE_EVENT, {
+        sessionId: 's1',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+        trigger: 'submit-message',
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+    await expect(router.invoke('agent.listSessions', FILE_EVENT, undefined)).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(router.invoke('ai.listProviders', FILE_EVENT, undefined)).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
   });
 });
 

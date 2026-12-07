@@ -15,6 +15,8 @@ import { redactForLog, redactLogString } from '../logging/logger';
 import { getRendererRoot } from '../renderer-root';
 import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
+import type { AgentChatIpcHandlers } from './handlers/agent-chat';
+import type { AiProvidersIpcHandlers } from './handlers/ai-providers';
 import type { ReportsIpcHandlers } from './handlers/reports';
 import type { ResearchIpcHandlers } from './handlers/research';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
@@ -90,8 +92,22 @@ export interface IpcHandlerDefinition<TInput, TOutput> {
   handler: (input: TInput, event: IpcInvokeEvent) => TOutput | Promise<TOutput>;
 }
 
+/**
+ * The subset of Electron's `WebContents` the agent chat handler needs: the
+ * stream registry forwards every chunk to `send`, and `isDestroyed` keeps a
+ * torn-down window from receiving one. `id` lets a future transport index
+ * senders without holding the whole `WebContents`.
+ */
+export interface IpcEventSender {
+  id: number;
+  send(channel: string, payload: unknown): void;
+  isDestroyed?(): boolean;
+}
+
 export interface IpcInvokeEvent {
   senderFrame?: { url: string } | null;
+  /** Electron's `event.sender`; only the streaming agent channels need it. */
+  sender?: IpcEventSender;
 }
 
 export interface IpcMainLike {
@@ -114,6 +130,10 @@ export interface IpcServices {
   dashboard?: DashboardService;
   research?: ResearchIpcHandlers;
   reports?: ReportsIpcHandlers;
+  /** Agent chat handlers (`agent.chat.*`, `agent.listSessions/getSession`). */
+  agentChat?: AgentChatIpcHandlers;
+  /** AI provider settings handlers (`ai.listProviders/saveProvider/testProvider`). */
+  ai?: AiProvidersIpcHandlers;
 }
 
 export interface IpcSenderPolicy {
@@ -360,6 +380,32 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['reports.export'] = fromMap('reports.export', (input) =>
       reports['reports.export'](input),
     );
+  }
+
+  // Agent chat mirrors the native AI SDK stream back over `agent.stream`, so
+  // `agent.chat.start` is the one channel that needs the IPC sender. A missing
+  // sender fails closed before the run starts; the handler repeats the guard.
+  if (services.agentChat !== undefined) {
+    const agent = services.agentChat;
+    handlers['agent.chat.start'] = fromMap('agent.chat.start', (input, event) => {
+      if (event.sender === undefined) {
+        throw new AppError('INTERNAL_ERROR', 'IPC sender is unavailable');
+      }
+      return agent.start(input, event.sender);
+    });
+    handlers['agent.chat.cancel'] = fromMap('agent.chat.cancel', (input) => agent.cancel(input));
+    handlers['agent.chat.reconnect'] = fromMap('agent.chat.reconnect', (input) =>
+      agent.reconnect(input),
+    );
+    handlers['agent.listSessions'] = fromMap('agent.listSessions', () => agent.listSessions());
+    handlers['agent.getSession'] = fromMap('agent.getSession', (input) => agent.getSession(input));
+  }
+
+  if (services.ai !== undefined) {
+    const ai = services.ai;
+    handlers['ai.listProviders'] = fromMap('ai.listProviders', () => ai.listProviders());
+    handlers['ai.saveProvider'] = fromMap('ai.saveProvider', (input) => ai.saveProvider(input));
+    handlers['ai.testProvider'] = fromMap('ai.testProvider', (input) => ai.testProvider(input));
   }
 
   return handlers;

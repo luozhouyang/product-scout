@@ -15,10 +15,10 @@ function fakeRenderer(overrides: Partial<IpcRendererLike> = {}): IpcRendererLike
 }
 
 describe('preload api surface', () => {
-  it('exposes only invoke, on, app and extension helpers', () => {
+  it('exposes only invoke, on, app, extension and agent helpers', () => {
     const api = createApi(fakeRenderer());
 
-    expect(Object.keys(api).sort()).toEqual(['app', 'extension', 'invoke', 'on']);
+    expect(Object.keys(api).sort()).toEqual(['agent', 'app', 'extension', 'invoke', 'on']);
     expect(Object.keys(api.app)).toEqual(['getInfo']);
     expect(Object.keys(api.extension).sort()).toEqual([
       'getStatus',
@@ -26,6 +26,8 @@ describe('preload api surface', () => {
       'setExtensionId',
       'uninstallNativeHost',
     ]);
+    expect(Object.keys(api.agent).sort()).toEqual(['chat', 'getSession', 'listSessions']);
+    expect(Object.keys(api.agent.chat).sort()).toEqual(['cancel', 'reconnect', 'start']);
     expect(api).not.toHaveProperty('ipcRenderer');
     expect(api).not.toHaveProperty('require');
     expect(api).not.toHaveProperty('process');
@@ -104,5 +106,29 @@ describe('preload api surface', () => {
 
     await expect(api.app.getInfo()).resolves.toMatchObject({ version: '0.1.0' });
     expect(invoke).toHaveBeenCalledWith('app.getInfo', undefined);
+  });
+
+  it('delegates agent chat helpers to their contract channels', async () => {
+    const invoke = vi.fn(async () => undefined);
+    const api = createApi(fakeRenderer({ invoke }));
+    const input = {
+      sessionId: 's1',
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      trigger: 'submit-message' as const,
+    };
+
+    await api.agent.chat.start(input);
+    await api.agent.chat.cancel({ sessionId: 's1', runId: 'r1' });
+    await api.agent.chat.reconnect({ sessionId: 's1' });
+    await api.agent.listSessions();
+    await api.agent.getSession({ sessionId: 's1' });
+
+    expect(invoke.mock.calls).toEqual([
+      ['agent.chat.start', input],
+      ['agent.chat.cancel', { sessionId: 's1', runId: 'r1' }],
+      ['agent.chat.reconnect', { sessionId: 's1' }],
+      ['agent.listSessions', undefined],
+      ['agent.getSession', { sessionId: 's1' }],
+    ]);
   });
 });

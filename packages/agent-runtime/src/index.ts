@@ -67,6 +67,7 @@ export {
 } from './planner/research-planner.ts';
 export {
   buildPlannerSystemPrompt,
+  RESEARCH_AGENT_SYSTEM_PROMPT,
   RESEARCH_PLANNER_SYSTEM_PROMPT,
   type PlannerPromptOptions,
 } from './prompts/system.ts';

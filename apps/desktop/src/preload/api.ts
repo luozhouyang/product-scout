@@ -1,4 +1,8 @@
 import type {
+  AgentChatCancelInput,
+  AgentChatReconnectInput,
+  AgentChatStartInput,
+  AgentSessionIdInput,
   IpcChannel,
   IpcEventChannel,
   IpcEventPayload,
@@ -37,6 +41,16 @@ export interface ProductIntelligenceApi {
     ) => Promise<IpcOutput<'extension.uninstallNativeHost'>>;
     setExtensionId: (input: SetExtensionIdInput) => Promise<IpcOutput<'extension.setExtensionId'>>;
   };
+  /** Typed agent chat helpers; `invoke` remains the generic path. */
+  agent: {
+    chat: {
+      start: (input: AgentChatStartInput) => Promise<IpcOutput<'agent.chat.start'>>;
+      cancel: (input: AgentChatCancelInput) => Promise<IpcOutput<'agent.chat.cancel'>>;
+      reconnect: (input: AgentChatReconnectInput) => Promise<IpcOutput<'agent.chat.reconnect'>>;
+    };
+    listSessions: () => Promise<IpcOutput<'agent.listSessions'>>;
+    getSession: (input: AgentSessionIdInput) => Promise<IpcOutput<'agent.getSession'>>;
+  };
 }
 
 /**
@@ -69,6 +83,15 @@ export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi 
       installNativeHost: (input) => invoke('extension.installNativeHost', input),
       uninstallNativeHost: (input) => invoke('extension.uninstallNativeHost', input),
       setExtensionId: (input) => invoke('extension.setExtensionId', input),
+    },
+    agent: {
+      chat: {
+        start: (input) => invoke('agent.chat.start', input),
+        cancel: (input) => invoke('agent.chat.cancel', input),
+        reconnect: (input) => invoke('agent.chat.reconnect', input),
+      },
+      listSessions: () => invoke('agent.listSessions', undefined),
+      getSession: (input) => invoke('agent.getSession', input),
     },
   };
 }

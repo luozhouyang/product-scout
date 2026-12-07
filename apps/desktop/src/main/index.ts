@@ -1,8 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 
+import {
+  createAgentTools,
+  createLanguageModel,
+  createResearchAgent,
+  createToolApprovalPolicy,
+  RESEARCH_AGENT_SYSTEM_PROMPT,
+  type ToolProvider,
+} from '@product-intelligence/agent-runtime';
+import { AgentRepository } from '@product-intelligence/database';
+import { AppError } from '@product-intelligence/shared';
+
+import { AgentService } from './agent/agent-service';
+import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
+import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
+import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createReportsIpcHandlers } from './ipc/handlers/reports';
 import { createResearchIpcHandlers } from './ipc/handlers/research';
 import { registerIpcHandlers } from './ipc/router';
@@ -14,10 +29,29 @@ import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
 import { createDesktopExtensionService } from './native-messaging/host-installer';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
+import { AiProviderService } from './services/ai-provider-service';
+import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
 import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
+import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
+
+/**
+ * Empty research-tool registry.
+ *
+ * The concrete research tools and the in-process MCP client are not built yet;
+ * the typed `ToolProvider` (agent-runtime `createAgentTools`) is the registry's
+ * integration point. Keeping it empty is intentional: the agent must not be
+ * given invented or placeholder tools. A call can only arrive here if a future
+ * registry exposes a name without a body, which is a bug worth surfacing.
+ */
+const EMPTY_TOOL_PROVIDER: ToolProvider = {
+  names: [],
+  call: async () => {
+    throw new AppError('NOT_IMPLEMENTED', 'No research tools are registered yet');
+  },
+};
 
 app.setName(APP_NAME);
 // Enforced before the app is ready so every renderer is sandboxed, including
@@ -111,6 +145,46 @@ async function bootstrap(): Promise<void> {
     logger.error({ err: error }, 'native messaging server failed to start');
   }
 
+  // AI provider metadata and encrypted API keys live beside the database under
+  // the app's user-data directory. Provider settings are non-secret JSON; keys
+  // go through Electron `safeStorage` and are never logged or returned by IPC.
+  const secretStore = new SecretStore({
+    filePath: join(appPaths.userData, 'secrets.json'),
+    safeStorage,
+  });
+  const providerSettings = new AiProviderSettingsStore({
+    filePath: join(appPaths.userData, 'ai-providers.json'),
+  });
+  const aiProviderService = new AiProviderService({
+    settings: toProviderSettingsPort(providerSettings, secretStore),
+    secretStore,
+  });
+  const aiHandlers = createAiProvidersIpcHandlers({
+    settings: providerSettings,
+    secretStore,
+    providerService: aiProviderService,
+  });
+
+  // The direct research chat. `resolveDefault` reads the enabled provider and
+  // decrypts its key in this process; the model id travels back for usage
+  // metadata. The empty tool provider and approval policy are intentional until
+  // the research tool registry/MCP client lands (see `EMPTY_TOOL_PROVIDER`).
+  const agentService = new AgentService({
+    resolveModel: async () => {
+      const config = await aiProviderService.resolveDefault();
+      return { model: createLanguageModel(config), modelId: config.model };
+    },
+    createAgent: (model) =>
+      createResearchAgent({
+        model,
+        tools: createAgentTools(EMPTY_TOOL_PROVIDER),
+        instructions: RESEARCH_AGENT_SYSTEM_PROMPT,
+        toolApproval: createToolApprovalPolicy(new Map()),
+      }),
+    repository: new AgentRepository(container.core.database.db),
+    streams: new AgentStreamRegistry(),
+  });
+
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED
   // error, so the renderer never hits Electron's opaque missing-handler fault.
   registerIpcHandlers(
@@ -158,6 +232,8 @@ async function bootstrap(): Promise<void> {
           return platform;
         },
       },
+      agentChat: createAgentChatIpcHandlers(agentService),
+      ai: aiHandlers,
     },
     {
       allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin],
