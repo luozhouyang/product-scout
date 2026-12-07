@@ -81,10 +81,13 @@ async function waitForFile(filePath: string, timeoutMs = 20_000): Promise<void> 
 
 test('packaged desktop app boots, migrates the database and closes gracefully', async () => {
   const executablePath = findExecutable();
-  test.skip(
-    executablePath === undefined,
-    'No packaged app found. Run `pnpm --filter @product-intelligence/desktop package --dir` first.',
-  );
+  if (executablePath === undefined) {
+    test.skip(
+      true,
+      'No packaged app found. Run `pnpm --filter @product-intelligence/desktop package --dir` first.',
+    );
+    return;
+  }
 
   const userDataDir = await mkdtemp(join(tmpdir(), 'product-intelligence-packaged-'));
   const app = await electron.launch({

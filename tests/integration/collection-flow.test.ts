@@ -39,7 +39,6 @@ function envelope(id: string, type: string, payload: Record<string, unknown>): M
 
 let handle: DatabaseHandle;
 let gateway: ExtensionGateway | undefined;
-let service: CollectionService | undefined;
 
 beforeEach(() => {
   handle = createTestDatabase();
@@ -48,7 +47,6 @@ beforeEach(() => {
 afterEach(() => {
   gateway?.dispose();
   gateway = undefined;
-  service = undefined;
   handle.close();
 });
 
@@ -105,7 +103,6 @@ describe('collection flow', () => {
       now: () => new Date(NOW),
       createId: createIds('research'),
     });
-    service = collection;
 
     function simulateExtension(message: MessageEnvelope): void {
       const task = message.payload as CollectTaskPayload;
