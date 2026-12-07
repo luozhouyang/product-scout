@@ -33,3 +33,15 @@ export {
 } from './opportunity/model.ts';
 export { handleMissingDimensions, type MissingDataResult } from './opportunity/missing-data.ts';
 export { scoreOpportunity } from './opportunity/scoring.ts';
+export {
+  buildMarketEntryStrategy,
+  generateMarketEntryStrategy,
+  type EntryStrategyActionInput,
+  type EntryStrategyInput,
+  type EntryStrategyListingInput,
+  type EntryStrategyMarketingInput,
+  type EntryStrategyPricingInput,
+  type EntryStrategyProductConceptInput,
+  type EntryStrategyRiskInput,
+  type EntryStrategySourcingInput,
+} from './entry/engine.ts';
