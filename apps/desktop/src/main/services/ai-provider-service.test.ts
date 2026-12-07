@@ -165,6 +165,137 @@ describe('AiProviderService', () => {
     expect(result.error).toContain('[REDACTED]');
   });
 
+  it('redacts an arbitrary configured key that is not sk-shaped', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: { get: vi.fn(async () => 'plain-secret-key') },
+      createModel: () => ({}) as never,
+      generateTest: async () => {
+        throw new Error('401 unauthorized: plain-secret-key is invalid');
+      },
+      now: () => 0,
+    });
+
+    const result = await service.testProvider('p1');
+
+    expect(result.ok).toBe(false);
+    expect(result.error).not.toContain('plain-secret-key');
+    expect(result.error).toContain('[REDACTED]');
+  });
+
+  it('truncates a long provider error message', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+      generateTest: async () => {
+        throw new Error('x'.repeat(500));
+      },
+      now: () => 0,
+    });
+
+    const result = await service.testProvider('p1');
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toHaveLength(281);
+    expect(result.error?.endsWith('…')).toBe(true);
+  });
+
+  it('does not literal-replace configured keys shorter than 8 characters', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: { get: vi.fn(async () => 'abc') },
+      createModel: () => ({}) as never,
+      generateTest: async () => {
+        throw new Error('invalid provider "acme" returned abc');
+      },
+      now: () => 0,
+    });
+
+    const result = await service.testProvider('p1');
+
+    expect(result.error).toBe('invalid provider "acme" returned abc');
+  });
+
+  it('sanitizes a secret-store read failure in resolveDefault', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: {
+        get: vi.fn(async () => {
+          throw new Error('plain-secret-key');
+        }),
+      },
+      createModel: () => ({}) as never,
+    });
+
+    const error = await service.resolveDefault().catch((thrown: unknown) => thrown);
+
+    expect(error).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      message: 'Unable to read stored credentials',
+    });
+    expect(JSON.stringify(error)).not.toContain('plain-secret-key');
+  });
+
+  it('sanitizes a secret-store read failure in testProvider', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: {
+        get: vi.fn(async () => {
+          throw new Error('plain-secret-key');
+        }),
+      },
+      createModel: () => ({}) as never,
+    });
+
+    const result = await service.testProvider('p1');
+
+    expect(result).toEqual({ ok: false, error: 'Unable to read stored credentials' });
+    expect(JSON.stringify(result)).not.toContain('plain-secret-key');
+  });
+
+  it('requires a base URL for an openai_compatible provider', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [
+          provider({ id: 'compat', name: 'Local', kind: 'openai_compatible', model: 'm' }),
+        ],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveDefault()).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'AI provider "Local" requires a base URL',
+    });
+  });
+
+  it('ignores a getProvider result whose id does not match', async () => {
+    const getProvider = vi.fn(() => provider({ id: 'someone-else', name: 'Wrong' }));
+    const service = new AiProviderService({
+      settings: {
+        getProvider,
+        listProviders: () => [provider({ id: 'p1', name: 'Right' })],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveProvider('p1')).resolves.toMatchObject({ providerId: 'p1' });
+    expect(getProvider).toHaveBeenCalledWith('p1');
+  });
+
   it('returns ok:false instead of throwing for an unknown provider', async () => {
     const service = new AiProviderService({
       settings: { listProviders: () => [] },

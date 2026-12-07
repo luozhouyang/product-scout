@@ -68,6 +68,12 @@ const API_KEY_TOKEN_PATTERN = /\bsk-[A-Za-z0-9][A-Za-z0-9_-]{2,}/g;
 
 const MAX_ERROR_LENGTH = 280;
 
+/**
+ * Literal replacement is only safe for secrets long enough not to collide with
+ * ordinary words; shorter keys fall back to the token pattern alone.
+ */
+const MIN_LITERAL_SECRET_LENGTH = 8;
+
 type ModelFactory = (config: AiModelConfig) => LanguageModel;
 
 export class AiProviderService {
@@ -139,8 +145,9 @@ export class AiProviderService {
 
   private async findProvider(providerId: string): Promise<AiProvider | undefined> {
     if (this.settings.getProvider !== undefined) {
+      // A port that returns the wrong provider would otherwise bypass id checks.
       const provider = await this.settings.getProvider(providerId);
-      if (provider !== undefined) {
+      if (provider !== undefined && provider.id === providerId) {
         return provider;
       }
     }
@@ -149,11 +156,27 @@ export class AiProviderService {
   }
 
   private async toModelConfig(provider: AiProvider): Promise<AiModelConfig> {
+    const baseUrl = provider.baseUrl?.trim();
+    if (provider.kind === 'openai_compatible' && (baseUrl === undefined || baseUrl.length === 0)) {
+      throw new AppError('INVALID_INPUT', `AI provider "${provider.name}" requires a base URL`, {
+        context: { providerId: provider.id, kind: provider.kind },
+      });
+    }
+
     const needsKey = provider.hasApiKey || REQUIRES_API_KEY.has(provider.kind);
     let apiKey: string | undefined;
     if (needsKey) {
-      apiKey = await this.secretStore.get(provider.id);
-      if (apiKey === undefined || apiKey.trim().length === 0) {
+      let stored: string | undefined;
+      try {
+        stored = await this.secretStore.get(provider.id);
+      } catch {
+        // Never propagate secret-store output (or a cause) across the boundary.
+        throw new AppError('INTERNAL_ERROR', 'Unable to read stored credentials', {
+          context: { providerId: provider.id },
+        });
+      }
+      apiKey = stored?.trim();
+      if (apiKey === undefined || apiKey.length === 0) {
         // Deliberately does not include the secret or any secret-store output.
         throw new AppError(
           'INVALID_INPUT',
@@ -170,7 +193,7 @@ export class AiProviderService {
       kind: provider.kind,
       model: provider.model,
       ...(apiKey === undefined ? {} : { apiKey }),
-      ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
+      ...(baseUrl === undefined || baseUrl.length === 0 ? {} : { baseUrl }),
     };
   }
 
@@ -216,8 +239,9 @@ function redactProviderError(error: unknown, secrets: readonly string[]): string
   let message = error instanceof Error ? error.message : String(error);
 
   for (const secret of secrets) {
-    if (secret.length > 0) {
-      message = message.split(secret).join(REDACTED);
+    const trimmed = secret.trim();
+    if (trimmed.length >= MIN_LITERAL_SECRET_LENGTH) {
+      message = message.split(trimmed).join(REDACTED);
     }
   }
   message = message.replace(API_KEY_TOKEN_PATTERN, REDACTED);
