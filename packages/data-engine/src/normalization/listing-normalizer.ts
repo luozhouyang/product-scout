@@ -1,0 +1,188 @@
+import type { JsonObject, NormalizedListing } from '@product-intelligence/contracts';
+import { canonicalizeUrl } from '@product-intelligence/shared';
+
+import { parsePrice } from './price-parser.ts';
+
+/** Raw shape extracted by a platform adapter or browser extension. */
+export interface AdapterPrice {
+  amount: number;
+  currency: string;
+}
+
+export interface AdapterListing {
+  platform: string;
+  externalId: string;
+  title: string;
+  description?: string;
+  url: string;
+  price?: number | string | AdapterPrice;
+  currency?: string;
+  rating?: number;
+  reviewCount?: number;
+  seller?: { externalId: string; name?: string };
+  images?: string[];
+  imageUrls?: string[];
+  category?: string;
+  attributes?: Record<string, unknown>;
+  /** Platform-specific fields that do not have a normalized slot. */
+  platformFields?: Record<string, unknown>;
+  source?: {
+    sourceUrl?: string;
+    collectedAt?: string;
+    extractionMethod?: string;
+  };
+}
+
+export interface NormalizeOptions {
+  /** Fallback collection timestamp when the adapter does not supply one. */
+  now?: string;
+}
+
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function optionalText(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const collapsed = collapseWhitespace(value);
+  return collapsed.length > 0 ? collapsed : undefined;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeImages(raw: AdapterListing): string[] {
+  const candidates = [...(raw.images ?? []), ...(raw.imageUrls ?? [])];
+  const seen = new Set<string>();
+  const images: string[] = [];
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || !isHttpUrl(candidate)) {
+      continue;
+    }
+    const canonical = canonicalizeUrl(candidate);
+    if (seen.has(canonical)) {
+      continue;
+    }
+    seen.add(canonical);
+    images.push(canonical);
+  }
+
+  return images;
+}
+
+function isCurrency(value: string | undefined): value is string {
+  return value !== undefined && /^[A-Za-z]{3}$/.test(value.trim());
+}
+
+function normalizePrice(raw: AdapterListing): { amount: number; currency: string } | undefined {
+  const hint = isCurrency(raw.currency) ? raw.currency.toUpperCase() : undefined;
+
+  if (raw.price === undefined) {
+    return undefined;
+  }
+
+  if (typeof raw.price === 'object') {
+    const amount = raw.price.amount;
+    const currency = raw.price.currency.toUpperCase();
+    if (!Number.isFinite(amount) || amount < 0 || !/^[A-Z]{3}$/.test(currency)) {
+      return undefined;
+    }
+    return { amount: Math.round(amount * 100) / 100, currency };
+  }
+
+  if (typeof raw.price === 'number') {
+    if (!Number.isFinite(raw.price) || raw.price < 0) {
+      return undefined;
+    }
+    return { amount: Math.round(raw.price * 100) / 100, currency: hint ?? 'USD' };
+  }
+
+  return parsePrice(raw.price, hint);
+}
+
+function normalizeAttributes(raw: AdapterListing): JsonObject {
+  const merged: Record<string, unknown> = {
+    ...(raw.platformFields ?? {}),
+    ...(raw.attributes ?? {}),
+  };
+
+  try {
+    const parsed = JSON.parse(JSON.stringify(merged)) as unknown;
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as JsonObject)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function normalizeSeller(raw: AdapterListing): { externalId: string; name?: string } | undefined {
+  if (raw.seller === undefined) {
+    return undefined;
+  }
+
+  const externalId = collapseWhitespace(raw.seller.externalId);
+  if (externalId.length === 0) {
+    return undefined;
+  }
+
+  const name = optionalText(raw.seller.name);
+  return name === undefined ? { externalId } : { externalId, name };
+}
+
+export function normalizeListing(
+  raw: AdapterListing,
+  options: NormalizeOptions = {},
+): NormalizedListing {
+  const platform = collapseWhitespace(raw.platform).toLowerCase();
+  const externalId = collapseWhitespace(raw.externalId);
+  const title = collapseWhitespace(raw.title) || externalId || 'Untitled';
+  const url = canonicalizeUrl(raw.url);
+  const description = optionalText(raw.description);
+  const category = optionalText(raw.category);
+  const price = normalizePrice(raw);
+  const seller = normalizeSeller(raw);
+
+  const rating =
+    raw.rating !== undefined && Number.isFinite(raw.rating) && raw.rating >= 0 && raw.rating <= 5
+      ? raw.rating
+      : undefined;
+
+  const reviewCount =
+    raw.reviewCount !== undefined && Number.isInteger(raw.reviewCount) && raw.reviewCount >= 0
+      ? raw.reviewCount
+      : undefined;
+
+  const sourceUrl = canonicalizeUrl(raw.source?.sourceUrl ?? raw.url);
+  const collectedAt = raw.source?.collectedAt ?? options.now ?? new Date().toISOString();
+  const extractionMethod = optionalText(raw.source?.extractionMethod) ?? 'adapter';
+
+  return {
+    platform,
+    externalId,
+    title,
+    ...(description === undefined ? {} : { description }),
+    url,
+    ...(price === undefined ? {} : { price }),
+    ...(rating === undefined ? {} : { rating }),
+    ...(reviewCount === undefined ? {} : { reviewCount }),
+    ...(seller === undefined ? {} : { seller }),
+    images: normalizeImages(raw),
+    ...(category === undefined ? {} : { category }),
+    attributes: normalizeAttributes(raw),
+    source: {
+      sourceUrl,
+      collectedAt,
+      extractionMethod,
+    },
+  };
+}

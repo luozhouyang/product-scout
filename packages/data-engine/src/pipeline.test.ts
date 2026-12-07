@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+
+import { deduplicateListings } from './deduplication/deduplicator.ts';
+import { matchProducts } from './entity-resolution/product-matcher.ts';
+import { generateEvidence } from './evidence/evidence-generator.ts';
+import { normalizeListing, type AdapterListing } from './normalization/listing-normalizer.ts';
+import { runDataPipeline, type PipelineDeps } from './pipeline.ts';
+
+const baseRaw: AdapterListing = {
+  platform: 'etsy',
+  externalId: 'p1',
+  title: 'Botanical Wall Art Print',
+  url: 'https://www.etsy.com/listing/p1',
+  price: 24,
+  currency: 'usd',
+  rating: 4.8,
+  reviewCount: 42,
+  images: ['https://img.example.com/a.jpg'],
+  attributes: { tags: ['botanical', 'poster'] },
+  source: {
+    sourceUrl: 'https://www.etsy.com/listing/p1',
+    collectedAt: '2026-12-07T00:00:00.000Z',
+    extractionMethod: 'dom',
+  },
+};
+
+describe('deduplicateListings', () => {
+  it('deduplicates by platform and external id while merging images', () => {
+    const first = normalizeListing(baseRaw);
+    const second = normalizeListing({
+      ...baseRaw,
+      title: 'Different title is ignored on merge',
+      images: ['https://img.example.com/b.jpg'],
+    });
+
+    const result = deduplicateListings([first, second]);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]?.title).toBe('Botanical Wall Art Print');
+    expect(result[0]?.images).toEqual([
+      'https://img.example.com/a.jpg',
+      'https://img.example.com/b.jpg',
+    ]);
+  });
+
+  it('falls back to a content hash when external id is missing', () => {
+    const a = normalizeListing({ ...baseRaw, externalId: '' });
+    const b = normalizeListing({ ...baseRaw, externalId: '   ' });
+
+    // normalizeListing keeps the raw external id when blank; the deduplicator
+    // hashes the content so untrusted/synthetic listings still merge.
+    expect(deduplicateListings([a, b])).toHaveLength(1);
+  });
+});
+
+describe('matchProducts', () => {
+  it('matches identical external ids as the same product', () => {
+    const match = matchProducts(
+      { listingId: 'l1', platform: 'etsy', externalId: 'p1', title: 'Botanical Wall Art' },
+      { listingId: 'l2', platform: 'ebay', externalId: 'p1', title: 'Something else' },
+    );
+
+    expect(match?.matchType).toBe('same_product');
+    expect(match?.confidence).toBe(1);
+    expect(match?.sourceListingId).toBe('l1');
+    expect(match?.targetListingId).toBe('l2');
+  });
+
+  it('matches similar titles above the Jaccard threshold', () => {
+    const match = matchProducts(
+      {
+        listingId: 'l1',
+        platform: 'etsy',
+        externalId: 'a',
+        title: 'Botanical Wall Art Print Poster',
+      },
+      {
+        listingId: 'l2',
+        platform: 'etsy',
+        externalId: 'b',
+        title: 'Botanical Wall Art Poster',
+      },
+    );
+
+    expect(match?.matchType).toBe('similar_product');
+    expect(match?.matchingMethod).toBe('text_similarity');
+    expect(match?.confidence).toBeGreaterThanOrEqual(0.55);
+  });
+
+  it('returns undefined below the thresholds', () => {
+    expect(
+      matchProducts(
+        { listingId: 'l1', platform: 'etsy', externalId: 'a', title: 'Ceramic mug' },
+        { listingId: 'l2', platform: 'etsy', externalId: 'b', title: 'Leather wallet' },
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('generateEvidence', () => {
+  it('keeps raw, normalized and methodology values per key field', () => {
+    const evidence = generateEvidence({
+      listing: normalizeListing(baseRaw),
+      raw: baseRaw,
+      collectedAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    expect(evidence.map((entry) => entry.fieldPath)).toEqual(
+      expect.arrayContaining(['title', 'url', 'price', 'rating', 'reviewCount']),
+    );
+
+    const price = evidence.find((entry) => entry.fieldPath === 'price');
+    expect(price?.rawValue).toBe('24');
+    expect(price?.normalizedValue).toBe('24 USD');
+    expect(price?.methodology).toContain('price');
+    expect(price?.sourceUrl).toBe('https://www.etsy.com/listing/p1');
+  });
+});
+
+describe('runDataPipeline', () => {
+  it('normalizes, deduplicates and writes through injected ports once per chunk', async () => {
+    const listings = new Map<string, { id: string }>();
+    const observations: unknown[] = [];
+    const reviews: unknown[] = [];
+    const evidence: unknown[] = [];
+    const chunks = new Set<string>();
+
+    const deps: PipelineDeps = {
+      listings: {
+        upsert(input) {
+          const key = `${input.platformId}:${input.externalId}`;
+          const existing = listings.get(key);
+          if (existing) {
+            return existing;
+          }
+          const record = { id: input.id };
+          listings.set(key, record);
+          return record;
+        },
+      },
+      observations: { insert: (input) => observations.push(input) },
+      reviews: { insertMany: (inputs) => reviews.push(...inputs) },
+      evidence: { insertMany: (inputs) => evidence.push(...inputs) },
+      chunks: { has: (id) => chunks.has(id), save: (input) => chunks.add(input.id) },
+      now: '2026-12-07T00:00:00.000Z',
+    };
+
+    const raw = {
+      chunkId: 'chunk-1',
+      sourceId: 'etsy',
+      collectedAt: '2026-12-07T00:00:00.000Z',
+      items: [baseRaw, { ...baseRaw, images: ['https://img.example.com/b.jpg'] }],
+      reviews: [
+        {
+          listingExternalId: 'p1',
+          externalId: 'review-1',
+          rating: 5,
+          content: 'Beautiful print',
+          createdAt: '2026-12-06T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const first = await runDataPipeline(raw, deps);
+
+    expect(first.skipped).toBe(false);
+    expect(first.listings).toHaveLength(1);
+    expect(listings.size).toBe(1);
+    expect(observations).toHaveLength(1);
+    expect(reviews).toHaveLength(1);
+    expect(evidence.length).toBeGreaterThan(0);
+
+    const second = await runDataPipeline(raw, deps);
+
+    expect(second.skipped).toBe(true);
+    expect(listings.size).toBe(1);
+    expect(observations).toHaveLength(1);
+    expect(reviews).toHaveLength(1);
+  });
+});

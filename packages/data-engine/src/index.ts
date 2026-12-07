@@ -1,0 +1,7 @@
+export * from './normalization/price-parser.ts';
+export * from './normalization/listing-normalizer.ts';
+export * from './deduplication/deduplicator.ts';
+export * from './entity-resolution/product-matcher.ts';
+export * from './quality/quality-assessor.ts';
+export * from './evidence/evidence-generator.ts';
+export * from './pipeline.ts';

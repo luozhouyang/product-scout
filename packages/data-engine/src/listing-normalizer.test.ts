@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+
+import { normalizeListing, type AdapterListing } from './normalization/listing-normalizer.ts';
+
+const raw: AdapterListing = {
+  platform: 'Etsy',
+  externalId: ' 123 ',
+  title: '  Botanical   Wall   Art ',
+  description: '  A printable   poster.  ',
+  url: 'https://www.etsy.com/listing/123?utm_source=newsletter&utm_medium=email#gallery',
+  price: '1.234,56 €',
+  currency: 'eur',
+  rating: 4.8,
+  reviewCount: 91,
+  seller: { externalId: ' shop-1 ', name: ' Green Studio ' },
+  images: [
+    'https://img.example.com/a.jpg?utm_source=x',
+    'https://img.example.com/a.jpg?utm_source=x',
+    'https://img.example.com/b.jpg',
+    'not-a-url',
+  ],
+  category: ' Wall Decor ',
+  attributes: { tags: ['botanical'] },
+  platformFields: { shopName: 'Green Studio' },
+  source: {
+    sourceUrl: 'https://www.etsy.com/listing/123?utm_source=newsletter',
+    collectedAt: '2026-12-07T00:00:00.000Z',
+    extractionMethod: 'dom',
+  },
+};
+
+describe('normalizeListing', () => {
+  it('normalizes identity, titles, urls and prices', () => {
+    const listing = normalizeListing(raw);
+
+    expect(listing.platform).toBe('etsy');
+    expect(listing.externalId).toBe('123');
+    expect(listing.title).toBe('Botanical Wall Art');
+    expect(listing.description).toBe('A printable poster.');
+    expect(listing.url).toBe('https://www.etsy.com/listing/123');
+    expect(listing.price).toEqual({ amount: 1234.56, currency: 'EUR' });
+    expect(listing.category).toBe('Wall Decor');
+    expect(listing.seller).toEqual({ externalId: 'shop-1', name: 'Green Studio' });
+    expect(listing.source.sourceUrl).toBe('https://www.etsy.com/listing/123');
+    expect(listing.source.collectedAt).toBe('2026-12-07T00:00:00.000Z');
+    expect(listing.source.extractionMethod).toBe('dom');
+  });
+
+  it('deduplicates images and merges platform fields into attributes', () => {
+    const listing = normalizeListing(raw);
+
+    expect(listing.images).toEqual([
+      'https://img.example.com/a.jpg',
+      'https://img.example.com/b.jpg',
+    ]);
+    expect(listing.attributes).toEqual({ tags: ['botanical'], shopName: 'Green Studio' });
+    expect(listing.rating).toBe(4.8);
+    expect(listing.reviewCount).toBe(91);
+  });
+
+  it('accepts numeric prices and upper-cases the currency hint', () => {
+    const listing = normalizeListing({
+      platform: 'ebay',
+      externalId: 'x1',
+      title: 'Camera',
+      url: 'https://www.ebay.com/itm/x1',
+      price: 19.99,
+      currency: 'usd',
+    });
+
+    expect(listing.price).toEqual({ amount: 19.99, currency: 'USD' });
+    expect(listing.images).toEqual([]);
+    expect(listing.attributes).toEqual({});
+    expect(listing.source.extractionMethod).toBe('adapter');
+  });
+
+  it('drops invalid optional fields instead of failing', () => {
+    const listing = normalizeListing({
+      platform: 'etsy',
+      externalId: 'x2',
+      title: 'Poster',
+      url: 'https://www.etsy.com/listing/x2',
+      rating: 9,
+      reviewCount: -1,
+      price: 'Free shipping',
+    });
+
+    expect(listing.rating).toBeUndefined();
+    expect(listing.reviewCount).toBeUndefined();
+    expect(listing.price).toBeUndefined();
+  });
+});
