@@ -1,0 +1,245 @@
+import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import { Badge } from '@product-intelligence/ui/components/badge';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@product-intelligence/ui/components/card';
+import type { DashboardCounts, Opportunity, ResearchTask } from '@product-intelligence/contracts';
+import {
+  Activity,
+  ChartNoAxesCombined,
+  CircleAlert,
+  Compass,
+  FlaskConical,
+  Plug,
+  Sparkles,
+  TrendingUp,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+export interface DashboardNamedItem {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface DashboardCollectionStatus {
+  connected: boolean;
+  pendingTasks: number;
+}
+
+/**
+ * Dashboard view model. The IPC contract owns `available`, `counts`,
+ * `recentTasks`, `topOpportunities` and `warnings`; the additional sections are
+ * optional because the aggregation service may not expose them yet. Missing
+ * data always renders an empty state — never a zero-valued metric.
+ */
+export interface DashboardSummaryData {
+  available: boolean;
+  counts?: DashboardCounts;
+  recentTasks?: readonly ResearchTask[];
+  topOpportunities?: readonly Opportunity[];
+  newOpportunities?: readonly Opportunity[];
+  growingNiches?: readonly DashboardNamedItem[];
+  competitionChanges?: readonly DashboardNamedItem[];
+  profitableOpportunities?: readonly Opportunity[];
+  collectionStatus?: DashboardCollectionStatus;
+  warnings?: readonly string[];
+}
+
+interface DashboardSummaryProps {
+  summary: DashboardSummaryData;
+}
+
+interface SummaryCardProps {
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  children: ReactNode;
+}
+
+function SummaryCard({ title, description, icon: Icon, children }: SummaryCardProps) {
+  return (
+    <Card size="sm" className="min-h-40">
+      <CardHeader>
+        <div className="flex items-center gap-2">
+          <span className="flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground">
+            <Icon aria-hidden="true" className="size-4" />
+          </span>
+          <CardTitle>{title}</CardTitle>
+        </div>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col">{children}</CardContent>
+    </Card>
+  );
+}
+
+function EmptyMessage({ children }: { children: ReactNode }) {
+  return <p className="text-sm text-muted-foreground">{children}</p>;
+}
+
+function ResearchTaskList({ tasks }: { tasks: readonly ResearchTask[] }) {
+  if (tasks.length === 0) {
+    return <EmptyMessage>No recent research</EmptyMessage>;
+  }
+  return (
+    <ul className="flex flex-col gap-2">
+      {tasks.slice(0, 4).map((task) => (
+        <li key={task.id} className="flex items-center justify-between gap-3 text-sm">
+          <span className="truncate font-medium text-foreground">{task.name}</span>
+          <Badge variant="secondary">{task.status}</Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OpportunityList({
+  items,
+  emptyMessage,
+}: {
+  items: readonly Opportunity[];
+  emptyMessage: string;
+}) {
+  if (items.length === 0) {
+    return <EmptyMessage>{emptyMessage}</EmptyMessage>;
+  }
+  return (
+    <ul className="flex flex-col gap-2">
+      {items.slice(0, 4).map((item) => (
+        <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
+          <span className="truncate font-medium text-foreground">{item.name}</span>
+          {item.score === undefined ? null : <Badge variant="outline">score {item.score}</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NamedItemList({
+  items,
+  emptyMessage,
+}: {
+  items: readonly DashboardNamedItem[];
+  emptyMessage: string;
+}) {
+  if (items.length === 0) {
+    return <EmptyMessage>{emptyMessage}</EmptyMessage>;
+  }
+  return (
+    <ul className="flex flex-col gap-2">
+      {items.slice(0, 4).map((item) => (
+        <li key={item.id} className="truncate text-sm font-medium text-foreground">
+          {item.name}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CollectionStatus({ status }: { status: DashboardCollectionStatus | undefined }) {
+  if (status === undefined) {
+    return <EmptyMessage>Collector status unavailable</EmptyMessage>;
+  }
+  if (!status.connected) {
+    return <EmptyMessage>Collector disconnected</EmptyMessage>;
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <span aria-hidden="true" className="size-2 rounded-full bg-emerald-500" />
+        Collector connected
+      </p>
+      {status.pendingTasks > 0 ? (
+        <p className="text-sm text-muted-foreground">{status.pendingTasks} pending tasks</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Six-section dashboard surface. All values come from the IPC payload. */
+export function DashboardSummary({ summary }: DashboardSummaryProps) {
+  const newOpportunities = summary.newOpportunities ?? summary.topOpportunities ?? [];
+  const warnings = summary.warnings ?? [];
+
+  return (
+    <div className="flex flex-col gap-4">
+      {warnings.length > 0 ? (
+        <Alert variant={summary.available ? 'default' : 'destructive'}>
+          <CircleAlert />
+          <AlertTitle>
+            {summary.available ? 'Data quality warnings' : 'Dashboard data is not available yet'}
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="flex list-disc flex-col gap-1 pl-4">
+              {warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <SummaryCard
+          title="Recent research tasks"
+          description="The latest research runs and where they stand."
+          icon={FlaskConical}
+        >
+          <ResearchTaskList tasks={summary.recentTasks ?? []} />
+        </SummaryCard>
+
+        <SummaryCard
+          title="Newly discovered opportunities"
+          description="Products surfaced by the discovery pipeline."
+          icon={Compass}
+        >
+          <OpportunityList items={newOpportunities} emptyMessage="No opportunities yet" />
+        </SummaryCard>
+
+        <SummaryCard
+          title="High-growth niches"
+          description="Niches with accelerating demand signals."
+          icon={TrendingUp}
+        >
+          <NamedItemList items={summary.growingNiches ?? []} emptyMessage="No growing niches yet" />
+        </SummaryCard>
+
+        <SummaryCard
+          title="Competition changes"
+          description="Shifts in seller concentration and pricing."
+          icon={ChartNoAxesCombined}
+        >
+          <NamedItemList
+            items={summary.competitionChanges ?? []}
+            emptyMessage="No competition changes yet"
+          />
+        </SummaryCard>
+
+        <SummaryCard
+          title="High-profit opportunities"
+          description="Opportunities with the strongest margin potential."
+          icon={Sparkles}
+        >
+          <OpportunityList
+            items={summary.profitableOpportunities ?? []}
+            emptyMessage="No profitable opportunities yet"
+          />
+        </SummaryCard>
+
+        <SummaryCard
+          title="Data collection status"
+          description="Whether collectors are feeding this workspace."
+          icon={summary.collectionStatus?.connected === true ? Activity : Plug}
+        >
+          <CollectionStatus status={summary.collectionStatus} />
+        </SummaryCard>
+      </div>
+    </div>
+  );
+}

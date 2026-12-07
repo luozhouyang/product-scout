@@ -1,0 +1,105 @@
+import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import { Badge } from '@product-intelligence/ui/components/badge';
+import { Button } from '@product-intelligence/ui/components/button';
+import { Skeleton } from '@product-intelligence/ui/components/skeleton';
+import { CircleAlert } from 'lucide-react';
+
+import { PageHeader } from '../components/page-header';
+import { PageShell } from '../components/page-shell';
+import {
+  DashboardSummary,
+  type DashboardSummaryData,
+} from '../features/dashboard/dashboard-summary';
+import { useIpcQuery } from '../hooks/use-ipc-query';
+
+const NO_DATA_SUMMARY: DashboardSummaryData = { available: false };
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message !== '') {
+    return error.message;
+  }
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message !== '') {
+      return message;
+    }
+  }
+  return 'The dashboard summary could not be loaded.';
+}
+
+function LoadingDashboard() {
+  return (
+    <div role="status" aria-live="polite" className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">Loading dashboard…</p>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 6 }, (_, index) => (
+          <Skeleton key={index} className="h-40 w-full rounded-xl" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Dashboard route. It reads only `dashboard.getSummary`; when aggregation is
+ * unavailable the page says so and renders empty sections instead of metrics.
+ */
+export function DashboardPage() {
+  const { data, error, isLoading, refetch } = useIpcQuery('dashboard.getSummary');
+
+  const summary = (data as DashboardSummaryData | undefined) ?? NO_DATA_SUMMARY;
+  const code = errorCode(error);
+  const unavailable = error !== null && error !== undefined;
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Dashboard"
+        description="A live overview of discovery, research and collection activity in this workspace."
+        actions={
+          unavailable ? (
+            <Badge variant="destructive">{code ?? 'Unavailable'}</Badge>
+          ) : summary.available ? null : (
+            <Badge variant="outline">No data yet</Badge>
+          )
+        }
+      />
+
+      {unavailable ? (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertTitle>
+            {code === 'NOT_IMPLEMENTED' ? 'Dashboard unavailable' : 'Could not load dashboard'}
+          </AlertTitle>
+          <AlertDescription>
+            <p>{errorMessage(error)}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => {
+                void refetch();
+              }}
+            >
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {isLoading && data === undefined ? (
+        <LoadingDashboard />
+      ) : (
+        <DashboardSummary summary={summary} />
+      )}
+    </PageShell>
+  );
+}

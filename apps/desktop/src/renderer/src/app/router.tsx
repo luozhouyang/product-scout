@@ -1,54 +1,115 @@
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@product-intelligence/ui/components/card';
+import { useEffect, useState, type ComponentType } from 'react';
 
-import { Layout } from './layout';
+import { ErrorBoundary } from '../components/error-boundary';
+import { RoutePlaceholder } from '../components/page-shell';
+import { RootLayout } from '../routes/__root';
+import { DashboardPage } from '../routes/dashboard';
+import { EmergingNichesPage } from '../routes/discovery/niches';
+import { OpportunityExplorerPage } from '../routes/discovery/opportunities';
+import { TrendingProductsPage } from '../routes/discovery/trending';
+import { CompetitionAnalysisPage } from '../routes/market/competition';
+import { CustomerAnalysisPage } from '../routes/market/customer';
+import { MarketOverviewPage } from '../routes/market/overview';
+import { TrendAnalysisPage } from '../routes/market/trend';
+import { NotFoundPage } from '../routes/not-found';
+import { ProfitCalculatorPage } from '../routes/profit';
+import { ReportsPage } from '../routes/reports';
+import { ResearchHistoryPage } from '../routes/research/history';
+import { NewResearchPage } from '../routes/research/new';
+import { RunningResearchPage } from '../routes/research/running';
+import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
+import { DatabaseSettingsPage } from '../routes/settings/database';
+import { DataSourcesSettingsPage } from '../routes/settings/data-sources';
+import { PlatformsSettingsPage } from '../routes/settings/platforms';
+import { SkillsSettingsPage } from '../routes/settings/skills';
+import { SourcingPage } from '../routes/sourcing';
 
-function Dashboard() {
+const DEFAULT_PATH = '/dashboard';
+
+/** Browser-extension settings belong to Task 1.9; keep the route reachable. */
+function BrowserExtensionPlaceholder() {
   return (
-    <section className="flex flex-1 items-center justify-center p-8">
-      <Card className="w-full max-w-xl shadow-sm">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary">M1 shell</Badge>
-            <span className="text-sm font-medium text-muted-foreground">Workspace ready</span>
-          </div>
-          <CardTitle className="mt-2 text-2xl font-semibold tracking-tight">
-            No research tasks yet
-          </CardTitle>
-          <CardDescription className="leading-6">
-            Product opportunities, research runs and reports will appear here once the discovery
-            pipeline is connected.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="rounded-lg border border-dashed border-border p-4 text-left text-xs leading-5 text-muted-foreground">
-            The desktop shell is running with a sandboxed renderer, strict navigation and a
-            restrictive content security policy.
-          </div>
-        </CardContent>
-        <CardFooter className="gap-2">
-          <Button disabled>Connect data source</Button>
-          <Button variant="ghost" disabled>
-            Open settings
-          </Button>
-        </CardFooter>
-      </Card>
-    </section>
+    <RoutePlaceholder
+      title="Browser Extension"
+      description="Install and pair the browser extension that feeds marketplace evidence into the workspace."
+    />
   );
 }
 
+const ROUTES: Readonly<Record<string, ComponentType>> = {
+  [DEFAULT_PATH]: DashboardPage,
+  '/discovery/trending': TrendingProductsPage,
+  '/discovery/niches': EmergingNichesPage,
+  '/discovery/opportunities': OpportunityExplorerPage,
+  '/research/new': NewResearchPage,
+  '/research/running': RunningResearchPage,
+  '/research/history': ResearchHistoryPage,
+  '/market/overview': MarketOverviewPage,
+  '/market/customer': CustomerAnalysisPage,
+  '/market/competition': CompetitionAnalysisPage,
+  '/market/trend': TrendAnalysisPage,
+  '/profit': ProfitCalculatorPage,
+  '/sourcing': SourcingPage,
+  '/reports': ReportsPage,
+  '/settings/platforms': PlatformsSettingsPage,
+  '/settings/data-sources': DataSourcesSettingsPage,
+  '/settings/extension': BrowserExtensionPlaceholder,
+  '/settings/ai-providers': AiProvidersSettingsPage,
+  '/settings/skills': SkillsSettingsPage,
+  '/settings/database': DatabaseSettingsPage,
+};
+
+/**
+ * Normalize a `location.hash` value into the canonical route path.
+ * `#`, `#/` and unknown empty values all resolve to the dashboard.
+ */
+export function readHashPath(hash: string): string {
+  const withoutHash = hash.startsWith('#') ? hash.slice(1) : hash;
+  const withoutQuery = withoutHash.split('?')[0] ?? '';
+  const trimmed = withoutQuery.replace(/\/+$/, '');
+  if (trimmed === '') {
+    return DEFAULT_PATH;
+  }
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function currentHashPath(): string {
+  if (typeof window === 'undefined') {
+    return DEFAULT_PATH;
+  }
+  return readHashPath(window.location.hash);
+}
+
+/** Subscribe to hash-based navigation so the app works from `file://`. */
+export function useHashPath(): string {
+  const [path, setPath] = useState(currentHashPath);
+
+  useEffect(() => {
+    if (window.location.hash === '') {
+      window.history.replaceState(null, '', `#${DEFAULT_PATH}`);
+    }
+    const onChange = () => {
+      setPath(currentHashPath());
+    };
+    window.addEventListener('hashchange', onChange);
+    onChange();
+    return () => {
+      window.removeEventListener('hashchange', onChange);
+    };
+  }, []);
+
+  return path;
+}
+
 export function Router() {
+  const path = useHashPath();
+  const Page = ROUTES[path] ?? NotFoundPage;
+
   return (
-    <Layout>
-      <Dashboard />
-    </Layout>
+    <RootLayout path={path}>
+      <ErrorBoundary resetKey={path}>
+        <Page />
+      </ErrorBoundary>
+    </RootLayout>
   );
 }
