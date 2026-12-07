@@ -5,8 +5,12 @@ import type {
 } from '@product-intelligence/contracts';
 import { newId } from '@product-intelligence/shared';
 
+import type { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord, TaskStatus } from '../storage/db';
+import type { IngestResult, ResultStore } from '../storage/result-store';
 import type { TaskStore } from '../storage/task-store';
+
+import { CheckpointManager, encodePageCheckpoint, parsePageCheckpoint } from './checkpoints';
 
 export interface AcceptTaskInput {
   /** Optional idempotency key supplied by the desktop host. */
@@ -20,11 +24,56 @@ export interface AcceptTaskInput {
   checkpoint?: string | undefined;
 }
 
+/** One page handed to the platform extractor. */
+export interface ExtractPageInput {
+  task: TaskRecord;
+  taskId: string;
+  platform: CollectPlatform;
+  action: CollectAction;
+  url: string;
+  pageIndex: number;
+  checkpoint?: string | undefined;
+  query?: string | undefined;
+  maxItems?: number | undefined;
+}
+
+/** Extraction output for one page. `nextCheckpoint` ends pagination when absent. */
+export interface ExtractPageResult {
+  records: unknown[];
+  warnings?: string[] | undefined;
+  nextCheckpoint?: string | undefined;
+  nextUrl?: string | undefined;
+  pageUrl?: string | undefined;
+  extractedAt?: string | undefined;
+  done?: boolean | undefined;
+  totalChunks?: number | undefined;
+  chunkIndex?: number | undefined;
+}
+
+export type PageExtractor = (input: ExtractPageInput) => Promise<ExtractPageResult>;
+
+export interface TaskRunOptions {
+  /** Defaults to true when an extractor is configured. */
+  execute?: boolean | undefined;
+}
+
 export interface TaskDispatcherOptions {
   store: TaskStore;
   now?: () => string;
   /** Called after the new state is persisted, never before. */
   onChange?: (task: TaskRecord) => void;
+  /** Optional page extractor. Without it, lifecycle transitions are passive. */
+  extract?: PageExtractor;
+  results?: ResultStore;
+  checkpoints?: CheckpointStore;
+  onResult?: (result: IngestResult) => void;
+  sleep?: (milliseconds: number) => Promise<void>;
+  /** Defaults to 10 pages per pass. */
+  maxPages?: number;
+  /** Total attempts per page, including the first. Defaults to 3 (2 retries). */
+  maxAttempts?: number;
+  /** Base exponential-backoff delay. Defaults to 250ms. */
+  retryBaseDelayMs?: number;
 }
 
 export interface TerminalTransition {
@@ -37,22 +86,122 @@ const PAUSABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running']);
 const RESUMABLE: ReadonlySet<TaskStatus> = new Set(['paused']);
 const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running', 'paused']);
 const TERMINAL: ReadonlySet<TaskStatus> = new Set(['completed', 'failed', 'cancelled']);
+const STOPPED: ReadonlySet<TaskStatus> = new Set(['paused', 'cancelled', 'failed', 'completed']);
 
 /**
- * Owns task lifecycle transitions.
+ * Failures that must stop immediately.
+ *
+ * 429/403/captcha are anti-bot signals: retrying the same page only makes the
+ * block more likely, so they fail the task with their stable code.
+ */
+const NON_RETRYABLE_CODES: ReadonlySet<string> = new Set([
+  'RATE_LIMITED',
+  'FORBIDDEN',
+  'CAPTCHA',
+  'BLOCKED',
+  'TASK_CANCELLED',
+  'INVALID_INPUT',
+  'NOT_IMPLEMENTED',
+]);
+const NON_RETRYABLE_REASONS: ReadonlySet<string> = new Set([
+  'captcha',
+  'access_denied',
+  'challenge',
+]);
+
+const DEFAULT_MAX_PAGES = 10;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+
+/** Internal signal used when a pause/cancel is observed during a retry wait. */
+class TaskStoppedError extends Error {
+  constructor() {
+    super('Task stopped');
+    this.name = 'TaskStoppedError';
+  }
+}
+
+function defaultSleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  const code = (error as Record<string, unknown>)['code'];
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
+function errorReason(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  const context = (error as Record<string, unknown>)['context'];
+  if (typeof context !== 'object' || context === null) {
+    return undefined;
+  }
+  const reason = (context as Record<string, unknown>)['reason'];
+  return typeof reason === 'string' ? reason : undefined;
+}
+
+function failureCode(error: unknown): string {
+  return errorCode(error) ?? 'EXTRACTION_FAILED';
+}
+
+function isRetryable(error: unknown): boolean {
+  const code = failureCode(error);
+  if (NON_RETRYABLE_CODES.has(code)) {
+    return false;
+  }
+  const reason = errorReason(error);
+  if (reason !== undefined && NON_RETRYABLE_REASONS.has(reason)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Owns task lifecycle transitions and the checkpointed page runner.
  *
  * Every transition is persisted to IndexedDB before `onChange` runs, so the
  * background worker can be torn down at any moment without losing task state.
+ * The runner commits a checkpoint before and after every page, and a replayed
+ * page is a no-op because result chunks are keyed by `(taskId, pageIndex,
+ * chunkIndex)`.
  */
 export class TaskDispatcher {
   private readonly store: TaskStore;
   private readonly now: () => string;
   private readonly onChange: ((task: TaskRecord) => void) | undefined;
+  private readonly extract: PageExtractor | undefined;
+  private readonly results: ResultStore | undefined;
+  private readonly checkpoints: CheckpointStore | undefined;
+  private readonly onResult: ((result: IngestResult) => void) | undefined;
+  private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly maxPages: number;
+  private readonly maxAttempts: number;
+  private readonly retryBaseDelayMs: number;
+  private readonly running = new Set<string>();
 
   constructor(options: TaskDispatcherOptions) {
     this.store = options.store;
     this.now = options.now ?? (() => new Date().toISOString());
     this.onChange = options.onChange;
+    this.extract = options.extract;
+    this.results = options.results;
+    this.checkpoints = options.checkpoints;
+    this.onResult = options.onResult;
+    this.sleep = options.sleep ?? defaultSleep;
+    this.maxPages = Math.max(1, options.maxPages ?? DEFAULT_MAX_PAGES);
+    this.maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+    this.retryBaseDelayMs = Math.max(0, options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS);
   }
 
   /** Idempotent: re-accepting an existing `taskId` returns the stored task. */
@@ -60,7 +209,35 @@ export class TaskDispatcher {
     const taskId = input.taskId ?? newId();
     const existing = await this.store.get(taskId);
     if (existing !== undefined) {
-      return existing;
+      if (!TERMINAL.has(existing.status)) {
+        return existing;
+      }
+
+      // Re-accepting a terminal id is the explicit rerun path used by desktop
+      // `research.rerunStep`. Reset the task and drop its page rows so the new
+      // pass starts from page 0 instead of replaying stale chunks.
+      await this.results?.deleteByTask(taskId);
+      await this.checkpoints?.delete(taskId);
+      const {
+        error: _error,
+        errorCode: _errorCode,
+        checkpoint: _checkpoint,
+        resultCount: _count,
+        ...rest
+      } = existing;
+      const timestamp = this.now();
+      const reset: TaskRecord = {
+        ...rest,
+        taskId,
+        status: 'accepted',
+        recordsCollected: 0,
+        resultCount: 0,
+        updatedAt: timestamp,
+        ...(input.checkpoint === undefined ? {} : { checkpoint: input.checkpoint }),
+      };
+      await this.store.put(reset);
+      this.notify(reset);
+      return reset;
     }
 
     const timestamp = this.now();
@@ -88,8 +265,22 @@ export class TaskDispatcher {
     return this.transition(taskId, 'paused', PAUSABLE);
   }
 
-  async resume(taskId: string): Promise<TaskRecord | undefined> {
-    return this.transition(taskId, 'accepted', RESUMABLE);
+  /**
+   * Resumes a paused task.
+   *
+   * With an extractor configured (the background worker), this continues
+   * collecting from the persisted checkpoint. Callers that own scheduling can
+   * pass `{ execute: false }` and let the scheduler start the task instead.
+   */
+  async resume(taskId: string, options: TaskRunOptions = {}): Promise<TaskRecord | undefined> {
+    const task = await this.transition(taskId, 'accepted', RESUMABLE);
+    if (task === undefined) {
+      return undefined;
+    }
+    if (options.execute !== false && this.extract !== undefined) {
+      await this.run(taskId);
+    }
+    return (await this.store.get(taskId)) ?? task;
   }
 
   async cancel(taskId: string): Promise<TaskRecord | undefined> {
@@ -133,32 +324,46 @@ export class TaskDispatcher {
     });
   }
 
-  private async terminalOnce(
-    taskId: string,
-    status: 'completed' | 'failed',
-    patch: Partial<Omit<TaskRecord, 'taskId' | 'status'>> = {},
-  ): Promise<TerminalTransition | undefined> {
-    const result = await this.store.mutate(taskId, (current) => {
-      if (current.status !== 'accepted' && current.status !== 'running') {
-        return null;
+  /**
+   * Runs one task from its persisted checkpoint until it completes, pauses,
+   * is cancelled or fails. Concurrent calls for the same task are ignored.
+   */
+  async run(taskId: string): Promise<TaskRecord | undefined> {
+    if (this.extract === undefined || this.running.has(taskId)) {
+      return this.store.get(taskId);
+    }
+
+    const task = await this.store.get(taskId);
+    if (task === undefined || STOPPED.has(task.status)) {
+      return task;
+    }
+
+    this.running.add(taskId);
+    try {
+      if (task.status === 'accepted') {
+        const running = await this.markRunning(taskId);
+        if (running === undefined) {
+          return this.store.get(taskId);
+        }
+      }
+      await this.execute(taskId);
+    } catch (error) {
+      if (error instanceof TaskStoppedError) {
+        return this.store.get(taskId);
       }
 
-      return {
-        ...current,
-        ...patch,
-        taskId,
-        status,
-        updatedAt: this.now(),
-      };
-    });
+      const current = await this.store.get(taskId);
+      if (current === undefined || STOPPED.has(current.status)) {
+        return current;
+      }
 
-    if (result.record === undefined) {
-      return undefined;
+      const code = failureCode(error);
+      await this.failOnce(taskId, errorMessage(error), code);
+    } finally {
+      this.running.delete(taskId);
     }
-    if (result.changed) {
-      this.notify(result.record);
-    }
-    return { task: result.record, changed: result.changed };
+
+    return this.store.get(taskId);
   }
 
   /** Persists accumulated progress and the next resume checkpoint. */
@@ -192,6 +397,216 @@ export class TaskDispatcher {
 
   async list(): Promise<TaskRecord[]> {
     return this.store.list();
+  }
+
+  private async execute(taskId: string): Promise<void> {
+    const initial = await this.store.get(taskId);
+    if (initial === undefined) {
+      return;
+    }
+
+    const manager =
+      this.checkpoints === undefined
+        ? undefined
+        : new CheckpointManager(this.checkpoints, this.now);
+    const resume = await manager?.read(taskId, initial.checkpoint);
+    let pageIndex = resume?.pageIndex ?? parsePageCheckpoint(initial.checkpoint) ?? 0;
+    let cursor = resume?.cursor ?? initial.checkpoint;
+    let url = resume?.url ?? initial.url ?? '';
+    const stored = this.results === undefined ? [] : await this.results.listByTask(taskId);
+    let collected = Math.max(
+      initial.recordsCollected,
+      stored.reduce((total, record) => total + record.records.length, 0),
+    );
+    let resultCount = Math.max(initial.resultCount ?? 0, stored.length);
+    let pages = 0;
+    const visited = new Set<number>();
+
+    try {
+      while (pages < this.maxPages) {
+        const current = await this.store.get(taskId);
+        if (current === undefined || STOPPED.has(current.status)) {
+          return;
+        }
+        if (current.status === 'accepted') {
+          const running = await this.markRunning(taskId);
+          if (running === undefined) {
+            return;
+          }
+        }
+        if (current.maxItems !== undefined && collected >= current.maxItems) {
+          break;
+        }
+
+        if (visited.has(pageIndex)) {
+          // A cursor that does not advance cannot be paginated safely.
+          break;
+        }
+        visited.add(pageIndex);
+
+        // Replay safety: a page that was persisted before the checkpoint commit
+        // must not be extracted twice. Advance past it instead.
+        const existing = await this.results?.get(`${taskId}:${pageIndex}:0`);
+        if (existing !== undefined) {
+          const nextPage = pageIndex + 1;
+          await manager?.commitPage(taskId, nextPage, {
+            url,
+            cursor: encodePageCheckpoint(nextPage),
+          });
+          await this.recordProgress(taskId, {
+            recordsCollected: collected,
+            checkpoint: encodePageCheckpoint(nextPage),
+          });
+          pageIndex = nextPage;
+          cursor = encodePageCheckpoint(nextPage);
+          continue;
+        }
+
+        await manager?.beginPage(taskId, pageIndex, {
+          url,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+
+        const result = await this.extractWithRetry(taskId, {
+          task: current,
+          taskId,
+          platform: (current.platform ?? 'etsy') as CollectPlatform,
+          action: (current.action ?? 'search') as CollectAction,
+          url,
+          pageIndex,
+          ...(cursor === undefined ? {} : { checkpoint: cursor }),
+          ...(current.query === undefined ? {} : { query: current.query }),
+          ...(current.maxItems === undefined ? {} : { maxItems: current.maxItems }),
+        });
+
+        const pageUrl = result.pageUrl ?? url;
+        const extractedAt = result.extractedAt ?? this.now();
+        if (this.results !== undefined) {
+          const outcome = await this.results.ingest({
+            taskId,
+            platform: current.platform ?? 'unknown',
+            pageUrl,
+            records: result.records,
+            extractedAt,
+            pageIndex,
+            chunkIndex: result.chunkIndex ?? 0,
+            warnings: result.warnings ?? [],
+            ...(result.totalChunks === undefined ? {} : { totalChunks: result.totalChunks }),
+            ...(result.nextCheckpoint === undefined ? {} : { checkpoint: result.nextCheckpoint }),
+          });
+          collected = outcome.recordsCollected;
+          resultCount = outcome.resultCount;
+          this.onResult?.(outcome);
+        } else {
+          collected += result.records.length;
+          resultCount += 1;
+        }
+
+        const hasNext = result.nextCheckpoint !== undefined && result.done !== true;
+        const parsedNext = parsePageCheckpoint(result.nextCheckpoint);
+        const nextPage = parsedNext !== undefined ? parsedNext : pageIndex + 1;
+        const advances = hasNext && nextPage > pageIndex;
+        const resumePage = advances ? nextPage : pageIndex + 1;
+        const resumeCursor =
+          advances && result.nextCheckpoint !== undefined
+            ? result.nextCheckpoint
+            : encodePageCheckpoint(resumePage);
+
+        await manager?.commitPage(taskId, resumePage, {
+          url: result.nextUrl ?? pageUrl,
+          cursor: resumeCursor,
+        });
+        const progress = await this.recordProgress(taskId, {
+          recordsCollected: collected,
+          resultCount,
+          checkpoint: resumeCursor,
+        });
+
+        pages += 1;
+        if (progress === undefined || STOPPED.has(progress.status)) {
+          return;
+        }
+        if (current.maxItems !== undefined && collected >= current.maxItems) {
+          break;
+        }
+        if (!advances || result.done === true) {
+          break;
+        }
+
+        pageIndex = nextPage;
+        cursor = result.nextCheckpoint ?? encodePageCheckpoint(nextPage);
+        url = result.nextUrl ?? url;
+      }
+
+      const current = await this.store.get(taskId);
+      if (current?.status === 'running' || current?.status === 'accepted') {
+        await this.completeOnce(taskId);
+      }
+    } catch (error) {
+      if (error instanceof TaskStoppedError) {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private async extractWithRetry(
+    taskId: string,
+    input: ExtractPageInput,
+  ): Promise<ExtractPageResult> {
+    const extract = this.extract;
+    if (extract === undefined) {
+      throw new Error('No extractor configured');
+    }
+
+    let attempt = 0;
+    for (;;) {
+      attempt += 1;
+      try {
+        return await extract(input);
+      } catch (error) {
+        const current = await this.store.get(taskId);
+        if (current === undefined || STOPPED.has(current.status)) {
+          throw new TaskStoppedError();
+        }
+        if (attempt >= this.maxAttempts || !isRetryable(error)) {
+          throw error;
+        }
+        await this.sleep(this.retryBaseDelayMs * 2 ** (attempt - 1));
+        const afterWait = await this.store.get(taskId);
+        if (afterWait === undefined || STOPPED.has(afterWait.status)) {
+          throw new TaskStoppedError();
+        }
+      }
+    }
+  }
+
+  private async terminalOnce(
+    taskId: string,
+    status: 'completed' | 'failed',
+    patch: Partial<Omit<TaskRecord, 'taskId' | 'status'>> = {},
+  ): Promise<TerminalTransition | undefined> {
+    const result = await this.store.mutate(taskId, (current) => {
+      if (current.status !== 'accepted' && current.status !== 'running') {
+        return null;
+      }
+
+      return {
+        ...current,
+        ...patch,
+        taskId,
+        status,
+        updatedAt: this.now(),
+      };
+    });
+
+    if (result.record === undefined) {
+      return undefined;
+    }
+    if (result.changed) {
+      this.notify(result.record);
+    }
+    return { task: result.record, changed: result.changed };
   }
 
   private async transition(

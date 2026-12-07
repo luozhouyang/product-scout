@@ -76,9 +76,24 @@ export interface CollectionTransportResult {
   chunkCount: number;
 }
 
+export type CollectionControlAction = 'pause' | 'resume' | 'cancel';
+
+/** A `collect.pause` / `collect.resume` / `collect.cancel` envelope. */
+export interface CollectionControlRequest {
+  /** Platform-scoped extension task id (`<researchTaskId>::<platform>`). */
+  taskId: string;
+  action: CollectionControlAction;
+  checkpoint?: string;
+}
+
 /** Narrow interface implemented by the desktop `ExtensionGateway`. */
 export interface CollectionTransport {
   sendTask(request: CollectionTransportRequest): Promise<CollectionTransportResult>;
+  /**
+   * Optional control channel. When absent, lifecycle intent is still persisted
+   * locally and the next `sendTask`/extension recovery reconciles it.
+   */
+  sendControl?(request: CollectionControlRequest): Promise<void>;
 }
 
 export interface CollectionServiceOptions {
@@ -417,9 +432,12 @@ export class CollectionService {
       );
     }
 
+    // Persist intent first so a crash before the envelope is delivered still
+    // leaves the task paused and resumable.
     const paused = this.updateTask(taskId, { status: 'paused' });
     this.emitTaskUpdated(paused);
     this.emitProgress(taskId, paused.progress, 'Collection paused');
+    await this.sendControls(taskId, 'pause');
     return paused;
   }
 
@@ -431,8 +449,22 @@ export class CollectionService {
     if (task.status !== 'paused') {
       throw new AppError('INVALID_INPUT', `cannot resume a task in status ${task.status}`);
     }
+    if (this.transport === undefined) {
+      throw new AppError(
+        'NOT_IMPLEMENTED',
+        'Collection transport is not configured; connect the native messaging gateway',
+      );
+    }
 
-    return this.start(taskId);
+    const resumed = this.updateTask(taskId, {
+      status: 'running',
+      startedAt: task.startedAt ?? this.timestamp(),
+    });
+    this.emitTaskUpdated(resumed);
+    this.emitProgress(taskId, resumed.progress, 'Collection resumed from checkpoint');
+    await this.sendControls(taskId, 'resume');
+    this.ensureDispatch(taskId);
+    return resumed;
   }
 
   async cancel(taskId: string): Promise<ResearchTask> {
@@ -441,6 +473,9 @@ export class CollectionService {
       return task;
     }
 
+    // Capture the platforms before their steps become terminal; the extension
+    // must receive collect.cancel even though the local rows are cancelled.
+    const platforms = this.activeCollectPlatforms(taskId);
     const cancelled = this.updateTask(taskId, {
       status: 'cancelled',
       completedAt: this.timestamp(),
@@ -456,7 +491,94 @@ export class CollectionService {
 
     this.emitTaskUpdated(cancelled);
     this.emitProgress(taskId, cancelled.progress, 'Collection cancelled');
+    await this.sendControls(taskId, 'cancel', platforms);
     return cancelled;
+  }
+
+  /**
+   * Rebuilds one failed/completed step without touching its siblings.
+   *
+   * Terminal tasks are reset to `running` through the administrative SQL path
+   * (the state machine deliberately has no terminal -> running edge). A rerun
+   * purges the platform's raw chunks so the new pass cannot replay stale rows.
+   */
+  rerunStep(taskId: string, stepId: string): ResearchTaskStep {
+    const task = this.requireTask(taskId);
+    const step = this.taskStore.listSteps(taskId).find((candidate) => candidate.id === stepId);
+    if (step === undefined) {
+      throw new AppError('INVALID_INPUT', `research step not found: ${stepId}`, {
+        context: { reason: 'not_found', taskId, stepId },
+      });
+    }
+    if (step.status !== 'failed' && step.status !== 'completed') {
+      throw new AppError(
+        'INVALID_INPUT',
+        `only failed or completed steps can be rerun (step "${step.name}" is ${step.status})`,
+      );
+    }
+    if (this.inFlight.has(taskId)) {
+      throw new AppError(
+        'INVALID_INPUT',
+        'cannot rerun a step while the task is still collecting; pause or cancel it first',
+      );
+    }
+
+    const collectSteps = this.taskStore
+      .listSteps(taskId)
+      .filter((candidate) => candidate.name.startsWith(COLLECT_STEP_PREFIX));
+    const isCollectStep = step.name.startsWith(COLLECT_STEP_PREFIX);
+    if (!isCollectStep && !collectSteps.every((candidate) => candidate.status === 'completed')) {
+      throw new AppError(
+        'INVALID_INPUT',
+        `cannot rerun "${step.name}" before every collection step completed`,
+      );
+    }
+
+    const now = this.timestamp();
+    if (TERMINAL_STATUSES.has(task.status)) {
+      this.database.sqlite
+        .prepare(
+          `UPDATE research_tasks
+              SET status = 'running',
+                  completed_at = NULL,
+                  started_at = COALESCE(started_at, ?)
+            WHERE id = ?`,
+        )
+        .run(now, taskId);
+    } else if (task.status === 'paused') {
+      this.updateTask(taskId, { status: 'running', startedAt: task.startedAt ?? now });
+    }
+
+    this.database.sqlite
+      .prepare(
+        `UPDATE research_task_steps
+            SET status = 'pending',
+                started_at = NULL,
+                completed_at = NULL,
+                error = NULL,
+                output_json = NULL,
+                retry_count = retry_count + 1
+          WHERE id = ? AND status IN ('failed', 'completed')`,
+      )
+      .run(stepId);
+
+    if (isCollectStep) {
+      const platform = step.name.slice(COLLECT_STEP_PREFIX.length);
+      this.chunks.purgeByTask(extensionTaskId(taskId, platform));
+    }
+
+    const updatedTask = this.taskStore.getTask(taskId);
+    if (updatedTask !== undefined) {
+      this.emitTaskUpdated(updatedTask);
+      this.emitProgress(taskId, updatedTask.progress, `Rerunning step ${step.name}`);
+    }
+    this.ensureDispatch(taskId);
+
+    const rerun = this.taskStore.listSteps(taskId).find((candidate) => candidate.id === stepId);
+    if (rerun === undefined) {
+      throw new AppError('INTERNAL_ERROR', `research step disappeared after rerun: ${stepId}`);
+    }
+    return rerun;
   }
 
   status(taskId: string): ResearchTask | undefined {
@@ -643,12 +765,16 @@ export class CollectionService {
       });
     }
 
-    const failed = this.updateTask(researchTaskId, {
-      status: 'failed',
-      completedAt: this.timestamp(),
-    });
-    this.emitTaskUpdated(failed);
-    this.emitProgress(researchTaskId, failed.progress, error);
+    const updated = this.taskStore.getTask(researchTaskId);
+    if (updated !== undefined) {
+      this.emitTaskUpdated(updated);
+      this.emitProgress(researchTaskId, updated.progress, error);
+    }
+
+    // Do not fail the whole research task while another platform is still
+    // collecting. `finalizeIfCollected` turns the settled task into `partial`
+    // when at least one platform succeeded, preserving its results.
+    this.finalizeIfCollected(researchTaskId);
   }
 
   /**
@@ -666,6 +792,59 @@ export class CollectionService {
       | { count: number }
       | undefined;
     return row?.count ?? 0;
+  }
+
+  private activeCollectPlatforms(taskId: string): string[] {
+    return this.taskStore
+      .listSteps(taskId)
+      .filter(
+        (step) =>
+          step.name.startsWith(COLLECT_STEP_PREFIX) &&
+          step.status !== 'completed' &&
+          step.status !== 'cancelled',
+      )
+      .map((step) => step.name.slice(COLLECT_STEP_PREFIX.length));
+  }
+
+  /**
+   * Best-effort propagation of a lifecycle control to the extension.
+   *
+   * The local intent is already persisted, so a disconnected native host must
+   * not turn a successful pause/cancel into an error. Failures surface as a
+   * progress warning and are reconciled by the next task dispatch.
+   */
+  private async sendControls(
+    taskId: string,
+    action: CollectionControlAction,
+    platforms?: string[],
+    checkpoint?: string,
+  ): Promise<void> {
+    const transport = this.transport;
+    const sendControl = transport?.sendControl?.bind(transport);
+    if (sendControl === undefined) {
+      return;
+    }
+
+    const targets = platforms ?? this.activeCollectPlatforms(taskId);
+    await Promise.all(
+      targets.map(async (platform) => {
+        try {
+          await sendControl({
+            taskId: extensionTaskId(taskId, platform),
+            action,
+            ...(checkpoint === undefined ? {} : { checkpoint }),
+          });
+        } catch (error) {
+          const task = this.taskStore.getTask(taskId);
+          const message = error instanceof Error ? error.message : String(error);
+          this.emitProgress(
+            taskId,
+            task?.progress ?? 0,
+            `Could not deliver ${action} to ${platform}: ${message}`,
+          );
+        }
+      }),
+    );
   }
 
   private async dispatch(taskId: string): Promise<void> {
@@ -837,7 +1016,16 @@ export class CollectionService {
     this.emitProgress(taskId, failed.progress, message);
   }
 
-  /** Completes normalize/persist and the task once every platform collected. */
+  /**
+   * Settles a task once every collection step is terminal.
+   *
+   * - every platform completed -> `completed`
+   * - at least one completed, at least one failed/cancelled -> `partial`
+   * - no platform completed -> `failed` with the first platform error
+   *
+   * Waiting for every platform is what lets one marketplace fail without
+   * discarding the results another one already produced.
+   */
   private finalizeIfCollected(taskId: string): void {
     const task = this.ensureRunning(taskId);
     if (task === undefined) {
@@ -849,11 +1037,29 @@ export class CollectionService {
 
     const steps = this.taskStore.listSteps(taskId);
     const collectSteps = steps.filter((step) => step.name.startsWith(COLLECT_STEP_PREFIX));
-    const allCollected =
-      collectSteps.length > 0 && collectSteps.every((step) => step.status === 'completed');
-    if (!allCollected) {
+    if (collectSteps.length === 0) {
       return;
     }
+
+    const settled = collectSteps.every((step) => TERMINAL_STATUSES.has(step.status));
+    if (!settled) {
+      return;
+    }
+
+    const completedCount = collectSteps.filter((step) => step.status === 'completed').length;
+    if (completedCount === 0) {
+      const error =
+        collectSteps.find((step) => step.error !== undefined)?.error ?? 'Collection failed';
+      const failed = this.updateTask(taskId, {
+        status: 'failed',
+        completedAt: this.timestamp(),
+      });
+      this.emitTaskUpdated(failed);
+      this.emitProgress(taskId, failed.progress, error);
+      return;
+    }
+
+    const partial = completedCount < collectSteps.length;
 
     // Raw persistence and normalization already happened per chunk in
     // `handleResult`; marking these steps here reflects that work honestly.
@@ -871,13 +1077,17 @@ export class CollectionService {
       });
     }
 
-    const completed = this.updateTask(taskId, {
-      status: 'completed',
-      progress: 1,
+    const finished = this.updateTask(taskId, {
+      status: partial ? 'partial' : 'completed',
+      ...(partial ? {} : { progress: 1 }),
       completedAt: this.timestamp(),
     });
-    this.emitTaskUpdated(completed);
-    this.emitProgress(taskId, 1, 'Collection completed');
+    this.emitTaskUpdated(finished);
+    this.emitProgress(
+      taskId,
+      partial ? finished.progress : 1,
+      partial ? 'Collection finished with partial results' : 'Collection completed',
+    );
   }
 
   private progressFor(task: ResearchTask, result: CollectResultPayload): number {

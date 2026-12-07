@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { CheckpointStore } from '../storage/checkpoint-store';
 import { TaskStore } from '../storage/task-store';
+import { CheckpointManager } from './checkpoints';
 import { recoverInterruptedTasks } from './recovery';
 
 const NOW = '2026-12-07T00:00:00.000Z';
@@ -62,5 +63,41 @@ describe('recoverInterruptedTasks', () => {
     expect(second.recovered).toEqual([]);
     expect((await store.get('paused'))?.status).toBe('paused');
     expect((await store.get('completed'))?.status).toBe('completed');
+  });
+
+  it('resumes at the furthest committed page, never a stale cursor', async () => {
+    await store.put({
+      taskId: 'behind',
+      status: 'running',
+      checkpoint: 'page:2',
+      recordsCollected: 10,
+      updatedAt: NOW,
+    });
+    await checkpoints.save({ taskId: 'behind', updatedAt: NOW, cursor: 'page:5', pageIndex: 5 });
+
+    await store.put({
+      taskId: 'ahead',
+      status: 'running',
+      checkpoint: 'page:7',
+      recordsCollected: 20,
+      updatedAt: NOW,
+    });
+    await checkpoints.save({ taskId: 'ahead', updatedAt: NOW, cursor: 'page:3', pageIndex: 3 });
+
+    const summary = await recoverInterruptedTasks({ store, checkpoints, now: () => NOW });
+
+    expect(summary.resumePages).toEqual({ behind: 5, ahead: 7 });
+    expect(await store.get('behind')).toMatchObject({ status: 'accepted', checkpoint: 'page:5' });
+    expect(await store.get('ahead')).toMatchObject({ status: 'accepted', checkpoint: 'page:7' });
+  });
+
+  it('commits checkpoints monotonically so a replay cannot move backwards', async () => {
+    const manager = new CheckpointManager(checkpoints, () => NOW);
+
+    await manager.commitPage('task-1', 3, { url: 'https://www.etsy.com/search?q=art&page=3' });
+    await manager.commitPage('task-1', 1, { url: 'https://www.etsy.com/search?q=art&page=1' });
+
+    expect(await manager.latestPage('task-1')).toBe(3);
+    expect((await checkpoints.get('task-1'))?.cursor).toBe('page:3');
   });
 });

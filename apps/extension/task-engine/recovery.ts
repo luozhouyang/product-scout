@@ -2,6 +2,8 @@ import type { TaskRecord } from '../storage/db';
 import type { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskStore } from '../storage/task-store';
 
+import { CheckpointManager, encodePageCheckpoint, parsePageCheckpoint } from './checkpoints';
+
 export interface RecoverInterruptedTasksOptions {
   store: TaskStore;
   checkpoints?: CheckpointStore;
@@ -12,6 +14,8 @@ export interface RecoverySummary {
   recovered: TaskRecord[];
   /** Tasks that kept a resumable checkpoint. */
   withCheckpoint: string[];
+  /** Next page to collect for every recovered task (0 when none was stored). */
+  resumePages: Record<string, number>;
 }
 
 /**
@@ -19,7 +23,7 @@ export interface RecoverySummary {
  *
  * MV3 may terminate the background worker at any time, so `running` is only a
  * hint. On startup those tasks are moved back to `accepted`; the scheduler then
- * starts them again from their persisted checkpoint. Repeated runs are
+ * starts them again from the furthest persisted checkpoint. Repeated runs are
  * idempotent because no task remains `running` after the first pass.
  */
 export async function recoverInterruptedTasks(
@@ -29,10 +33,20 @@ export async function recoverInterruptedTasks(
   const interrupted = await options.store.listByStatus('running');
   const recovered: TaskRecord[] = [];
   const withCheckpoint: string[] = [];
+  const resumePages: Record<string, number> = {};
 
   for (const task of interrupted) {
-    const checkpointRecord = await options.checkpoints?.get(task.taskId);
-    const checkpoint = task.checkpoint ?? checkpointRecord?.cursor;
+    const record = await options.checkpoints?.get(task.taskId);
+    const manager =
+      options.checkpoints === undefined
+        ? undefined
+        : new CheckpointManager(options.checkpoints, now);
+    const resume = await manager?.read(task.taskId, task.checkpoint);
+
+    const pageIndex =
+      resume?.pageIndex ?? parsePageCheckpoint(task.checkpoint) ?? record?.pageIndex ?? 0;
+    const checkpoint =
+      resume?.cursor ?? task.checkpoint ?? record?.cursor ?? encodePageCheckpoint(pageIndex);
 
     const next: TaskRecord = {
       ...task,
@@ -42,11 +56,18 @@ export async function recoverInterruptedTasks(
     };
     await options.store.put(next);
     recovered.push(next);
+    resumePages[task.taskId] = pageIndex;
 
-    if (checkpointRecord !== undefined || checkpoint !== undefined) {
+    if (checkpoint !== undefined || record !== undefined) {
       withCheckpoint.push(task.taskId);
+    }
+    if (manager !== undefined && (checkpoint !== undefined || record !== undefined)) {
+      await manager.commitPage(task.taskId, pageIndex, {
+        cursor: checkpoint,
+        ...(record?.url === undefined ? {} : { url: record.url }),
+      });
     }
   }
 
-  return { recovered, withCheckpoint };
+  return { recovered, withCheckpoint, resumePages };
 }

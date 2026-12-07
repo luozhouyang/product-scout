@@ -1,4 +1,5 @@
 import { CollectTaskPayloadSchema, type MessageEnvelope } from '@product-intelligence/contracts';
+import { AppError } from '@product-intelligence/shared';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 
@@ -20,10 +21,20 @@ import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
-import { TaskDispatcher, taskCompletedEnvelope } from '../task-engine/dispatcher';
+import {
+  TaskDispatcher,
+  taskCompletedEnvelope,
+  type ExtractPageInput,
+  type ExtractPageResult,
+} from '../task-engine/dispatcher';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
 import { Scheduler } from '../task-engine/scheduler';
 import { TabManager } from '../task-engine/tab-manager';
+
+/** Content-script message that asks the page runtime for one extraction pass. */
+export const COLLECT_PAGE_MESSAGE = 'pi.collect';
+
+const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled']);
 
 /**
  * Background service worker.
@@ -42,6 +53,8 @@ class ExtensionRuntime {
   private messenger: OutboundMessenger | null = null;
   private readonly router = new EventRouter();
   private readonly announcedTasks = new Set<string>();
+  private readonly announcedTerminal = new Set<string>();
+  private activeTabId: number | null = null;
   private connection: NativeClientStatus = { status: 'disconnected' };
   private started: Promise<void> | null = null;
   private initialized = false;
@@ -67,22 +80,22 @@ class ExtensionRuntime {
         case 'state.request':
           return { ok: true, state: await this.snapshot() };
         case 'task.pause':
+          // The active runner observes the paused state at the next page
+          // boundary and releases the scheduler slot itself, so no second task
+          // can start while this page is still being persisted.
           await this.dispatcher.pause(request.taskId);
-          if (this.scheduler.activeTask === request.taskId) {
-            await this.scheduler.release(request.taskId);
-          }
           return { ok: true, state: await this.snapshot() };
         case 'task.resume':
-          await this.dispatcher.resume(request.taskId);
+          await this.dispatcher.resume(request.taskId, { execute: false });
           await this.scheduler.kick();
           return { ok: true, state: await this.snapshot() };
         case 'task.cancel':
           await this.dispatcher.cancel(request.taskId);
-          await this.scheduler.release(request.taskId);
-          await this.tabs.closeAllTaskTabs();
+          await this.closeActiveTab();
           return { ok: true, state: await this.snapshot() };
         case 'native.reconnect':
           await this.reconnect();
+          await this.scheduler.kick();
           return { ok: true, state: await this.snapshot() };
       }
     } catch (error) {
@@ -99,20 +112,43 @@ class ExtensionRuntime {
     this.checkpoints = await CheckpointStore.open();
 
     this.tabs = new TabManager();
-    await this.tabs.restore();
+    const restoredTabs = await this.tabs.restore();
+    // A worker restart has no task-to-tab mapping, so orphaned collection tabs
+    // are closed. Recovered tasks open a fresh tab from their checkpoint.
+    for (const tabId of restoredTabs) {
+      await this.tabs.closeTaskTab(tabId);
+    }
 
     this.dispatcher = new TaskDispatcher({
       store: this.store,
+      results: this.results,
+      checkpoints: this.checkpoints,
+      extract: (input) => this.extractPage(input),
+      maxPages: 10,
       onChange: (task) => {
         this.publishTaskChange(task);
         void this.publish();
+      },
+      onResult: (outcome) => {
+        // Results are persisted before this callback runs; the native client
+        // queues while disconnected and replays on reconnect. Progress is
+        // emitted by `recordProgress` right after the chunk is committed.
+        this.messenger?.collectResult(outcome.record);
       },
     });
 
     this.scheduler = new Scheduler({
       store: this.store,
+      maxTabs: 1,
+      startTask: (task) => {
+        this.startTask(task);
+      },
       onRecovery: async () => {
-        await recoverInterruptedTasks({ store: this.store, checkpoints: this.checkpoints });
+        // An active runner owns its checkpoint; recovering it would only
+        // rewrite the status it is already driving.
+        if (this.scheduler.idle) {
+          await recoverInterruptedTasks({ store: this.store, checkpoints: this.checkpoints });
+        }
         await this.publish();
       },
       onNativeReconnect: async () => {
@@ -141,6 +177,10 @@ class ExtensionRuntime {
 
     this.initialized = true;
     await this.publish();
+
+    // Recovered tasks are `accepted`; start the oldest immediately instead of
+    // waiting for the next one-minute recovery alarm.
+    void this.scheduler.kick();
   }
 
   private bindNative(): void {
@@ -162,9 +202,42 @@ class ExtensionRuntime {
     this.bindNative();
     await this.nativeClient?.connect();
     await this.publish();
+    await this.replayPersistedResults();
+  }
+
+  /**
+   * Re-emits persisted chunks that may have been written just before a worker
+   * crash or disconnect. The desktop de-duplicates by `(taskId, pageIndex,
+   * chunkIndex)`, so replaying is safe; the native client queues until ready.
+   */
+  private async replayPersistedResults(): Promise<void> {
+    if (this.messenger === null) {
+      return;
+    }
+
+    for (const task of await this.store.list()) {
+      if (task.status === 'cancelled') {
+        continue;
+      }
+      for (const result of await this.results.listByTask(task.taskId)) {
+        this.messenger.collectResult(result);
+      }
+    }
   }
 
   private publishTaskChange(task: TaskRecord): void {
+    if (task.status === 'accepted') {
+      // A terminal task re-accepted by `rerunStep` (or a paused task resumed)
+      // must be announced again so a fresh gateway promise is acknowledged.
+      this.announcedTerminal.delete(task.taskId);
+      this.announcedTasks.delete(task.taskId);
+    }
+
+    if (task.status === 'completed' || task.status === 'failed') {
+      this.announceTerminal(task, task.status);
+      return;
+    }
+
     if (this.messenger === null) {
       return;
     }
@@ -178,6 +251,132 @@ class ExtensionRuntime {
     }
 
     this.messenger.taskProgress(task);
+  }
+
+  /** Emits exactly one terminal envelope per completed/failed task pass. */
+  private announceTerminal(task: TaskRecord, status: 'completed' | 'failed'): void {
+    if (this.announcedTerminal.has(task.taskId)) {
+      return;
+    }
+    this.announcedTerminal.add(task.taskId);
+
+    if (status === 'completed') {
+      this.nativeClient?.send(taskCompletedEnvelope(task));
+      return;
+    }
+
+    this.messenger?.taskFailed(task, task.error ?? 'Collection failed');
+  }
+
+  /**
+   * Starts one task in the background. The scheduler slot stays reserved until
+   * the checkpointed runner finishes, so at most one collection tab is active.
+   */
+  private startTask(task: TaskRecord): void {
+    void this.dispatcher
+      .run(task.taskId)
+      .catch(async (error: unknown) => {
+        console.error(`[background] task ${task.taskId} failed outside the runner`, error);
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code ?? 'INTERNAL_ERROR')
+            : 'INTERNAL_ERROR';
+        await this.failTask(
+          task.taskId,
+          error instanceof Error ? error.message : String(error),
+          code,
+        );
+      })
+      .finally(async () => {
+        const latest = await this.store.get(task.taskId);
+        if (latest === undefined || TERMINAL_TASK_STATUSES.has(latest.status)) {
+          await this.closeActiveTab();
+        }
+        await this.scheduler.release(task.taskId);
+      });
+  }
+
+  /** Returns a ready, owned tab for one extraction pass. */
+  private async ensureCollectionTab(url: string): Promise<number> {
+    if (this.activeTabId !== null && this.tabs.ownsTab(this.activeTabId)) {
+      const tabId = this.activeTabId;
+      let currentUrl: string | undefined;
+      try {
+        const tab = (await browser.tabs.get(tabId)) as { url?: string };
+        currentUrl = tab.url;
+      } catch {
+        currentUrl = undefined;
+      }
+
+      if (currentUrl !== undefined) {
+        if (url.length > 0 && currentUrl !== url) {
+          await browser.tabs.update(tabId, { url });
+        }
+        return tabId;
+      }
+
+      // The user closed the tab while the worker was suspended.
+      this.activeTabId = null;
+      this.scheduler.releaseTab();
+    }
+
+    if (!this.scheduler.reserveTab()) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        `Collection tab limit (${this.scheduler.tabLimit}) reached`,
+      );
+    }
+
+    try {
+      const tabId = await this.tabs.openTaskTab(url);
+      this.activeTabId = tabId;
+      return tabId;
+    } catch (error) {
+      this.scheduler.releaseTab();
+      throw error;
+    }
+  }
+
+  /** Runs one page through the content script's extraction runtime. */
+  private async extractPage(input: ExtractPageInput): Promise<ExtractPageResult> {
+    const task = await this.store.get(input.taskId);
+    if (task === undefined || task.status === 'paused' || task.status === 'cancelled') {
+      throw new AppError('TASK_CANCELLED', 'Collection task stopped before the next page', {
+        retryable: false,
+      });
+    }
+
+    const tabId = await this.ensureCollectionTab(input.url);
+    await this.tabs.focusTaskTab(tabId);
+    await this.tabs.waitForContentReady(tabId);
+
+    const response: unknown = await browser.tabs.sendMessage(tabId, {
+      type: COLLECT_PAGE_MESSAGE,
+      taskId: input.taskId,
+      platform: input.platform,
+      action: input.action,
+      url: input.url,
+      pageIndex: input.pageIndex,
+      ...(input.checkpoint === undefined ? {} : { checkpoint: input.checkpoint }),
+      ...(input.query === undefined ? {} : { query: input.query }),
+      ...(input.maxItems === undefined ? {} : { maxItems: input.maxItems }),
+    });
+
+    return toPageResult(response, input);
+  }
+
+  /** Closes the task tab and returns its slot to the scheduler. */
+  private async closeActiveTab(): Promise<void> {
+    const tabId = this.activeTabId;
+    if (tabId === null) {
+      await this.tabs.closeAllTaskTabs();
+      return;
+    }
+
+    this.activeTabId = null;
+    this.scheduler.releaseTab();
+    await this.tabs.closeTaskTab(tabId);
+    await this.tabs.closeAllTaskTabs();
   }
 
   private async handleHostMessage(envelope: MessageEnvelope): Promise<void> {
@@ -197,16 +396,13 @@ class ExtensionRuntime {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
             await this.dispatcher.pause(taskId);
-            if (this.scheduler.activeTask === taskId) {
-              await this.scheduler.release(taskId);
-            }
           }
           break;
         }
         case 'collect.resume': {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
-            await this.dispatcher.resume(taskId);
+            await this.dispatcher.resume(taskId, { execute: false });
             await this.scheduler.kick();
           }
           break;
@@ -215,8 +411,7 @@ class ExtensionRuntime {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
             await this.dispatcher.cancel(taskId);
-            await this.scheduler.release(taskId);
-            await this.tabs.closeAllTaskTabs();
+            await this.closeActiveTab();
           }
           break;
         }
@@ -283,7 +478,7 @@ class ExtensionRuntime {
       return;
     }
 
-    this.nativeClient?.send(taskCompletedEnvelope(outcome.task));
+    this.announceTerminal(outcome.task, 'completed');
     await this.publish();
   }
 
@@ -295,7 +490,7 @@ class ExtensionRuntime {
       return;
     }
 
-    this.messenger?.taskFailed(outcome.task, error);
+    this.announceTerminal(outcome.task, 'failed');
     await this.publish();
   }
 
@@ -340,6 +535,72 @@ class ExtensionRuntime {
     }
     broadcastState(await this.snapshot());
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * Converts the content script's extraction reply into the runner contract.
+ *
+ * The content runtime may return the adapter's `ExtractionResult` directly
+ * (`{ data, warnings, sourceUrl }`) or wrap it as `{ result: ... }`; both are
+ * accepted so the background stays independent of adapter internals.
+ */
+function toPageResult(value: unknown, input: ExtractPageInput): ExtractPageResult {
+  const record = asRecord(value);
+  const nested = asRecord(record?.['result']) ?? asRecord(record?.['extraction']) ?? record;
+  if (nested === undefined) {
+    throw new AppError(
+      'EXTRACTION_FAILED',
+      'The content script returned no extraction result for the page',
+      { retryable: true, context: { pageIndex: input.pageIndex, url: input.url } },
+    );
+  }
+
+  const records = Array.isArray(nested['records'])
+    ? nested['records']
+    : Array.isArray(nested['data'])
+      ? nested['data']
+      : undefined;
+  if (records === undefined) {
+    throw new AppError(
+      'EXTRACTION_FAILED',
+      'The content script extraction result did not include a records array',
+      { retryable: true, context: { pageIndex: input.pageIndex, url: input.url } },
+    );
+  }
+
+  const warnings = Array.isArray(nested['warnings'])
+    ? nested['warnings'].filter((warning): warning is string => typeof warning === 'string')
+    : [];
+  const nextCheckpoint =
+    typeof nested['nextCheckpoint'] === 'string' ? nested['nextCheckpoint'] : undefined;
+  const nextUrl = typeof nested['nextUrl'] === 'string' ? nested['nextUrl'] : undefined;
+  const pageUrl =
+    typeof nested['sourceUrl'] === 'string'
+      ? nested['sourceUrl']
+      : typeof nested['pageUrl'] === 'string'
+        ? nested['pageUrl']
+        : input.url;
+  const extractedAt = typeof nested['extractedAt'] === 'string' ? nested['extractedAt'] : undefined;
+  const totalChunks = typeof nested['totalChunks'] === 'number' ? nested['totalChunks'] : undefined;
+  const chunkIndex = typeof nested['chunkIndex'] === 'number' ? nested['chunkIndex'] : undefined;
+
+  return {
+    records,
+    warnings,
+    pageUrl,
+    ...(nextCheckpoint === undefined ? {} : { nextCheckpoint }),
+    ...(nextUrl === undefined ? {} : { nextUrl }),
+    ...(extractedAt === undefined ? {} : { extractedAt }),
+    ...(totalChunks === undefined ? {} : { totalChunks }),
+    ...(chunkIndex === undefined ? {} : { chunkIndex }),
+    ...(nested['done'] === true ? { done: true } : {}),
+  };
 }
 
 function readTaskId(envelope: MessageEnvelope): string | undefined {

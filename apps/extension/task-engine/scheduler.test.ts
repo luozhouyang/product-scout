@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { TaskRecord } from '../storage/db';
+import { TaskStore } from '../storage/task-store';
+import { Scheduler } from './scheduler';
+
+const NOW = '2026-12-07T00:00:00.000Z';
+
+function task(taskId: string, updatedAt: string): TaskRecord {
+  return {
+    taskId,
+    status: 'accepted',
+    platform: 'etsy',
+    action: 'search',
+    url: 'https://www.etsy.com/search?q=art',
+    recordsCollected: 0,
+    createdAt: updatedAt,
+    updatedAt,
+  };
+}
+
+let store: TaskStore;
+
+const alarms = {
+  create: () => undefined,
+  clear: () => undefined,
+  onAlarm: {
+    addListener: () => undefined,
+    removeListener: () => undefined,
+  },
+};
+
+beforeEach(async () => {
+  store = await TaskStore.open('scheduler-test');
+});
+
+describe('Scheduler', () => {
+  it('runs one task at a time and starts the next after release', async () => {
+    await store.put(task('first', '2026-12-07T00:00:00.000Z'));
+    await store.put(task('second', '2026-12-07T00:00:01.000Z'));
+
+    const started: string[] = [];
+    const scheduler = new Scheduler({
+      store,
+      alarms,
+      startTask: async (next) => {
+        started.push(next.taskId);
+        await store.update(next.taskId, { status: 'running' });
+      },
+    });
+
+    await scheduler.kick();
+    await scheduler.kick();
+
+    expect(started).toEqual(['first']);
+    expect(scheduler.activeTask).toBe('first');
+
+    await scheduler.release('first');
+    expect(started).toEqual(['first', 'second']);
+    expect(scheduler.activeTask).toBe('second');
+  });
+
+  it('enforces a conservative tab budget', () => {
+    const scheduler = new Scheduler({ store, alarms, maxTabs: 1 });
+
+    expect(scheduler.tabLimit).toBe(1);
+    expect(scheduler.reserveTab()).toBe(true);
+    expect(scheduler.reserveTab()).toBe(false);
+    expect(scheduler.tabsInUse).toBe(1);
+
+    scheduler.releaseTab();
+    expect(scheduler.reserveTab()).toBe(true);
+  });
+
+  it('reports a start failure without keeping the slot forever', async () => {
+    await store.put(task('broken', NOW));
+    const onTaskError = vi.fn();
+    const scheduler = new Scheduler({
+      store,
+      alarms,
+      startTask: () => {
+        throw new Error('tab refused');
+      },
+      onTaskError,
+    });
+
+    await scheduler.kick();
+
+    expect(onTaskError).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: 'broken' }),
+      expect.any(Error),
+    );
+    expect(scheduler.idle).toBe(true);
+  });
+});

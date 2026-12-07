@@ -53,6 +53,11 @@ export class ResearchService {
     return this.collection.cancel(taskId);
   }
 
+  /** Rebuilds one failed/completed step without touching its siblings. */
+  rerunStep(taskId: string, stepId: string): ResearchTaskStep {
+    return this.collection.rerunStep(taskId, stepId);
+  }
+
   get(taskId: string): ResearchTask | undefined {
     return this.tasks.getTask(taskId);
   }

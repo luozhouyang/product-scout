@@ -29,6 +29,11 @@ export interface SchedulerOptions {
   onNativeReconnect?: () => Promise<void> | void;
   alarms?: AlarmApi;
   now?: () => string;
+  /**
+   * Maximum number of collection tabs allowed across the browser. Defaults to
+   * one: collection reuses a single tab so the user's browsing is undisturbed.
+   */
+  maxTabs?: number;
 }
 
 function defaultAlarmApi(): AlarmApi {
@@ -49,7 +54,9 @@ export class Scheduler {
   private readonly onRecovery: (() => Promise<void> | void) | undefined;
   private readonly onNativeReconnect: (() => Promise<void> | void) | undefined;
   private readonly alarms: AlarmApi;
+  private readonly maxTabs: number;
   private activeTaskId: string | null = null;
+  private reservedTabs = 0;
 
   constructor(options: SchedulerOptions) {
     this.store = options.store;
@@ -58,6 +65,7 @@ export class Scheduler {
     this.onRecovery = options.onRecovery;
     this.onNativeReconnect = options.onNativeReconnect;
     this.alarms = options.alarms ?? defaultAlarmApi();
+    this.maxTabs = Math.max(1, options.maxTabs ?? 1);
   }
 
   get activeTask(): string | null {
@@ -66,6 +74,35 @@ export class Scheduler {
 
   get idle(): boolean {
     return this.activeTaskId === null;
+  }
+
+  /** Collection is deliberately serialized to one browser task at a time. */
+  get maxConcurrentTasks(): number {
+    return 1;
+  }
+
+  get tabLimit(): number {
+    return this.maxTabs;
+  }
+
+  get tabsInUse(): number {
+    return this.reservedTabs;
+  }
+
+  /**
+   * Reserves one collection tab. The runner must release it when the tab is
+   * closed; a `false` result means the conservative tab budget is exhausted.
+   */
+  reserveTab(): boolean {
+    if (this.reservedTabs >= this.maxTabs) {
+      return false;
+    }
+    this.reservedTabs += 1;
+    return true;
+  }
+
+  releaseTab(): void {
+    this.reservedTabs = Math.max(0, this.reservedTabs - 1);
   }
 
   /** Registers the periodic alarms. Safe to call on every worker start. */

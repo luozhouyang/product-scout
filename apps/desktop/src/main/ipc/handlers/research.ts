@@ -2,6 +2,8 @@ import type { ResearchService } from '@product-intelligence/core';
 import type { IpcInput, IpcOutput } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 
+import { RESEARCH_CONTROL_CHANNELS, createResearchControlIpcHandlers } from './research-controls';
+
 /**
  * `research.*` IPC handlers.
  *
@@ -16,9 +18,7 @@ export const RESEARCH_IPC_CHANNELS = [
   'research.list',
   'research.get',
   'research.start',
-  'research.pause',
-  'research.resume',
-  'research.cancel',
+  ...RESEARCH_CONTROL_CHANNELS,
 ] as const;
 
 export type ResearchIpcChannel = (typeof RESEARCH_IPC_CHANNELS)[number];
@@ -43,8 +43,6 @@ export function createResearchIpcHandlers(research: ResearchService): ResearchIp
     'research.list': async (input) => research.list(input),
     'research.get': async (input) => requireTask(research, input.id),
     'research.start': async (input) => research.start(input.id),
-    'research.pause': async (input) => research.pause(input.id),
-    'research.resume': async (input) => research.resume(input.id),
-    'research.cancel': async (input) => research.cancel(input.id),
+    ...createResearchControlIpcHandlers(research),
   };
 }
