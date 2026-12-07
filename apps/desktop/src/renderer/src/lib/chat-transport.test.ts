@@ -65,15 +65,18 @@ function createFakeInvoke(options: FakeInvokeOptions = {}): AgentChatInvoke {
 interface FakeSubscribe {
   subscribe: AgentStreamSubscribe;
   emit: (payload: AgentStreamEvent) => void;
+  subscribeCount: () => number;
   unsubscribeCount: () => number;
 }
 
 function createFakeSubscribe(): FakeSubscribe {
   const listeners = new Set<(payload: AgentStreamEvent) => void>();
+  let subscribeCount = 0;
   let unsubscribeCount = 0;
 
   return {
     subscribe: (_event, listener) => {
+      subscribeCount += 1;
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -85,6 +88,7 @@ function createFakeSubscribe(): FakeSubscribe {
         listener(payload);
       }
     },
+    subscribeCount: () => subscribeCount,
     unsubscribeCount: () => unsubscribeCount,
   };
 }
@@ -280,8 +284,8 @@ describe('IpcChatTransport', () => {
     });
   });
 
-  it('replays every reconnected chunk', async () => {
-    const { transport } = createHarness({
+  it('replays every reconnected chunk and does not tail a terminal replay', async () => {
+    const { transport, subscribe } = createHarness({
       reconnect: {
         runId: 'run-1',
         chunks: [
@@ -302,5 +306,61 @@ describe('IpcChatTransport', () => {
       'text-delta',
       'finish',
     ]);
+    expect(subscribe.subscribeCount()).toBe(0);
+    expect(subscribe.unsubscribeCount()).toBe(0);
+  });
+
+  it('tails live chunks after a non-terminal replay and ignores foreign runs', async () => {
+    const { transport, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [
+          { type: 'text-start', id: 't1' },
+          { type: 'text-delta', id: 't1', delta: 'replayed' },
+        ],
+      },
+    });
+
+    const stream = await transport.reconnectToStream({ chatId: 's1' });
+    expect(stream).not.toBeNull();
+
+    const reading = readChunkTypes(stream as ReadableStream<UIMessageChunk>);
+    subscribe.emit({
+      runId: 'run-2',
+      seq: 0,
+      chunk: { type: 'text-delta', id: 'other', delta: 'foreign' },
+    });
+    subscribe.emit({
+      runId: 'run-1',
+      seq: 1,
+      chunk: { type: 'text-delta', id: 't1', delta: 'live' },
+    });
+    subscribe.emit({ runId: 'run-1', seq: 2, chunk: { type: 'finish' } });
+    // A chunk arriving after the terminal one must not be enqueued.
+    subscribe.emit({
+      runId: 'run-1',
+      seq: 3,
+      chunk: { type: 'text-delta', id: 't1', delta: 'late' },
+    });
+
+    expect(await reading).toEqual(['text-start', 'text-delta', 'text-delta', 'finish']);
+    expect(subscribe.subscribeCount()).toBe(1);
+    expect(subscribe.unsubscribeCount()).toBe(1);
+  });
+
+  it('unsubscribes from the live tail when the reconnected reader cancels', async () => {
+    const { transport, subscribe } = createHarness({
+      reconnect: {
+        runId: 'run-1',
+        chunks: [{ type: 'text-start', id: 't1' }],
+      },
+    });
+
+    const stream = await transport.reconnectToStream({ chatId: 's1' });
+    expect(stream).not.toBeNull();
+    await (stream as ReadableStream<UIMessageChunk>).cancel();
+
+    expect(subscribe.subscribeCount()).toBe(1);
+    expect(subscribe.unsubscribeCount()).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { TaskDiagnostics, type TaskDiagnosticsData } from '../../components/task-diagnostics';
 import { AgentChat } from '../../features/agent/agent-chat';
+import { toAgentUiMessages } from '../../features/agent/session-messages';
 
 /**
  * Reads an explicit task id from the hash query, e.g.
@@ -75,6 +76,15 @@ export function RunningResearchPage() {
     { enabled: taskId !== undefined, retry: false },
   );
 
+  // Deep links and reloads hydrate the chat from the persisted conversation.
+  // A missing session keeps the chat empty; `AgentChat` applies this once it
+  // arrives, so a loading chat is never blocked behind an extra spinner.
+  const sessionQuery = useIpcQuery(
+    'agent.getSession',
+    { sessionId: sessionId ?? '' },
+    { enabled: sessionId !== undefined, retry: false },
+  );
+
   if (sessionId !== undefined) {
     const detailErrorCode = errorCodeOf(detailQuery.error);
     return (
@@ -84,7 +94,13 @@ export function RunningResearchPage() {
           description="Follow the agent's plan, tool calls and findings as they stream in."
           eyebrow="Running session"
         />
-        <AgentChat sessionId={sessionId} />
+        <AgentChat
+          key={sessionId}
+          sessionId={sessionId}
+          {...(sessionQuery.data === undefined
+            ? {}
+            : { initialMessages: toAgentUiMessages(sessionQuery.data.messages) })}
+        />
         {explicitId === undefined ? null : detailQuery.isLoading ? (
           <EmptyState title="Loading task diagnostics…" />
         ) : detailQuery.error !== null || detailQuery.data === undefined ? (

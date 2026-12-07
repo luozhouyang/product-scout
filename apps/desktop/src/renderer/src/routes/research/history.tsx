@@ -1,8 +1,4 @@
-import type {
-  AgentMessage,
-  AgentSession,
-  AgentSessionStatus,
-} from '@product-intelligence/contracts';
+import type { AgentSession, AgentSessionStatus } from '@product-intelligence/contracts';
 import { Badge } from '@product-intelligence/ui/components/badge';
 import { cn } from '@product-intelligence/ui/lib/utils';
 import { useState } from 'react';
@@ -11,8 +7,11 @@ import { EmptyState } from '../../components/empty-state';
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { AgentChat } from '../../features/agent/agent-chat';
-import type { AgentUIMessage } from '../../features/agent/types';
+import { toAgentUiMessages } from '../../features/agent/session-messages';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+
+// Re-exported for existing callers/tests that imported the mapper from here.
+export { toAgentUiMessages } from '../../features/agent/session-messages';
 
 type SessionBadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline';
 
@@ -32,30 +31,6 @@ function statusVariant(status: AgentSessionStatus): SessionBadgeVariant {
 function formatCreatedAt(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-/**
- * Converts persisted agent rows into the AI SDK's UI message shape.
- *
- * Persisted parts are the source of truth; a row without parts falls back to
- * its text content. Tool rows are skipped because their result is already part
- * of the owning assistant message's tool part.
- */
-export function toAgentUiMessages(messages: readonly AgentMessage[]): AgentUIMessage[] {
-  const result: AgentUIMessage[] = [];
-
-  for (const message of messages) {
-    if (message.role === 'tool') continue;
-
-    const parts =
-      message.parts !== undefined && message.parts.length > 0
-        ? (message.parts as unknown as AgentUIMessage['parts'])
-        : ([{ type: 'text', text: message.content }] satisfies AgentUIMessage['parts']);
-
-    result.push({ id: message.id, role: message.role, parts });
-  }
-
-  return result;
 }
 
 function errorTextOf(error: unknown): string {

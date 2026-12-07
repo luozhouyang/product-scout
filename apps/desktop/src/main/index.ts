@@ -165,17 +165,6 @@ async function bootstrap(): Promise<void> {
     providerService: aiProviderService,
   });
 
-  // Every configured provider key, decrypted fresh per run so keys saved after
-  // startup are covered. Both the metadata and the plaintext values stay in
-  // this closure: they are never logged, returned over IPC, or persisted.
-  const resolveProviderSecrets = async (): Promise<readonly string[]> => {
-    const providers = await providerSettings.list();
-    const values = await Promise.all(
-      providers.map(async (provider) => secretStore.get(provider.id)),
-    );
-    return values.filter((value): value is string => value !== undefined && value.length > 0);
-  };
-
   // The direct research chat. `resolveDefault` reads the enabled provider and
   // decrypts its key in this process; the model id travels back for usage
   // metadata. The empty tool provider and approval policy are intentional until
@@ -194,7 +183,10 @@ async function bootstrap(): Promise<void> {
       }),
     repository: new AgentRepository(container.core.database.db),
     streams: new AgentStreamRegistry(),
-    resolveSecrets: resolveProviderSecrets,
+    // Decrypted fresh per run so keys saved after startup are covered. One
+    // unreadable secret is skipped (see `listConfiguredSecrets`) rather than
+    // disabling redaction for every other provider.
+    resolveSecrets: () => aiProviderService.listConfiguredSecrets(),
   });
 
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED

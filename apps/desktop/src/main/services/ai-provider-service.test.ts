@@ -223,6 +223,33 @@ describe('AiProviderService', () => {
     expect(result.error).toBe('invalid provider "acme" returned abc');
   });
 
+  it('lists only readable configured secrets when one secret fails', async () => {
+    const secretStore = {
+      get: vi.fn(async (id: string) => {
+        if (id === 'corrupt') {
+          throw new Error('plain-secret-key');
+        }
+        if (id === 'blank') {
+          return '   ';
+        }
+        return id === 'good' ? '  good-secret-key  ' : undefined;
+      }),
+    };
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [
+          provider({ id: 'corrupt' }),
+          provider({ id: 'blank' }),
+          provider({ id: 'good' }),
+          provider({ id: 'missing', hasApiKey: false }),
+        ],
+      },
+      secretStore,
+    });
+
+    await expect(service.listConfiguredSecrets()).resolves.toEqual(['good-secret-key']);
+  });
+
   it('sanitizes a secret-store read failure in resolveDefault', async () => {
     const service = new AiProviderService({
       settings: {

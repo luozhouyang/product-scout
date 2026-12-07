@@ -79,6 +79,12 @@ export interface AgentChatProps {
    * bridge.
    */
   transport?: ChatTransport<AgentUIMessage>;
+  /**
+   * Whether `useChat` should resume an in-flight run on mount (default true).
+   * Deep links and reloads rely on this; tests that need a quiet chat can pass
+   * `false`.
+   */
+  resume?: boolean;
 }
 
 /**
@@ -91,6 +97,7 @@ export function AgentChat({
   initialMessages,
   initialPrompt,
   transport,
+  resume = true,
 }: AgentChatProps) {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -122,6 +129,7 @@ export function AgentChat({
     id: sessionId,
     transport: transport ?? ipcTransport,
     throttle: 50,
+    resume,
     ...(initialMessages === undefined ? {} : { messages: initialMessages }),
     // After the user answers a tool approval, replay the message so the agent
     // can continue. The hook owns the follow-up request; no IPC is hand-rolled.

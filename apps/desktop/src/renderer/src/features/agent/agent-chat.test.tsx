@@ -19,6 +19,20 @@ function closedStream(): ReadableStream<UIMessageChunk> {
   });
 }
 
+/** A replay stream shaped like `agent.chat.reconnect` for an in-flight run. */
+function replayStream(text: string): ReadableStream<UIMessageChunk> {
+  return new ReadableStream<UIMessageChunk>({
+    start: (controller) => {
+      controller.enqueue({ type: 'start', messageId: 'replayed-assistant' });
+      controller.enqueue({ type: 'text-start', id: 'replayed-text' });
+      controller.enqueue({ type: 'text-delta', id: 'replayed-text', delta: text });
+      controller.enqueue({ type: 'text-end', id: 'replayed-text' });
+      controller.enqueue({ type: 'finish' });
+      controller.close();
+    },
+  });
+}
+
 function emptyTransport(): ChatTransport<AgentUIMessage> {
   return {
     sendMessages: async () => closedStream(),
@@ -479,6 +493,33 @@ describe('EvidenceCitations', () => {
 });
 
 describe('AgentChat', () => {
+  it('resumes an in-flight run on mount and renders the replayed text', async () => {
+    const reconnectToStream = vi.fn(async () => replayStream('Recovered conversation text.'));
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages: vi.fn(async () => closedStream()),
+      reconnectToStream,
+    };
+
+    render(<AgentChat sessionId="session-resume" transport={transport} />);
+
+    expect(await screen.findByText('Recovered conversation text.')).toBeInTheDocument();
+    expect(reconnectToStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resume when the resume prop is false', async () => {
+    const reconnectToStream = vi.fn(async () => replayStream('Should not appear.'));
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages: vi.fn(async () => closedStream()),
+      reconnectToStream,
+    };
+
+    render(<AgentChat sessionId="session-no-resume" transport={transport} resume={false} />);
+
+    await waitFor(() => {
+      expect(reconnectToStream).not.toHaveBeenCalled();
+    });
+  });
+
   it('renders initial history messages without sending a request', () => {
     const initialMessages: AgentUIMessage[] = [
       {

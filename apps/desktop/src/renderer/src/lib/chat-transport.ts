@@ -188,17 +188,97 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
     const result = await this.options.invoke('agent.chat.reconnect', {
       sessionId: input.chatId,
     });
-    if (result.runId === undefined) {
+    const runId = result.runId;
+    if (runId === undefined) {
       return null;
     }
 
-    return new ReadableStream<UIMessageChunk>({
-      start: (controller) => {
-        for (const chunk of result.chunks) {
-          controller.enqueue(chunk as UIMessageChunk);
-        }
+    const { subscribe } = this.options;
+    const abortSignal = input.abortSignal;
+    let controller!: ReadableStreamDefaultController<UIMessageChunk>;
+    let unsubscribe: (() => void) | undefined;
+    let abortListener: (() => void) | undefined;
+    let settled = false;
+
+    const release = (): boolean => {
+      if (settled) {
+        return false;
+      }
+      settled = true;
+      unsubscribe?.();
+      unsubscribe = undefined;
+      if (abortSignal !== undefined && abortListener !== undefined) {
+        abortSignal.removeEventListener('abort', abortListener);
+      }
+      return true;
+    };
+
+    const close = (): void => {
+      if (!release()) {
+        return;
+      }
+      try {
         controller.close();
+      } catch {
+        // The stream may already have been cancelled by its reader.
+      }
+    };
+
+    const stream = new ReadableStream<UIMessageChunk>({
+      start: (streamController) => {
+        controller = streamController;
+
+        let terminal = false;
+        for (const chunk of result.chunks) {
+          const replayed = chunk as UIMessageChunk;
+          streamController.enqueue(replayed);
+          if (TERMINAL_CHUNK_TYPES.has(replayed.type)) {
+            terminal = true;
+          }
+        }
+
+        // A replay without a terminal chunk is still running; tail the live
+        // channel for the same run so the resumed chat keeps updating. The
+        // channel is shared, so foreign runs are ignored.
+        if (terminal) {
+          close();
+          return;
+        }
+
+        unsubscribe = subscribe('agent.stream', (payload) => {
+          if (settled || payload.runId !== runId) {
+            return;
+          }
+          const chunk = payload.chunk as UIMessageChunk;
+          controller.enqueue(chunk);
+          if (TERMINAL_CHUNK_TYPES.has(chunk.type)) {
+            close();
+          }
+        });
+      },
+      cancel: () => {
+        release();
       },
     });
+
+    if (abortSignal !== undefined && !settled) {
+      const onAbort = (): void => {
+        if (!release()) {
+          return;
+        }
+        try {
+          controller.close();
+        } catch {
+          // The stream may already have been cancelled by its reader.
+        }
+      };
+      abortListener = onAbort;
+      abortSignal.addEventListener('abort', abortListener, { once: true });
+      if (abortSignal.aborted) {
+        onAbort();
+      }
+    }
+
+    return stream;
   }
 }

@@ -110,6 +110,30 @@ export class AiProviderService {
   }
 
   /**
+   * Decrypts every configured provider key for stream redaction.
+   *
+   * A provider-listing failure propagates so the caller can keep its previous
+   * snapshot. Individual secret failures are dropped: one corrupt or
+   * undecryptable entry must not disable redaction for the other providers.
+   * Values and errors are never logged.
+   */
+  async listConfiguredSecrets(): Promise<string[]> {
+    const providers = await this.settings.listProviders();
+    const results = await Promise.allSettled(
+      providers.map((provider) => this.secretStore.get(provider.id)),
+    );
+    const secrets: string[] = [];
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      const value = result.value?.trim();
+      if (value !== undefined && value.length > 0) {
+        secrets.push(value);
+      }
+    }
+    return secrets;
+  }
+
+  /**
    * Performs a minimal round trip to verify credentials and reachability.
    * Provider failures are reported, not thrown, and error text is redacted
    * before it crosses the IPC boundary.

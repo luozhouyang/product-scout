@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { AgentUIMessage } from '../../features/agent/types';
 import { RunningResearchPage, readResearchSessionId } from './running';
 
 const { useIpcQueryMock } = vi.hoisted(() => ({ useIpcQueryMock: vi.fn() }));
@@ -10,8 +11,20 @@ vi.mock('../../hooks/use-ipc-query', () => ({
 }));
 
 vi.mock('../../features/agent/agent-chat', () => ({
-  AgentChat: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="agent-chat" data-session-id={sessionId} />
+  AgentChat: ({
+    sessionId,
+    initialMessages,
+  }: {
+    sessionId: string;
+    initialMessages?: AgentUIMessage[];
+  }) => (
+    <div data-testid="agent-chat" data-session-id={sessionId}>
+      {(initialMessages ?? []).map((message) => (
+        <p key={message.id}>
+          {message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}
+        </p>
+      ))}
+    </div>
   ),
 }));
 
@@ -27,9 +40,18 @@ interface QueryResult {
   error?: unknown;
 }
 
-function mockQueries({ list, detail }: { list?: QueryResult; detail?: QueryResult }): void {
+function mockQueries({
+  list,
+  detail,
+  session,
+}: {
+  list?: QueryResult;
+  detail?: QueryResult;
+  session?: QueryResult;
+}): void {
   useIpcQueryMock.mockImplementation((channel: string) => {
-    const result = (channel === 'research.list' ? list : detail) ?? {};
+    const result =
+      (channel === 'research.list' ? list : channel === 'research.get' ? detail : session) ?? {};
     return {
       data: result.data,
       isLoading: result.isLoading ?? false,
@@ -68,6 +90,49 @@ describe('RunningResearchPage', () => {
       { limit: 20 },
       { enabled: false },
     );
+  });
+
+  it('loads the session deep link and renders its persisted conversation', () => {
+    window.location.hash = '#/research/running?sessionId=s1';
+    mockQueries({
+      session: {
+        data: {
+          session: {
+            id: 's1',
+            goal: 'Find wall art niches',
+            status: 'completed',
+            createdAt: '2026-12-05T10:00:00.000Z',
+            metadata: {},
+          },
+          messages: [
+            {
+              id: 'u1',
+              sessionId: 's1',
+              role: 'user',
+              content: 'Find wall art niches',
+              createdAt: '2026-12-05T10:00:01.000Z',
+            },
+            {
+              id: 'a1',
+              sessionId: 's1',
+              role: 'assistant',
+              content: 'Found three promising niches.',
+              createdAt: '2026-12-05T10:00:02.000Z',
+            },
+          ],
+        },
+      },
+    });
+
+    render(<RunningResearchPage />);
+
+    expect(useIpcQueryMock).toHaveBeenCalledWith(
+      'agent.getSession',
+      { sessionId: 's1' },
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(screen.getByTestId('agent-chat')).toHaveTextContent('Find wall art niches');
+    expect(screen.getByTestId('agent-chat')).toHaveTextContent('Found three promising niches.');
   });
 
   it('shows task diagnostics beside the session only for an explicit task id', () => {
