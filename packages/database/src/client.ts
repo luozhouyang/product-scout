@@ -16,7 +16,11 @@ export interface DatabaseOptions {
   /** SQLite file path or `:memory:`. */
   path: string;
   runMigrations?: boolean;
-  /** Defaults to the migrations folder shipped with this package. */
+  /**
+   * Defaults to the `migrations` folder beside the executing module (copied to
+   * `dist/migrations` by the build). Electron may override this with
+   * `process.resourcesPath/drizzle` once packaged.
+   */
   migrationsFolder?: string;
 }
 
@@ -26,6 +30,7 @@ export interface DatabaseHandle {
   close(): void;
 }
 
+// Resolves to `src/migrations` in development and `dist/migrations` when bundled.
 const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
 
 export function createDatabase(options: DatabaseOptions): DatabaseHandle {

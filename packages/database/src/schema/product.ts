@@ -43,7 +43,6 @@ export const platformListings = sqliteTable(
   },
   (table) => [
     uniqueIndex('ux_platform_listings_platform_external').on(table.platformId, table.externalId),
-    index('idx_platform_listings_platform').on(table.platformId),
     index('idx_platform_listings_product').on(table.productId),
     index('idx_platform_listings_seller').on(table.sellerId),
     index('idx_platform_listings_last_seen').on(table.lastSeenAt),

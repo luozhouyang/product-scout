@@ -18,7 +18,6 @@ export const evidence = sqliteTable(
   },
   (table) => [
     index('idx_evidence_source').on(table.sourceType, table.sourceId),
-    index('idx_evidence_source_type').on(table.sourceType),
     index('idx_evidence_observed_at').on(table.observedAt),
     index('idx_evidence_collected_at').on(table.collectedAt),
   ],

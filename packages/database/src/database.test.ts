@@ -182,7 +182,21 @@ describe('database', () => {
     expect(research.listReports('task-1')).toHaveLength(1);
   });
 
-  it('upserts opportunity scores and evidence links', () => {
+  it('preserves enabled state when platform metadata is upserted', () => {
+    const platforms = new PlatformRepository(handle.db);
+    platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });
+    platforms.setEnabled('etsy', false);
+
+    platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy Updated' });
+
+    expect(platforms.findById('etsy')?.displayName).toBe('Etsy Updated');
+    expect(platforms.findById('etsy')?.enabled).toBe(false);
+
+    platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });
+    expect(platforms.findById('etsy')?.enabled).toBe(true);
+  });
+
+  it('appends opportunity score history and reads latest per dimension', () => {
     const opportunities = new OpportunityRepository(handle.db);
     opportunities.upsert({
       id: 'opp-1',
@@ -200,18 +214,22 @@ describe('database', () => {
       dimension: 'demand',
       score: 80,
       confidence: 0.8,
+      createdAt: '2026-12-07T00:00:00.000Z',
     });
     opportunities.saveScore({
       id: 'score-2',
       opportunityId: 'opp-1',
       dimension: 'demand',
       score: 85,
+      createdAt: '2026-12-08T00:00:00.000Z',
     });
     opportunities.addEvidence({ opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand' });
     opportunities.addEvidence({ opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand' });
 
-    expect(opportunities.listScores('opp-1')).toHaveLength(1);
-    expect(opportunities.listScores('opp-1')[0]?.score).toBe(85);
+    expect(opportunities.listScores('opp-1')).toHaveLength(2);
+    expect(opportunities.listScores('opp-1').map((score) => score.score)).toEqual([80, 85]);
+    expect(opportunities.getLatestScores('opp-1')).toHaveLength(1);
+    expect(opportunities.getLatestScores('opp-1')[0]?.score).toBe(85);
     expect(opportunities.listEvidence('opp-1')).toHaveLength(1);
   });
 
@@ -285,6 +303,31 @@ describe('database', () => {
     expect(profit.listQuotes('supplier-1')).toHaveLength(1);
     expect(profit.findCostProfile('cost-1')?.purchaseCost).toBe(4.5);
     expect(profit.findScenario('scenario-1')?.result.revenue).toBe(24);
+  });
+
+  it('keeps FTS in sync on update and delete', () => {
+    const listings = new ListingRepository(handle.db);
+    const input = {
+      id: 'listing-1',
+      platformId: 'etsy',
+      externalId: '123',
+      url: 'https://www.etsy.com/listing/123',
+      title: 'Botanical wall art',
+      description: 'Printable poster',
+      imageUrls: [],
+      attributes: {},
+      firstSeenAt: '2026-12-07T00:00:00.000Z',
+      lastSeenAt: '2026-12-07T00:00:00.000Z',
+    };
+    listings.upsert(input);
+
+    listings.upsert({ ...input, title: 'Geometric wall art', description: 'Modern poster' });
+
+    expect(listings.search('botanical')).toHaveLength(0);
+    expect(listings.search('geometric')).toHaveLength(1);
+
+    handle.sqlite.prepare('DELETE FROM platform_listings WHERE id = ?').run('listing-1');
+    expect(listings.search('geometric')).toHaveLength(0);
   });
 
   it('indexes reviews, sellers, niches and keywords with FTS5', () => {
@@ -364,7 +407,12 @@ describe('database', () => {
       'trend_observations',
     ];
 
-    expect(tables).toEqual(expect.arrayContaining(expected));
+    const businessTables = tables
+      .filter(
+        (name) => !name.includes('_fts') && !name.startsWith('__') && !name.startsWith('sqlite_'),
+      )
+      .sort();
+    expect(businessTables).toEqual([...expected].sort());
 
     const ftsTables = tables.filter((name) => name.endsWith('_fts'));
     expect(ftsTables.sort()).toEqual([

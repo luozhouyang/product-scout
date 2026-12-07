@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 
 import type {
   Opportunity,
@@ -14,7 +14,7 @@ export type UpsertOpportunityInput = Omit<Opportunity, 'createdAt'> & {
   createdAt?: string | undefined;
 };
 
-export interface UpsertOpportunityScoreInput {
+export interface AppendOpportunityScoreInput {
   id: string;
   opportunityId: string;
   dimension: OpportunityDimension;
@@ -48,6 +48,18 @@ export interface OpportunityScoreRecord {
 type OpportunityRow = typeof opportunities.$inferSelect;
 type OpportunityScoreRow = typeof opportunityScores.$inferSelect;
 type OpportunityEvidenceRow = typeof opportunityEvidence.$inferSelect;
+
+interface RawOpportunityScoreRow {
+  id: string;
+  opportunity_id: string;
+  dimension: string;
+  score: number;
+  weight: number;
+  confidence: number | null;
+  explanation: string | null;
+  evidence_ids_json: string;
+  created_at: string;
+}
 
 export class OpportunityRepository {
   constructor(private readonly db: DatabaseClient) {}
@@ -112,7 +124,8 @@ export class OpportunityRepository {
       .map(toOpportunity);
   }
 
-  saveScore(input: UpsertOpportunityScoreInput): OpportunityScoreRecord {
+  /** Append a score snapshot. Existing snapshots for the dimension are kept. */
+  saveScore(input: AppendOpportunityScoreInput): OpportunityScoreRecord {
     const row = this.db
       .insert(opportunityScores)
       .values({
@@ -126,29 +139,51 @@ export class OpportunityRepository {
         evidenceIdsJson: JSON.stringify(input.evidenceIds ?? []),
         createdAt: input.createdAt ?? nowIso(),
       })
-      .onConflictDoUpdate({
-        target: [opportunityScores.opportunityId, opportunityScores.dimension],
-        set: {
-          score: input.score,
-          weight: input.weight ?? 1,
-          confidence: input.confidence ?? null,
-          explanation: input.explanation ?? null,
-          evidenceIdsJson: JSON.stringify(input.evidenceIds ?? []),
-        },
-      })
       .returning()
       .get();
 
     return toScore(row);
   }
 
+  /** Full score history for an opportunity, oldest first. */
   listScores(opportunityId: string): OpportunityScoreRecord[] {
     return this.db
       .select()
       .from(opportunityScores)
       .where(eq(opportunityScores.opportunityId, opportunityId))
+      .orderBy(asc(opportunityScores.createdAt), asc(opportunityScores.id))
       .all()
       .map(toScore);
+  }
+
+  /** Newest snapshot per scoring dimension. */
+  getLatestScores(opportunityId: string): OpportunityScoreRecord[] {
+    const rows = this.db.$client
+      .prepare(
+        `SELECT id,
+                opportunity_id,
+                dimension,
+                score,
+                weight,
+                confidence,
+                explanation,
+                evidence_ids_json,
+                created_at
+           FROM (
+             SELECT *,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY dimension
+                      ORDER BY created_at DESC, rowid DESC
+                    ) AS rn
+               FROM opportunity_scores
+              WHERE opportunity_id = ?
+           )
+          WHERE rn = 1
+          ORDER BY dimension`,
+      )
+      .all(opportunityId) as RawOpportunityScoreRow[];
+
+    return rows.map(toRawScore);
   }
 
   addEvidence(input: AddOpportunityEvidenceInput): void {
@@ -219,6 +254,20 @@ function toScore(row: OpportunityScoreRow): OpportunityScoreRecord {
     explanation: row.explanation ?? undefined,
     evidenceIds: parseJson<string[]>(row.evidenceIdsJson, []),
     createdAt: row.createdAt,
+  };
+}
+
+function toRawScore(row: RawOpportunityScoreRow): OpportunityScoreRecord {
+  return {
+    id: row.id,
+    opportunityId: row.opportunity_id,
+    dimension: row.dimension as OpportunityDimension,
+    score: row.score,
+    weight: row.weight,
+    confidence: row.confidence ?? undefined,
+    explanation: row.explanation ?? undefined,
+    evidenceIds: parseJson<string[]>(row.evidence_ids_json, []),
+    createdAt: row.created_at,
   };
 }
 

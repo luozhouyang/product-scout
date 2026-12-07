@@ -48,6 +48,14 @@ export class PlatformRepository {
 
   upsert(input: UpsertPlatformInput): PlatformRecord {
     const createdAt = input.createdAt ?? nowIso();
+    const updateSet: { name: string; displayName: string; enabled?: boolean } = {
+      name: input.name,
+      displayName: input.displayName,
+    };
+    if (input.enabled !== undefined) {
+      updateSet.enabled = input.enabled;
+    }
+
     const row = this.db
       .insert(platforms)
       .values({
@@ -59,11 +67,7 @@ export class PlatformRepository {
       })
       .onConflictDoUpdate({
         target: platforms.id,
-        set: {
-          name: input.name,
-          displayName: input.displayName,
-          enabled: input.enabled ?? true,
-        },
+        set: updateSet,
       })
       .returning()
       .get();
@@ -90,6 +94,20 @@ export class PlatformRepository {
   }
 
   upsertDataSource(input: UpsertDataSourceInput): DataSource {
+    const updateSet: {
+      name: string;
+      sourceType: string;
+      configJson: string;
+      enabled?: boolean;
+    } = {
+      name: input.name,
+      sourceType: input.sourceType,
+      configJson: stringifyJson(input.config ?? {}),
+    };
+    if (input.enabled !== undefined) {
+      updateSet.enabled = input.enabled;
+    }
+
     const row = this.db
       .insert(dataSources)
       .values({
@@ -102,12 +120,7 @@ export class PlatformRepository {
       })
       .onConflictDoUpdate({
         target: dataSources.id,
-        set: {
-          name: input.name,
-          sourceType: input.sourceType,
-          enabled: input.enabled ?? true,
-          configJson: stringifyJson(input.config ?? {}),
-        },
+        set: updateSet,
       })
       .returning()
       .get();
@@ -121,6 +134,22 @@ export class PlatformRepository {
   }
 
   upsertConnectorConfig(input: UpsertConnectorConfigInput): ConnectorConfig {
+    const updateSet: {
+      connectorId: string;
+      platform: string;
+      configJson: string;
+      enabled?: boolean;
+      updatedAt: string;
+    } = {
+      connectorId: input.connectorId,
+      platform: input.platform,
+      configJson: stringifyJson(input.config ?? {}),
+      updatedAt: nowIso(),
+    };
+    if (input.enabled !== undefined) {
+      updateSet.enabled = input.enabled;
+    }
+
     const row = this.db
       .insert(connectorConfigs)
       .values({
@@ -134,13 +163,7 @@ export class PlatformRepository {
       })
       .onConflictDoUpdate({
         target: connectorConfigs.id,
-        set: {
-          connectorId: input.connectorId,
-          platform: input.platform,
-          configJson: stringifyJson(input.config ?? {}),
-          enabled: input.enabled ?? true,
-          updatedAt: nowIso(),
-        },
+        set: updateSet,
       })
       .returning()
       .get();

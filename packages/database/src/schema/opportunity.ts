@@ -1,4 +1,4 @@
-import { index, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const opportunities = sqliteTable(
   'opportunities',
@@ -36,11 +36,12 @@ export const opportunityScores = sqliteTable(
     createdAt: text('created_at').notNull(),
   },
   (table) => [
-    uniqueIndex('ux_opportunity_scores_opportunity_dimension').on(
+    // Scores are append-only; this supports history and latest-per-dimension reads.
+    index('idx_opportunity_scores_opportunity_dimension_time').on(
       table.opportunityId,
       table.dimension,
+      table.createdAt,
     ),
-    index('idx_opportunity_scores_opportunity').on(table.opportunityId),
     index('idx_opportunity_scores_dimension').on(table.dimension),
     index('idx_opportunity_scores_score').on(table.score),
   ],
