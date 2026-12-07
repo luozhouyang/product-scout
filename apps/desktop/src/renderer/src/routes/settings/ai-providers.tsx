@@ -17,7 +17,7 @@ import type {
   AiTestProviderResult,
 } from '@product-intelligence/contracts';
 import { CircleAlert, CircleCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { EmptyState } from '../../components/empty-state';
 import { PageHeader } from '../../components/page-header';
@@ -158,6 +158,8 @@ export function AiProvidersSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [testStates, setTestStates] = useState<Record<string, TestState>>({});
+  /** Per-provider test run counter; bumping it discards in-flight results. */
+  const testSequences = useRef<Record<string, number>>({});
 
   const providers = data ?? [];
   const editingProvider =
@@ -169,23 +171,46 @@ export function AiProvidersSettingsPage() {
     setFormMode(undefined);
   };
 
+  const clearTestState = (providerId: string): void => {
+    testSequences.current[providerId] = (testSequences.current[providerId] ?? 0) + 1;
+    setTestStates((previous) => {
+      if (!(providerId in previous)) {
+        return previous;
+      }
+      const next = { ...previous };
+      delete next[providerId];
+      return next;
+    });
+  };
+
   const handleSave = async (input: AiProviderUpsert): Promise<void> => {
     setSaving(true);
     setNotice(undefined);
     try {
       const saved = await invokeIpc('ai.saveProvider', input);
-      await refetch();
+      // The saved configuration invalidates any result from an earlier test.
+      clearTestState(saved.id);
       setFormMode(undefined);
       setNotice(`${saved.name} saved.`);
+      try {
+        await refetch();
+      } catch {
+        // The provider is already persisted; the query reports list errors itself.
+      }
     } finally {
       setSaving(false);
     }
   };
 
   const handleTest = async (provider: AiProvider): Promise<void> => {
+    const sequence = (testSequences.current[provider.id] ?? 0) + 1;
+    testSequences.current[provider.id] = sequence;
     setTestStates((previous) => ({ ...previous, [provider.id]: { status: 'running' } }));
     try {
       const result = await invokeIpc('ai.testProvider', { providerId: provider.id });
+      if (testSequences.current[provider.id] !== sequence) {
+        return;
+      }
       setTestStates((previous) => ({
         ...previous,
         [provider.id]: result.ok
@@ -196,6 +221,9 @@ export function AiProvidersSettingsPage() {
           : { status: 'error', message: testFailureMessage(result) },
       }));
     } catch (caught) {
+      if (testSequences.current[provider.id] !== sequence) {
+        return;
+      }
       setTestStates((previous) => ({
         ...previous,
         [provider.id]: { status: 'error', message: redactSecrets(describeError(caught)) },

@@ -20,6 +20,15 @@ const PROVIDER: AiProvider = {
   hasApiKey: true,
 };
 
+const DEFAULT_BASE_URL_PROVIDER: AiProvider = {
+  id: 'p2',
+  name: 'Ollama',
+  kind: 'ollama',
+  model: 'llama3.2',
+  enabled: true,
+  hasApiKey: false,
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -37,6 +46,43 @@ describe('AiProviderForm', () => {
     expect(screen.getByText(/Leave this blank to keep it/)).toBeInTheDocument();
     expect(screen.queryByText(/sk-leaked-secret-value/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('sk-leaked-secret-value');
+  });
+
+  it('explains that a blank base URL uses the provider default when creating', () => {
+    render(<AiProviderForm onSave={vi.fn()} />);
+
+    expect(screen.getByText(/Leave blank to use the provider default/)).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be cleared from this form/)).not.toBeInTheDocument();
+  });
+
+  it('shows the current base URL when editing and warns that blank keeps it', () => {
+    render(<AiProviderForm provider={PROVIDER} onSave={vi.fn()} />);
+
+    expect(screen.getByText(/Current base URL:/)).toBeInTheDocument();
+    expect(screen.getByText('https://api.openai.com/v1')).toBeInTheDocument();
+    expect(screen.getByText(/Leave blank to keep it/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot be cleared from this form/)).toBeInTheDocument();
+    expect(screen.queryByText(/Leave blank to use the provider default/)).not.toBeInTheDocument();
+  });
+
+  it('explains that blank keeps the provider default when editing without a base URL', () => {
+    render(<AiProviderForm provider={DEFAULT_BASE_URL_PROVIDER} onSave={vi.fn()} />);
+
+    expect(screen.getByText(/No custom base URL is saved/)).toBeInTheDocument();
+    expect(screen.getByText(/leave blank to use the provider default/i)).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be cleared from this form/)).not.toBeInTheDocument();
+  });
+
+  it('omits a cleared base URL when editing so the stored URL is preserved', async () => {
+    const onSave = vi.fn<(input: AiProviderUpsert) => Promise<void>>().mockResolvedValue(undefined);
+
+    render(<AiProviderForm provider={PROVIDER} onSave={onSave} />);
+
+    await userEvent.clear(screen.getByLabelText('Base URL'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
   });
 
   it('creates a provider, trims fields and clears the key after saving', async () => {
@@ -97,7 +143,7 @@ describe('AiProviderForm', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it('surfaces a save error without closing the form', async () => {
+  it('surfaces a save error without closing the form and keeps the typed key for retry', async () => {
     const onSave = vi
       .fn<(input: AiProviderUpsert) => Promise<void>>()
       .mockRejectedValue({ code: 'INVALID_INPUT', message: 'Invalid AI provider settings' });
@@ -106,9 +152,14 @@ describe('AiProviderForm', () => {
 
     await userEvent.type(screen.getByLabelText('Name'), 'OpenAI');
     await userEvent.type(screen.getByLabelText('Model'), 'gpt-4o-mini');
+    await userEvent.type(screen.getByLabelText('API key'), 'sk-retry-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
 
     expect(await screen.findByText('Invalid AI provider settings')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('OpenAI');
+    expect(screen.getByLabelText('API key')).toHaveAttribute('type', 'password');
+    expect(screen.getByLabelText('API key')).toHaveValue('sk-retry-secret');
+    expect(document.body.textContent).not.toContain('sk-retry-secret');
+    expect(screen.getByRole('button', { name: 'Save provider' })).toBeEnabled();
   });
 });

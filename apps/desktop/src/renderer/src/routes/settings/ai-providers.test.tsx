@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AiProvider } from '@product-intelligence/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -149,6 +149,8 @@ describe('AiProvidersSettingsPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit OpenAI' }));
     expect(screen.getByText(/Leave this blank to keep it/)).toBeInTheDocument();
+    expect(screen.getByText(/Current base URL:/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot be cleared from this form/)).toBeInTheDocument();
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
@@ -166,6 +168,81 @@ describe('AiProvidersSettingsPage', () => {
       }),
     );
     expect(invokeIpcMock.mock.calls[0]?.[1]).not.toHaveProperty('apiKey');
+  });
+
+  it('clears a previous connection result after the provider is saved', async () => {
+    mockQuery([OPENAI]);
+    invokeIpcMock.mockImplementation((channel: unknown) =>
+      channel === 'ai.testProvider'
+        ? Promise.resolve({ ok: true, latencyMs: 42 })
+        : Promise.resolve({ ...OPENAI, model: 'gpt-4o' }),
+    );
+
+    render(<AiProvidersSettingsPage />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection for OpenAI' }));
+    expect(await screen.findByText('Connected in 42 ms')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit OpenAI' }));
+    const model = screen.getByLabelText('Model');
+    await userEvent.clear(model);
+    await userEvent.type(model, 'gpt-4o');
+    await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
+
+    expect(await screen.findByText('OpenAI saved.')).toBeInTheDocument();
+    expect(screen.queryByText('Connected in 42 ms')).not.toBeInTheDocument();
+  });
+
+  it('ignores a test result that arrives after the provider was saved', async () => {
+    mockQuery([OPENAI]);
+    let resolveTest: (result: unknown) => void = () => undefined;
+    const pendingTest = new Promise<unknown>((resolve) => {
+      resolveTest = resolve;
+    });
+    invokeIpcMock.mockImplementation((channel: unknown) =>
+      channel === 'ai.testProvider'
+        ? pendingTest
+        : Promise.resolve({ ...OPENAI, model: 'gpt-4o' }),
+    );
+
+    render(<AiProvidersSettingsPage />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection for OpenAI' }));
+    await waitFor(() =>
+      expect(invokeIpcMock).toHaveBeenCalledWith('ai.testProvider', { providerId: 'p1' }),
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit OpenAI' }));
+    const model = screen.getByLabelText('Model');
+    await userEvent.clear(model);
+    await userEvent.type(model, 'gpt-4o');
+    await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
+    expect(await screen.findByText('OpenAI saved.')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveTest({ ok: true, latencyMs: 42 });
+      await pendingTest;
+    });
+
+    expect(screen.queryByText('Connected in 42 ms')).not.toBeInTheDocument();
+  });
+
+  it('keeps the form open and usable when saving fails', async () => {
+    mockQuery([OPENAI]);
+    invokeIpcMock.mockRejectedValue({
+      code: 'INVALID_INPUT',
+      message: 'Invalid AI provider settings',
+    });
+
+    render(<AiProvidersSettingsPage />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit OpenAI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
+
+    expect(await screen.findByText('Invalid AI provider settings')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('OpenAI');
+    expect(screen.queryByText('OpenAI saved.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save provider' })).toBeEnabled();
   });
 
   it('tests a saved provider and reports latency', async () => {

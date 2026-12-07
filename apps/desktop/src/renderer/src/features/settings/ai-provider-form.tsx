@@ -168,7 +168,20 @@ export function AiProviderForm({
                 onChange={(event) => setBaseUrl(event.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                Required for OpenAI-compatible endpoints. Leave blank to use the provider default.
+                {provider === undefined ? (
+                  'Required for OpenAI-compatible endpoints. Leave blank to use the provider default.'
+                ) : provider.baseUrl === undefined || provider.baseUrl === '' ? (
+                  'No custom base URL is saved; leave blank to use the provider default. Enter a URL to override it.'
+                ) : (
+                  <>
+                    Current base URL:{' '}
+                    <code className="break-all font-mono text-[0.7rem] text-foreground">
+                      {provider.baseUrl}
+                    </code>
+                    . Leave blank to keep it — the stored URL cannot be cleared from this form;
+                    enter a new URL to replace it.
+                  </>
+                )}
               </p>
             </div>
 
