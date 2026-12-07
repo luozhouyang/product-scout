@@ -7,6 +7,7 @@ import { PageShell } from '../../components/page-shell';
 import { TaskDiagnostics, type TaskDiagnosticsData } from '../../components/task-diagnostics';
 import { AgentChat } from '../../features/agent/agent-chat';
 import { toAgentUiMessages } from '../../features/agent/session-messages';
+import { TaskMonitor, type TaskMonitorTask } from '../../features/research/task-monitor';
 
 /**
  * Reads an explicit task id from the hash query, e.g.
@@ -144,7 +145,10 @@ export function RunningResearchPage() {
             }
           />
         ) : (
-          <TaskDiagnostics task={diagnosticsFor(detailQuery.data)} />
+          <div className="flex flex-col gap-4">
+            <TaskDiagnostics task={diagnosticsFor(detailQuery.data)} />
+            <TaskMonitor task={monitorFor(detailQuery.data)} />
+          </div>
         )}
       </PageShell>
     );
@@ -212,7 +216,10 @@ export function RunningResearchPage() {
         description={`Live diagnostics for ${task.input.goal}`}
         eyebrow="Running task"
       />
-      <TaskDiagnostics task={diagnosticsFor(task)} />
+      <div className="flex flex-col gap-4">
+        <TaskDiagnostics task={diagnosticsFor(task)} />
+        {explicitId === undefined ? null : <TaskMonitor task={monitorFor(task)} />}
+      </div>
     </PageShell>
   );
 }
@@ -222,6 +229,18 @@ function diagnosticsFor(task: ResearchTask): TaskDiagnosticsData {
     taskId: task.id,
     status: task.status,
     durationMs: taskDurationMs(task),
+    sources: task.platforms,
+  };
+}
+
+/**
+ * The IPC contract does not expose step records yet, so the monitor receives
+ * only the persisted task fields and renders its explicit no-steps state.
+ */
+function monitorFor(task: ResearchTask): TaskMonitorTask {
+  return {
+    id: task.id,
+    status: task.status,
     sources: task.platforms,
   };
 }

@@ -34,6 +34,12 @@ vi.mock('../../components/task-diagnostics', () => ({
   ),
 }));
 
+vi.mock('../../features/research/task-monitor', () => ({
+  TaskMonitor: ({ task }: { task: { id: string } }) => (
+    <div data-testid="task-monitor" data-task-id={task.id} />
+  ),
+}));
+
 interface QueryResult {
   data?: unknown;
   isLoading?: boolean;
@@ -84,6 +90,7 @@ describe('RunningResearchPage', () => {
 
     expect(screen.getByTestId('agent-chat').dataset['sessionId']).toBe('s1');
     expect(screen.queryByTestId('task-diagnostics')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-monitor')).not.toBeInTheDocument();
     // The recent-task fallback is disabled when a session is present.
     expect(useIpcQueryMock).toHaveBeenCalledWith(
       'research.list',
@@ -189,6 +196,7 @@ describe('RunningResearchPage', () => {
 
     expect(screen.getByTestId('agent-chat').dataset['sessionId']).toBe('s1');
     expect(screen.getByTestId('task-diagnostics').dataset['taskId']).toBe('t1');
+    expect(screen.getByTestId('task-monitor').dataset['taskId']).toBe('t1');
     expect(useIpcQueryMock).toHaveBeenCalledWith(
       'research.get',
       { id: 't1' },
@@ -215,6 +223,29 @@ describe('RunningResearchPage', () => {
 
     expect(screen.queryByTestId('agent-chat')).not.toBeInTheDocument();
     expect(screen.getByTestId('task-diagnostics').dataset['taskId']).toBe('t9');
+    // Only an explicit ?taskId= gets the monitor; the recent-task fallback
+    // keeps its existing diagnostics panel.
+    expect(screen.queryByTestId('task-monitor')).not.toBeInTheDocument();
+  });
+
+  it('renders the task monitor for an explicit task id without a session', () => {
+    window.location.hash = '#/research/running?taskId=t1';
+    mockQueries({
+      detail: {
+        data: {
+          id: 't1',
+          name: 'Wall art sweep',
+          status: 'partial',
+          input: { goal: 'Find wall art niches' },
+          platforms: ['etsy'],
+        },
+      },
+    });
+
+    render(<RunningResearchPage />);
+
+    expect(screen.getByTestId('task-diagnostics').dataset['taskId']).toBe('t1');
+    expect(screen.getByTestId('task-monitor').dataset['taskId']).toBe('t1');
   });
 
   it('names the loading and missing-task states honestly', () => {
