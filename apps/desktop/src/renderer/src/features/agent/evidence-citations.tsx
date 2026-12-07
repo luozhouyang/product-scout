@@ -19,7 +19,10 @@ export type AgentEvidence = AgentDataParts['evidence'];
  * empty card.
  */
 export function EvidenceCitations({ evidence }: { evidence: AgentEvidence }) {
-  if (evidence.ids.length === 0) {
+  // Persisted/streamed JSON can be malformed; treat a missing list as empty.
+  const ids = Array.isArray(evidence?.ids) ? evidence.ids : [];
+
+  if (ids.length === 0) {
     return <p className="text-sm text-muted-foreground">No evidence collected yet.</p>;
   }
 
@@ -33,7 +36,7 @@ export function EvidenceCitations({ evidence }: { evidence: AgentEvidence }) {
       </CardHeader>
       <CardContent>
         <ul className="flex flex-wrap gap-2" aria-label="Evidence ids">
-          {evidence.ids.map((id) => (
+          {ids.map((id) => (
             <li key={id}>
               <Badge variant="outline" className="font-mono">
                 {id}

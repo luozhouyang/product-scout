@@ -1,5 +1,11 @@
 import { Badge } from '@product-intelligence/ui/components/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@product-intelligence/ui/components/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@product-intelligence/ui/components/card';
 
 import type { AgentUIMessage } from './types';
 
@@ -41,6 +47,49 @@ function formatJson(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+function ToolInput({ part }: { part: AgentToolPart }) {
+  if (part.state === 'input-streaming') {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="font-medium text-foreground">Input</p>
+        <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
+          {part.rawInput ?? 'Input streaming…'}
+        </pre>
+      </div>
+    );
+  }
+
+  // `output-error` may omit the input entirely; fall back to `rawInput` when
+  // the part carries it and otherwise omit the block rather than rendering a
+  // bare placeholder. Dynamic tool parts have no `rawInput` field.
+  if (part.input === undefined) {
+    const rawInput =
+      part.state === 'output-error' && 'rawInput' in part ? part.rawInput : undefined;
+
+    if (rawInput !== undefined) {
+      return (
+        <div className="flex flex-col gap-1">
+          <p className="font-medium text-foreground">Input</p>
+          <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
+            {formatJson(rawInput)}
+          </pre>
+        </div>
+      );
+    }
+
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="font-medium text-foreground">Input</p>
+      <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
+        {formatJson(part.input)}
+      </pre>
+    </div>
+  );
 }
 
 function ToolOutput({ part }: { part: AgentToolPart }) {
@@ -104,23 +153,14 @@ function ApprovalNotice({ part }: { part: AgentToolPart }) {
 export function ToolCallCard({ part }: { part: AgentToolPart }) {
   return (
     <Card size="sm">
-      <CardHeader className="flex-row items-center justify-between gap-2">
+      <CardHeader>
         <CardTitle className="min-w-0 truncate font-mono text-xs">{toolName(part)}</CardTitle>
-        <Badge variant={stateBadgeVariant(part.state)}>{part.state}</Badge>
+        <CardAction>
+          <Badge variant={stateBadgeVariant(part.state)}>{part.state}</Badge>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-xs">
-        <div className="flex flex-col gap-1">
-          <p className="font-medium text-foreground">Input</p>
-          {part.state === 'input-streaming' && part.input === undefined ? (
-            <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
-              {part.rawInput ?? 'Input streaming…'}
-            </pre>
-          ) : (
-            <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
-              {formatJson(part.input)}
-            </pre>
-          )}
-        </div>
+        <ToolInput part={part} />
         <ToolOutput part={part} />
         <ApprovalNotice part={part} />
       </CardContent>

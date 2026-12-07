@@ -57,27 +57,29 @@ function PlanStep({ step, index }: { step: AgentPlanStep; index: number }) {
  * list reflects the latest known status per step id.
  */
 export function PlanTimeline({ plan }: { plan: AgentPlan }) {
+  // Persisted/streamed JSON can be malformed; never fail the transcript.
+  const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+  const empty = steps.length === 0;
+
   return (
     <Card size="sm">
       <CardHeader>
         <CardTitle>Plan</CardTitle>
         <CardDescription>
-          {plan.steps.length === 0
+          {empty
             ? 'The agent has not outlined its steps yet.'
-            : `${plan.steps.length} planned step${plan.steps.length === 1 ? '' : 's'}.`}
+            : `${steps.length} planned step${steps.length === 1 ? '' : 's'}.`}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        {plan.steps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No plan steps yet.</p>
-        ) : (
+      {empty ? null : (
+        <CardContent>
           <ol className="flex flex-col gap-2">
-            {plan.steps.map((step, index) => (
+            {steps.map((step, index) => (
               <PlanStep key={step.id} step={step} index={index} />
             ))}
           </ol>
-        )}
-      </CardContent>
+        </CardContent>
+      )}
     </Card>
   );
 }

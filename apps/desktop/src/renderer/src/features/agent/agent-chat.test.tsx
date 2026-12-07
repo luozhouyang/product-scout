@@ -1,27 +1,57 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ChatTransport, UIMessageChunk } from 'ai';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AgentChat } from './agent-chat';
+import { EvidenceCitations } from './evidence-citations';
 import { MessageParts } from './message-parts';
 import { PlanTimeline } from './plan-timeline';
 import { ToolCallCard } from './tool-call-card';
-import type { AgentUIMessage } from './types';
+import type { AgentDataParts, AgentUIMessage } from './types';
+
+function closedStream(): ReadableStream<UIMessageChunk> {
+  return new ReadableStream<UIMessageChunk>({
+    start: (controller) => {
+      controller.close();
+    },
+  });
+}
 
 function emptyTransport(): ChatTransport<AgentUIMessage> {
   return {
-    sendMessages: async () =>
-      new ReadableStream<UIMessageChunk>({
-        start: (controller) => {
-          controller.close();
-        },
-      }),
+    sendMessages: async () => closedStream(),
     reconnectToStream: async () => null,
   };
 }
 
+/** A transport whose response never closes, for exercising stop/streaming. */
+function openTransport() {
+  const signals: AbortSignal[] = [];
+  const sendMessages = vi.fn(
+    async (
+      options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0],
+    ): Promise<ReadableStream<UIMessageChunk>> => {
+      if (options.abortSignal !== undefined) {
+        signals.push(options.abortSignal);
+      }
+      return new ReadableStream<UIMessageChunk>({
+        start: (controller) => {
+          controller.enqueue({ type: 'text-start', id: 'stream-1' });
+          controller.enqueue({ type: 'text-delta', id: 'stream-1', delta: 'Working…' });
+        },
+      });
+    },
+  );
+  const transport: ChatTransport<AgentUIMessage> = {
+    sendMessages,
+    reconnectToStream: async () => null,
+  };
+  return { transport, sendMessages, signals };
+}
+
 describe('MessageParts', () => {
-  it('renders text, tool calls and plan data', () => {
+  it('renders text, the tool card and plan data', () => {
     render(
       <MessageParts
         message={{
@@ -50,12 +80,21 @@ describe('MessageParts', () => {
     );
 
     expect(screen.getByText('Here is the plan.')).toBeInTheDocument();
-    // The tool name appears both on the tool card and in the plan step.
-    expect(screen.getAllByText('search_marketplace_products').length).toBeGreaterThan(0);
+
+    // Scope the tool-card assertions so deleting the card fails the test even
+    // though the plan step also shows the tool name.
+    const toolCard = screen.getByText('output-available').closest('[data-slot="card"]');
+    expect(toolCard).not.toBeNull();
+
+    const card = within(toolCard as HTMLElement);
+    expect(card.getByText('search_marketplace_products')).toBeInTheDocument();
+    expect(card.getByText('Output')).toBeInTheDocument();
+    expect(card.getByText(/"items": 3/)).toBeInTheDocument();
+
     expect(screen.getByText('Search Etsy')).toBeInTheDocument();
   });
 
-  it('renders reasoning, evidence and source links', () => {
+  it('renders reasoning, evidence and only links http(s) sources', () => {
     render(
       <MessageParts
         message={{
@@ -74,6 +113,12 @@ describe('MessageParts', () => {
               url: 'https://example.com/listing',
               title: 'Example listing',
             },
+            {
+              type: 'source-url',
+              sourceId: 'src-2',
+              url: 'javascript:alert(1)',
+              title: 'Unsafe listing',
+            },
             { type: 'step-start' },
           ],
         }}
@@ -88,10 +133,56 @@ describe('MessageParts', () => {
       'href',
       'https://example.com/listing',
     );
+    expect(screen.queryByRole('link', { name: 'Unsafe listing' })).not.toBeInTheDocument();
+    expect(screen.getByText('Unsafe listing')).toBeInTheDocument();
+  });
+
+  it('survives malformed plan and evidence data', () => {
+    render(
+      <MessageParts
+        message={{
+          id: 'm3',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'data-plan',
+              id: 'p-bad',
+              data: { steps: undefined } as unknown as AgentDataParts['plan'],
+            },
+            {
+              type: 'data-evidence',
+              id: 'e-bad',
+              data: { ids: undefined } as unknown as AgentDataParts['evidence'],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('The agent has not outlined its steps yet.')).toBeInTheDocument();
+    expect(screen.getByText('No evidence collected yet.')).toBeInTheDocument();
   });
 });
 
 describe('ToolCallCard', () => {
+  it('renders output-available results with an Output block', () => {
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-search_marketplace_products',
+          toolCallId: 'c1',
+          state: 'output-available',
+          input: { query: 'wall art' },
+          output: { items: 3 },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Input')).toBeInTheDocument();
+    expect(screen.getByText('Output')).toBeInTheDocument();
+    expect(screen.getByText(/"items": 3/)).toBeInTheDocument();
+  });
+
   it('renders the error text for output-error parts', () => {
     render(
       <ToolCallCard
@@ -109,6 +200,40 @@ describe('ToolCallCard', () => {
     expect(screen.getByText('output-error')).toBeInTheDocument();
   });
 
+  it('omits an absent input for output-error parts', () => {
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-search_marketplace_products',
+          toolCallId: 'c2b',
+          state: 'output-error',
+          input: undefined,
+          errorText: 'Failed before the input was parsed',
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed before the input was parsed');
+    expect(screen.queryByText('Input')).not.toBeInTheDocument();
+    expect(screen.queryByText('…')).not.toBeInTheDocument();
+  });
+
+  it('shows streamed raw input for input-streaming parts', () => {
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-search_marketplace_products',
+          toolCallId: 'c2c',
+          state: 'input-streaming',
+          rawInput: '{"query":"wa',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('input-streaming')).toBeInTheDocument();
+    expect(screen.getByText('{"query":"wa')).toBeInTheDocument();
+  });
+
   it('announces approval-requested tool calls without approval actions', () => {
     render(
       <ToolCallCard
@@ -124,6 +249,52 @@ describe('ToolCallCard', () => {
 
     expect(screen.getByText('Approval required')).toBeInTheDocument();
     expect(screen.getByText('Opens an external page')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('reports approval-responded outcomes', () => {
+    render(
+      <>
+        <ToolCallCard
+          part={{
+            type: 'tool-open_listing',
+            toolCallId: 'c4',
+            state: 'approval-responded',
+            input: { listingId: '123' },
+            approval: { id: 'approval-2', approved: true },
+          }}
+        />
+        <ToolCallCard
+          part={{
+            type: 'tool-open_listing',
+            toolCallId: 'c5',
+            state: 'approval-responded',
+            input: { listingId: '456' },
+            approval: { id: 'approval-3', approved: false },
+          }}
+        />
+      </>,
+    );
+
+    expect(screen.getByText('Approval granted.')).toBeInTheDocument();
+    expect(screen.getByText('Approval denied.')).toBeInTheDocument();
+  });
+
+  it('reports output-denied parts', () => {
+    render(
+      <ToolCallCard
+        part={{
+          type: 'tool-open_listing',
+          toolCallId: 'c6',
+          state: 'output-denied',
+          input: { listingId: '789' },
+          approval: { id: 'approval-4', approved: false },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('output-denied')).toBeInTheDocument();
+    expect(screen.getByText('The tool call was denied.')).toBeInTheDocument();
   });
 });
 
@@ -150,6 +321,23 @@ describe('PlanTimeline', () => {
     expect(screen.getByText('Score listings')).toBeInTheDocument();
     expect(screen.getByText('pending')).toBeInTheDocument();
     expect(screen.getByText('completed')).toBeInTheDocument();
+  });
+
+  it('shows a single empty-state message', () => {
+    render(<PlanTimeline plan={{ planId: 'plan-empty', steps: [] }} />);
+
+    expect(screen.getByText('The agent has not outlined its steps yet.')).toBeInTheDocument();
+    expect(screen.queryByText('No plan steps yet.')).not.toBeInTheDocument();
+  });
+});
+
+describe('EvidenceCitations', () => {
+  it('treats a malformed ids list as empty', () => {
+    render(
+      <EvidenceCitations evidence={{ ids: undefined } as unknown as AgentDataParts['evidence']} />,
+    );
+
+    expect(screen.getByText('No evidence collected yet.')).toBeInTheDocument();
   });
 });
 
@@ -180,5 +368,123 @@ describe('AgentChat', () => {
     expect(screen.getByText('I will start with a marketplace search.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
+  it('applies history that arrives after mount', async () => {
+    const transport = emptyTransport();
+    const { rerender } = render(<AgentChat sessionId="session-late" transport={transport} />);
+
+    expect(screen.queryByText('Late history message.')).not.toBeInTheDocument();
+
+    rerender(
+      <AgentChat
+        sessionId="session-late"
+        transport={transport}
+        initialMessages={[
+          {
+            id: 'late-user',
+            role: 'user',
+            parts: [{ type: 'text', text: 'Late history message.' }],
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Late history message.')).toBeInTheDocument();
+    });
+  });
+
+  it('sends typed text and clears the composer on success', async () => {
+    const user = userEvent.setup();
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+
+    render(<AgentChat sessionId="session-send" transport={transport} />);
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Research wall art');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+
+    const request = sendMessages.mock.calls[0]?.[0];
+    const lastMessage = request?.messages.at(-1);
+    expect(lastMessage?.role).toBe('user');
+    expect(JSON.stringify(lastMessage?.parts)).toContain('Research wall art');
+
+    await waitFor(() => {
+      expect(composer).toHaveValue('');
+    });
+  });
+
+  it('blocks a second submit fired before the status changes', async () => {
+    const { transport, sendMessages } = openTransport();
+
+    render(<AgentChat sessionId="session-double" transport={transport} />);
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(composer, { target: { value: 'Research wall art' } });
+
+    const form = composer.closest('form');
+    expect(form).not.toBeNull();
+    fireEvent.submit(form as HTMLFormElement);
+    fireEvent.submit(form as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('aborts the request when Stop is clicked', async () => {
+    const user = userEvent.setup();
+    const { transport, signals } = openTransport();
+
+    render(<AgentChat sessionId="session-stop" transport={transport} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    // Streaming status is published once the first text chunk arrives.
+    expect(await screen.findByText('Responding…')).toBeInTheDocument();
+
+    const stop = await screen.findByRole('button', { name: 'Stop' });
+    await user.click(stop);
+
+    await waitFor(() => {
+      expect(signals[0]?.aborted).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows the destructive error banner and keeps the prompt', async () => {
+    const user = userEvent.setup();
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages: async () => {
+        throw new Error('Connector exploded');
+      },
+      reconnectToStream: async () => null,
+    };
+
+    render(<AgentChat sessionId="session-error" transport={transport} />);
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Research wall art');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Agent request failed');
+    expect(alert).toHaveTextContent('Connector exploded');
+    expect(composer).toHaveValue('Research wall art');
   });
 });

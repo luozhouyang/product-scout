@@ -4,7 +4,7 @@ import { Button } from '@product-intelligence/ui/components/button';
 import { Textarea } from '@product-intelligence/ui/components/textarea';
 import type { ChatTransport } from 'ai';
 import { CircleAlert, Square } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { IpcChatTransport } from '../../lib/chat-transport';
@@ -47,7 +47,12 @@ function AgentMessage({ message }: { message: AgentUIMessage }) {
 
 export interface AgentChatProps {
   sessionId: string;
-  /** History loaded by the route, applied as the chat's initial state. */
+  /**
+   * History loaded by the route, applied as the chat's initial state. A late
+   * array (loaded after mount, e.g. while `agent.getSession` resolves) is also
+   * synced once when the chat is idle, so rendering immediately is supported;
+   * mounting after the load or keying by session id remain valid approaches.
+   */
   initialMessages?: AgentUIMessage[];
   /**
    * Optional transport override. Routes use the IPC transport; tests and
@@ -64,6 +69,18 @@ export interface AgentChatProps {
  */
 export function AgentChat({ sessionId, initialMessages, transport }: AgentChatProps) {
   const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  // Synchronous guard: `status`/`sending` only update after a render, so two
+  // submits fired in the same tick need a ref to be rejected.
+  const sendingRef = useRef(false);
+  // `Chat.sendMessage` reports transport failures through `status`/`error`
+  // instead of rejecting, so the error callback records them for the composer.
+  const sendFailedRef = useRef(false);
+  // History sync is applied at most once per (sessionId, initialMessages) pair.
+  const appliedHistoryRef = useRef<{
+    sessionId: string;
+    messages: AgentUIMessage[];
+  } | null>(null);
 
   const ipcTransport = useMemo(
     () =>
@@ -75,36 +92,78 @@ export function AgentChat({ sessionId, initialMessages, transport }: AgentChatPr
     [sessionId],
   );
 
-  // `ChatInit.messages` is the supported initial-history option in ai@7.1.1;
-  // `useChat` builds its `Chat` from it, so no syncing effect is needed.
   const chat = useChat<AgentUIMessage>({
     id: sessionId,
     transport: transport ?? ipcTransport,
     throttle: 50,
     ...(initialMessages === undefined ? {} : { messages: initialMessages }),
+    onError: () => {
+      sendFailedRef.current = true;
+    },
   });
 
-  const busy = chat.status === 'submitted' || chat.status === 'streaming';
+  const { messages, status, setMessages } = chat;
+
+  // `useChat` memoizes its `Chat` on `id` and only reads `messages` at
+  // construction. History that arrives after mount on the same id would be
+  // dropped, so apply it once the chat is idle. Never overwrite a conversation
+  // that already has messages (a live stream or an earlier sync).
+  useEffect(() => {
+    if (initialMessages === undefined || status !== 'ready' || messages.length > 0) {
+      return;
+    }
+
+    const applied = appliedHistoryRef.current;
+    if (applied?.sessionId === sessionId && applied.messages === initialMessages) {
+      return;
+    }
+
+    appliedHistoryRef.current = { sessionId, messages: initialMessages };
+    setMessages(initialMessages);
+  }, [initialMessages, messages.length, sessionId, setMessages, status]);
+
+  const busy = status === 'submitted' || status === 'streaming';
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const text = input.trim();
-    if (text === '' || busy) {
+    if (text === '' || busy || sendingRef.current) {
       return;
     }
-    setInput('');
-    void chat.sendMessage({ text });
+
+    sendingRef.current = true;
+    setSending(true);
+    sendFailedRef.current = false;
+
+    // Keep the composer text while the request is in flight; it is cleared
+    // only once the exchange succeeds and restored/kept when it fails.
+    void chat
+      .sendMessage({ text })
+      .then(() => {
+        if (sendFailedRef.current) {
+          setInput((current) => (current === '' ? text : current));
+        } else {
+          setInput('');
+        }
+      })
+      .catch(() => {
+        setInput((current) => (current === '' ? text : current));
+      })
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
   };
 
   return (
     <section className="flex flex-col gap-4" aria-label="Agent conversation">
       <div className="flex flex-col gap-3" role="log" aria-label="Conversation">
-        {chat.messages.length === 0 ? (
+        {messages.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             No messages yet. Describe the opportunity you want researched to start the agent.
           </p>
         ) : (
-          chat.messages.map((message) => <AgentMessage key={message.id} message={message} />)
+          messages.map((message) => <AgentMessage key={message.id} message={message} />)
         )}
       </div>
 
@@ -126,13 +185,15 @@ export function AgentChat({ sessionId, initialMessages, transport }: AgentChatPr
           aria-label="Message"
           placeholder="Describe the product opportunity to research…"
           value={input}
-          disabled={busy}
+          disabled={busy || sending}
           onChange={(event) => {
             setInput(event.target.value);
           }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">{statusHint(chat.status)}</p>
+          <p role="status" className="text-xs text-muted-foreground">
+            {statusHint(status)}
+          </p>
           <div className="flex items-center gap-2">
             {busy ? (
               <Button type="button" variant="outline" size="sm" onClick={() => chat.stop()}>
@@ -140,7 +201,7 @@ export function AgentChat({ sessionId, initialMessages, transport }: AgentChatPr
                 Stop
               </Button>
             ) : null}
-            <Button type="submit" size="sm" disabled={busy || input.trim() === ''}>
+            <Button type="submit" size="sm" disabled={busy || sending || input.trim() === ''}>
               Send
             </Button>
           </div>
