@@ -1,0 +1,29 @@
+{
+  "name": "@product-intelligence/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./container": "./src/container.ts"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@product-intelligence/connector-sdk": "workspace:*",
+    "@product-intelligence/contracts": "workspace:*",
+    "@product-intelligence/data-engine": "workspace:*",
+    "@product-intelligence/database": "workspace:*",
+    "@product-intelligence/intelligence": "workspace:*",
+    "@product-intelligence/profit-engine": "workspace:*",
+    "@product-intelligence/shared": "workspace:*",
+    "@product-intelligence/task-engine": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}
