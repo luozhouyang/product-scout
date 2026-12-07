@@ -563,9 +563,9 @@ describe('registerIpcHandlers', () => {
     await expect(ipcMain.invoke('reports.list', FILE_EVENT, { limit: 5 })).resolves.toEqual([]);
     expect(listReportRecords).toHaveBeenCalledWith({ limit: 5, offset: 0 });
 
-    await expect(
-      ipcMain.invoke('reports.list', FILE_EVENT, { limit: 0 }),
-    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(ipcMain.invoke('reports.list', FILE_EVENT, { limit: 0 })).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+    });
   });
 
   it('is idempotent and replaces the previous handlers', async () => {

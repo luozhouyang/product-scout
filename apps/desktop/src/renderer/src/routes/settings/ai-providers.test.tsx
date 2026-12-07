@@ -200,9 +200,7 @@ describe('AiProvidersSettingsPage', () => {
       resolveTest = resolve;
     });
     invokeIpcMock.mockImplementation((channel: unknown) =>
-      channel === 'ai.testProvider'
-        ? pendingTest
-        : Promise.resolve({ ...OPENAI, model: 'gpt-4o' }),
+      channel === 'ai.testProvider' ? pendingTest : Promise.resolve({ ...OPENAI, model: 'gpt-4o' }),
     );
 
     render(<AiProvidersSettingsPage />);

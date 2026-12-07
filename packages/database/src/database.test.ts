@@ -229,15 +229,18 @@ describe('database', () => {
       'report-d',
       'report-a',
     ]);
-    expect(
-      research.listReportRecords({ taskId: 'task-1' }).map((record) => record.id),
-    ).toEqual(['report-b', 'report-a']);
-    expect(
-      research.listReportRecords({ format: 'markdown' }).map((record) => record.id),
-    ).toEqual(['report-c', 'report-a']);
-    expect(
-      research.listReportRecords({ limit: 2, offset: 1 }).map((record) => record.id),
-    ).toEqual(['report-b', 'report-d']);
+    expect(research.listReportRecords({ taskId: 'task-1' }).map((record) => record.id)).toEqual([
+      'report-b',
+      'report-a',
+    ]);
+    expect(research.listReportRecords({ format: 'markdown' }).map((record) => record.id)).toEqual([
+      'report-c',
+      'report-a',
+    ]);
+    expect(research.listReportRecords({ limit: 2, offset: 1 }).map((record) => record.id)).toEqual([
+      'report-b',
+      'report-d',
+    ]);
 
     // The task-scoped MCP helper keeps its previous behavior.
     expect(research.listReports('task-1').map((record) => record.id)).toEqual([
