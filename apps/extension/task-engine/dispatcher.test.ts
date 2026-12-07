@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { TaskRecord } from '../storage/db';
 import { TaskStore } from '../storage/task-store';
-import { TaskDispatcher, taskCompletedEnvelope } from './dispatcher';
+import { TaskDispatcher, taskCompletedEnvelope, taskFailedEnvelope } from './dispatcher';
 
 const NOW = '2026-12-07T00:00:00.000Z';
 
@@ -117,6 +117,30 @@ describe('TaskDispatcher', () => {
       target: 'desktop',
       correlationId: 'task-1',
       payload: { taskId: 'task-1' },
+    });
+  });
+
+  it('lets only one concurrent terminal transition win', async () => {
+    await dispatcher.accept(input());
+    await dispatcher.markRunning('task-1');
+
+    const outcomes = await Promise.all([
+      dispatcher.completeOnce('task-1'),
+      dispatcher.completeOnce('task-1'),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome?.changed === true)).toHaveLength(1);
+    expect((await store.get('task-1'))?.status).toBe('completed');
+
+    const failed = await dispatcher.failOnce('task-1', 'too late');
+    expect(failed?.changed).toBe(false);
+    expect((await store.get('task-1'))?.status).toBe('completed');
+
+    const task = await store.get('task-1');
+    expect(taskFailedEnvelope(task!, 'captcha', NOW)).toMatchObject({
+      type: 'task.failed',
+      correlationId: 'task-1',
+      payload: { taskId: 'task-1', error: 'captcha' },
     });
   });
 });

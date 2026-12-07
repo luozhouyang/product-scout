@@ -1,0 +1,203 @@
+import type { CoreContainer } from '@product-intelligence/core/container';
+import { EventBus } from '@product-intelligence/core';
+import type { CollectResultPayload, MessageEnvelope } from '@product-intelligence/contracts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ExtensionGateway } from '../native-messaging/gateway';
+import type { AppPaths } from '../app-paths';
+import { DesktopContainer } from './container';
+
+// `app-paths` imports Electron; the container itself is Electron-free.
+vi.mock('electron', () => ({
+  app: { getPath: () => '/tmp/pi-container-test' },
+}));
+
+const NOW = '2026-12-07T00:00:00.000Z';
+
+const APP_PATHS: AppPaths = {
+  userData: '/tmp/pi-container-test',
+  database: '/tmp/pi-container-test/database',
+  files: '/tmp/pi-container-test/files',
+  images: '/tmp/pi-container-test/files/images',
+  exports: '/tmp/pi-container-test/files/exports',
+  reports: '/tmp/pi-container-test/files/reports',
+  attachments: '/tmp/pi-container-test/files/attachments',
+  logs: '/tmp/pi-container-test/logs',
+  cache: '/tmp/pi-container-test/cache',
+  skills: '/tmp/pi-container-test/skills',
+  nativeHostConfig: '/tmp/pi-container-test/native-host/config.json',
+};
+
+interface CollectionStub {
+  handleResult: ReturnType<typeof vi.fn>;
+  handleCompleted: ReturnType<typeof vi.fn>;
+  handleFailed: ReturnType<typeof vi.fn>;
+  whenAllIdle: ReturnType<typeof vi.fn>;
+  retryWaitingTasks: ReturnType<typeof vi.fn>;
+  recoverInterruptedTasks: ReturnType<typeof vi.fn>;
+}
+
+interface Harness {
+  container: DesktopContainer;
+  gateway: ExtensionGateway;
+  collection: CollectionStub;
+  order: string[];
+}
+
+function createHarness(): Harness {
+  const order: string[] = [];
+  const events = new EventBus();
+  const collection: CollectionStub = {
+    handleResult: vi.fn(async () => {
+      order.push('ingest');
+    }),
+    handleCompleted: vi.fn(),
+    handleFailed: vi.fn(),
+    whenAllIdle: vi.fn(async () => {
+      order.push('idle');
+    }),
+    retryWaitingTasks: vi.fn(async () => []),
+    recoverInterruptedTasks: vi.fn(() => []),
+  };
+
+  const core = {
+    events,
+    collectionService: collection,
+    close: vi.fn(() => {
+      order.push('close');
+    }),
+  } as unknown as CoreContainer;
+
+  const gateway = new ExtensionGateway({
+    send: () => undefined,
+    acceptTimeoutMs: 1_000,
+    now: () => new Date(NOW),
+  });
+  const container = new DesktopContainer(APP_PATHS, core, gateway);
+  return { container, gateway, collection, order };
+}
+
+function envelope(type: string, payload: Record<string, unknown>): MessageEnvelope {
+  return {
+    id: `msg-${type}-${Math.random().toString(16).slice(2)}`,
+    version: '1',
+    type,
+    timestamp: NOW,
+    source: 'extension',
+    target: 'desktop',
+    payload,
+  };
+}
+
+function resultPayload(taskId: string): CollectResultPayload {
+  return {
+    taskId,
+    platform: 'etsy',
+    pageUrl: 'https://www.etsy.com/search?q=wall+art',
+    records: [{ externalId: '123', title: 'Wall art' }],
+    extractedAt: NOW,
+    pageIndex: 0,
+    chunkIndex: 0,
+    totalChunks: 1,
+    warnings: [],
+  };
+}
+
+let harness: Harness;
+
+beforeEach(() => {
+  harness = createHarness();
+});
+
+describe('DesktopContainer', () => {
+  it('persists a chunk before settling the gateway task', async () => {
+    let release: () => void = () => undefined;
+    const ingestionGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    harness.collection.handleResult.mockImplementation(async () => {
+      harness.order.push('ingest:start');
+      await ingestionGate;
+      harness.order.push('ingest:end');
+    });
+
+    const taskId = 'research-1::etsy';
+    const pending = harness.gateway.sendTask({
+      taskId,
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=wall+art',
+    });
+    await harness.container.handleEnvelope(envelope('task.accepted', { taskId }));
+
+    let settled = false;
+    void pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+
+    const routing = harness.container.handleEnvelope(
+      envelope('collect.result', { ...resultPayload(taskId) }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(harness.order).toContain('ingest:start');
+    expect(settled).toBe(false);
+
+    release();
+    await routing;
+    await pending;
+
+    expect(harness.order).toEqual(['ingest:start', 'ingest:end']);
+    expect(harness.gateway.pendingCount).toBe(0);
+  });
+
+  it('settles an ingestion failure as task.failed instead of counting the chunk', async () => {
+    harness.collection.handleResult.mockRejectedValue(new Error('pipeline exploded'));
+
+    const taskId = 'research-1::etsy';
+    const pending = harness.gateway.sendTask({
+      taskId,
+      platform: 'etsy',
+      action: 'search',
+      url: 'https://www.etsy.com/search?q=wall+art',
+    });
+    await harness.container.handleEnvelope(envelope('task.accepted', { taskId }));
+
+    await harness.container.handleEnvelope(
+      envelope('collect.result', { ...resultPayload(taskId) }),
+    );
+
+    await expect(pending).rejects.toMatchObject({ code: 'EXTRACTION_FAILED' });
+    expect(harness.collection.handleFailed).toHaveBeenCalledWith(
+      taskId,
+      expect.stringContaining('INGESTION_FAILED'),
+    );
+    expect(harness.order).not.toContain('ingest:end');
+  });
+
+  it('retries waiting tasks on the first envelope of a connection', async () => {
+    await harness.container.handleEnvelope(
+      envelope('task.progress', { taskId: 'missing', progress: 0 }),
+    );
+
+    expect(harness.collection.retryWaitingTasks).toHaveBeenCalledTimes(1);
+
+    await harness.container.handleEnvelope(
+      envelope('task.progress', { taskId: 'missing', progress: 0 }),
+    );
+    expect(harness.collection.retryWaitingTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for in-flight dispatch before closing the database', async () => {
+    await harness.container.stop();
+
+    expect(harness.collection.whenAllIdle).toHaveBeenCalledTimes(1);
+    expect(harness.order).toEqual(['idle', 'close']);
+  });
+});

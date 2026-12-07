@@ -1,6 +1,12 @@
 import type { CollectResultPayload } from '@product-intelligence/contracts';
-import { ListingRepository, type DatabaseHandle } from '@product-intelligence/database';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runDataPipeline } from '@product-intelligence/data-engine';
+import {
+  CollectionChunkRepository,
+  ListingRepository,
+  type DatabaseHandle,
+} from '@product-intelligence/database';
+import { AppError } from '@product-intelligence/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase } from '../../../../tests/fixtures/database/seed.ts';
 import { EventBus } from '../events/event-bus.ts';
@@ -150,7 +156,178 @@ describe('CollectionService', () => {
   it('rejects invalid payloads before touching the database', async () => {
     await expect(
       service.handleResult({ ...payload(), taskId: '' } as CollectResultPayload),
-    ).rejects.toMatchObject({ code: 'invalid_payload' });
+    ).rejects.toMatchObject({ code: 'INVALID_PAYLOAD' });
+  });
+
+  it('rejects unsupported platforms before creating task rows', async () => {
+    await expect(
+      service.createTask({ goal: 'wall art', platforms: ['amazon'] }),
+    ).rejects.toMatchObject({ code: 'CONNECTOR_UNSUPPORTED' });
+
+    const count = handle.sqlite.prepare('SELECT COUNT(*) AS count FROM research_tasks').get() as {
+      count: number;
+    };
+    expect(count.count).toBe(0);
+  });
+
+  it('stores raw chunks after cancellation without writing marketplace rows', async () => {
+    const task = await service.createTask({ goal: 'wall art', platforms: ['etsy'] });
+    await service.cancel(task.id);
+
+    await service.handleResult(payload({ taskId: `${task.id}::etsy` }));
+
+    expect(service.status(task.id)?.status).toBe('cancelled');
+    expect(service.getStoredResultCount(task.id)).toBe(1);
+    expect(
+      new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123'),
+    ).toBeUndefined();
+  });
+
+  it('stores raw chunks after failure without writing marketplace rows', async () => {
+    const task = await service.createTask({ goal: 'wall art', platforms: ['etsy'] });
+    service.handleFailed(`${task.id}::etsy`, 'EXTRACTION_FAILED: captcha');
+
+    await service.handleResult(payload({ taskId: `${task.id}::etsy` }));
+
+    expect(service.status(task.id)?.status).toBe('failed');
+    expect(service.getStoredResultCount(task.id)).toBe(1);
+    expect(
+      new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123'),
+    ).toBeUndefined();
+  });
+
+  it('rolls back pipeline writes on failure and retries the unprocessed chunk', async () => {
+    let failOnce = true;
+    const flaky = new CollectionService({
+      database: handle,
+      now: () => new Date(NOW),
+      createId: createIds('flaky'),
+      pipeline: async (raw, deps) => {
+        if (failOnce) {
+          failOnce = false;
+          await runDataPipeline(raw, deps);
+          throw new Error('pipeline exploded');
+        }
+        return runDataPipeline(raw, deps);
+      },
+    });
+    const task = await flaky.createTask({ goal: 'wall art', platforms: ['etsy'] });
+    const chunk = payload({ taskId: `${task.id}::etsy` });
+
+    await expect(flaky.handleResult(chunk)).rejects.toThrow('pipeline exploded');
+
+    expect(
+      new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123'),
+    ).toBeUndefined();
+    expect(new CollectionChunkRepository(handle.db).isProcessed(`${task.id}::etsy`, 0, 0)).toBe(
+      false,
+    );
+
+    await flaky.handleResult(chunk);
+
+    expect(new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123')).toBeDefined();
+    expect(new CollectionChunkRepository(handle.db).isProcessed(`${task.id}::etsy`, 0, 0)).toBe(
+      true,
+    );
+  });
+
+  it('parks retryable disconnects as waiting_for_browser and resumes on reconnect', async () => {
+    let attempts = 0;
+    const transport: CollectionTransport = {
+      sendTask: vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new AppError('BROWSER_DISCONNECTED', 'native host disconnected', {
+            retryable: true,
+          });
+        }
+        return { taskId: 'ext-1', chunkCount: 0 };
+      }),
+    };
+    const resilient = new CollectionService({
+      database: handle,
+      transport,
+      now: () => new Date(NOW),
+      createId: createIds('resilient'),
+    });
+    const task = await resilient.createTask({ goal: 'wall art', platforms: ['etsy'] });
+
+    await resilient.start(task.id);
+    await resilient.whenIdle(task.id);
+
+    expect(resilient.status(task.id)?.status).toBe('waiting_for_browser');
+    expect(
+      resilient.steps(task.id).find((step) => step.name === 'collect_marketplace:etsy'),
+    ).toMatchObject({ status: 'waiting_for_browser' });
+
+    await resilient.retryWaitingTasks();
+    await resilient.whenIdle(task.id);
+
+    expect(attempts).toBe(2);
+    expect(resilient.status(task.id)?.status).toBe('completed');
+  });
+
+  it('waits for in-flight chunk ingestion in whenAllIdle', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = new CollectionService({
+      database: handle,
+      now: () => new Date(NOW),
+      createId: createIds('slow'),
+      pipeline: async (raw, deps) => {
+        await gate;
+        return runDataPipeline(raw, deps);
+      },
+    });
+
+    const ingestion = slow.handleResult(payload({ taskId: 'task-1' }));
+    let idle = false;
+    const waiting = slow.whenAllIdle().then(() => {
+      idle = true;
+    });
+
+    await Promise.resolve();
+    expect(idle).toBe(false);
+
+    release();
+    await ingestion;
+    await waiting;
+    expect(idle).toBe(true);
+  });
+
+  it('pauses interrupted running tasks and requeues their steps on recovery', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stalled = new CollectionService({
+      database: handle,
+      transport: {
+        sendTask: async () => {
+          await gate;
+          return { taskId: 'ext-1', chunkCount: 0 };
+        },
+      },
+      now: () => new Date(NOW),
+      createId: createIds('stalled'),
+    });
+    const task = await stalled.createTask({ goal: 'wall art', platforms: ['etsy'] });
+
+    await stalled.start(task.id);
+    expect(stalled.status(task.id)?.status).toBe('running');
+
+    const recovered = stalled.recoverInterruptedTasks();
+
+    expect(recovered).toContain(task.id);
+    expect(stalled.status(task.id)?.status).toBe('paused');
+    expect(
+      stalled.steps(task.id).find((step) => step.name === 'collect_marketplace:etsy'),
+    ).toMatchObject({ status: 'pending' });
+
+    release();
+    await stalled.whenIdle(task.id);
   });
 
   it('needs a transport to start collection and leaves the task pending otherwise', async () => {

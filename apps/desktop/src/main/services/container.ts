@@ -63,7 +63,6 @@ export interface InstallNativeHostOptions {
   hostPath?: string;
   resourcesPath?: string;
   browsers?: readonly NativeHostBrowser[];
-  token?: string;
   exec?: ExecFn;
 }
 
@@ -88,6 +87,8 @@ export class DesktopContainer {
   private server: NativeMessagingServer | undefined;
   private startPromise: Promise<void> | undefined;
   private stopPromise: Promise<void> | undefined;
+  /** True until the first authenticated envelope of a (re)connection. */
+  private awaitingReconnect = true;
 
   constructor(
     appPaths: AppPaths,
@@ -150,6 +151,7 @@ export class DesktopContainer {
       token: config.token,
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
+        this.awaitingReconnect = true;
         this.gateway.handleDisconnect();
       },
       onError: (error) => {
@@ -160,6 +162,14 @@ export class DesktopContainer {
     this.server = server;
     this.onServerChanged?.(server);
     this.logger?.info({ socketPath: config.socketPath }, 'native messaging server listening');
+
+    const recovered = this.core.collectionService.recoverInterruptedTasks();
+    if (recovered.length > 0) {
+      this.logger?.info(
+        { taskIds: recovered },
+        'paused collection tasks interrupted by the previous process',
+      );
+    }
   }
 
   /**
@@ -167,22 +177,36 @@ export class DesktopContainer {
    *
    * Collection chunks feed the core collection service *before* the gateway
    * settles its pending promise, so a caller awaiting `gateway.sendTask` sees
-   * the chunk already persisted. Control events go straight to the gateway.
+   * the chunk already persisted. On ingestion failure the chunk is deliberately
+   * not counted as delivered: a synthetic `task.failed` settles the gateway
+   * with a retryable error and moves the research task out of `running`.
    */
-  private async handleEnvelope(envelope: MessageEnvelope): Promise<void> {
+  async handleEnvelope(envelope: MessageEnvelope): Promise<void> {
     if (envelope.source !== 'extension' || envelope.target !== 'desktop') {
       return;
+    }
+
+    if (this.awaitingReconnect) {
+      this.awaitingReconnect = false;
+      void this.core.collectionService.retryWaitingTasks().catch((error: unknown) => {
+        this.logger?.error({ err: error }, 'failed to resume waiting collection tasks');
+      });
     }
 
     try {
       if (envelope.type === 'collect.result') {
         try {
           await this.core.collectionService.handleResult(envelope.payload as CollectResultPayload);
-        } finally {
-          // Settle the gateway even when ingestion rejects; otherwise the
-          // dispatch loop would wait forever for a failed chunk.
-          this.gateway.handleEnvelope(envelope);
+        } catch (error) {
+          this.logger?.error(
+            { err: error, taskId: readTaskId(envelope) },
+            'collection chunk ingestion failed',
+          );
+          this.failIngestion(envelope, error);
+          return;
         }
+
+        this.gateway.handleEnvelope(envelope);
         return;
       }
 
@@ -193,6 +217,27 @@ export class DesktopContainer {
         'failed to handle native messaging envelope',
       );
     }
+  }
+
+  /**
+   * Converts an ingestion rejection into the same `task.failed` control event
+   * the extension uses, so the gateway rejects `sendTask` with a retryable
+   * error instead of quietly counting the chunk.
+   */
+  private failIngestion(envelope: MessageEnvelope, error: unknown): void {
+    const taskId = readTaskId(envelope);
+    if (taskId === undefined) {
+      return;
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+    this.gateway.handleEnvelope({
+      ...envelope,
+      id: `${envelope.id}:ingestion-failed`,
+      type: 'task.failed',
+      timestamp: new Date().toISOString(),
+      payload: { taskId, error: `INGESTION_FAILED: ${message}` },
+    });
   }
 
   /**
@@ -216,7 +261,9 @@ export class DesktopContainer {
       ...(options.hostPath === undefined ? {} : { hostPath: options.hostPath }),
       ...(options.browsers === undefined ? {} : { browsers: options.browsers }),
       ...(options.exec === undefined ? {} : { exec: options.exec }),
-      token: options.token ?? config.token,
+      // Always reuse the live token: a new token would invalidate the running
+      // transport until the app restarts.
+      token: config.token,
     });
   }
 
@@ -273,6 +320,19 @@ function defaultDatabasePath(appPaths: AppPaths): string {
 function isMissingFile(error: unknown): boolean {
   const cause = (error as { cause?: { code?: unknown } } | undefined)?.cause;
   return cause !== undefined && cause.code === 'ENOENT';
+}
+
+function readTaskId(envelope: MessageEnvelope): string | undefined {
+  const payload = envelope.payload;
+  if (typeof payload === 'object' && payload !== null && !Array.isArray(payload)) {
+    const taskId = (payload as Record<string, unknown>)['taskId'];
+    if (typeof taskId === 'string' && taskId.length > 0) {
+      return taskId;
+    }
+  }
+  return typeof envelope.correlationId === 'string' && envelope.correlationId.length > 0
+    ? envelope.correlationId
+    : undefined;
 }
 
 /**

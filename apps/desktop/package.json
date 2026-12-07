@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@product-intelligence/contracts": "workspace:*",
+    "@product-intelligence/core": "workspace:*",
     "@product-intelligence/database": "workspace:*",
     "@product-intelligence/shared": "workspace:*",
     "@product-intelligence/ui": "workspace:*",

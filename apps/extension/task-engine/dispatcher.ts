@@ -27,6 +27,12 @@ export interface TaskDispatcherOptions {
   onChange?: (task: TaskRecord) => void;
 }
 
+export interface TerminalTransition {
+  task: TaskRecord;
+  /** True only for the call that performed the transition. */
+  changed: boolean;
+}
+
 const PAUSABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running']);
 const RESUMABLE: ReadonlySet<TaskStatus> = new Set(['paused']);
 const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['accepted', 'running', 'paused']);
@@ -102,6 +108,49 @@ export class TaskDispatcher {
     return this.transition(taskId, 'failed', new Set<TaskStatus>(['accepted', 'running']), {
       error,
     });
+  }
+
+  /**
+   * Atomically completes an active task and reports whether *this* call made
+   * the transition. Concurrent callers therefore emit at most one terminal
+   * envelope (the pre-check/complete split was racy across IndexedDB
+   * transactions).
+   */
+  async completeOnce(taskId: string): Promise<TerminalTransition | undefined> {
+    return this.terminalOnce(taskId, 'completed');
+  }
+
+  /** Atomic failure counterpart of `completeOnce`. */
+  async failOnce(taskId: string, error: string): Promise<TerminalTransition | undefined> {
+    return this.terminalOnce(taskId, 'failed', { error });
+  }
+
+  private async terminalOnce(
+    taskId: string,
+    status: 'completed' | 'failed',
+    patch: Partial<Omit<TaskRecord, 'taskId' | 'status'>> = {},
+  ): Promise<TerminalTransition | undefined> {
+    const result = await this.store.mutate(taskId, (current) => {
+      if (current.status !== 'accepted' && current.status !== 'running') {
+        return null;
+      }
+
+      return {
+        ...current,
+        ...patch,
+        taskId,
+        status,
+        updatedAt: this.now(),
+      };
+    });
+
+    if (result.record === undefined) {
+      return undefined;
+    }
+    if (result.changed) {
+      this.notify(result.record);
+    }
+    return { task: result.record, changed: result.changed };
   }
 
   /** Persists accumulated progress and the next resume checkpoint. */
@@ -201,5 +250,23 @@ export function taskCompletedEnvelope(
     target: 'desktop',
     correlationId: task.taskId,
     payload: { taskId: task.taskId },
+  };
+}
+
+/** Terminal failure envelope, emitted only after the failure is persisted. */
+export function taskFailedEnvelope(
+  task: TaskRecord,
+  error: string,
+  now: string = new Date().toISOString(),
+): MessageEnvelope {
+  return {
+    id: newId(),
+    version: '1',
+    type: 'task.failed',
+    timestamp: now,
+    source: 'extension',
+    target: 'desktop',
+    correlationId: task.taskId,
+    payload: { taskId: task.taskId, error },
   };
 }

@@ -20,7 +20,11 @@ import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore, type IngestResult, type ResultInput } from '../storage/result-store';
 import { TaskStore } from '../storage/task-store';
-import { TaskDispatcher, taskCompletedEnvelope } from '../task-engine/dispatcher';
+import {
+  TaskDispatcher,
+  taskCompletedEnvelope,
+  taskFailedEnvelope,
+} from '../task-engine/dispatcher';
 import { recoverInterruptedTasks } from '../task-engine/recovery';
 import { Scheduler } from '../task-engine/scheduler';
 import { TabManager } from '../task-engine/tab-manager';
@@ -278,39 +282,24 @@ class ExtensionRuntime {
    */
   async completeTask(taskId: string): Promise<void> {
     await this.start();
-    const current = await this.dispatcher.get(taskId);
-    if (current === undefined || current.status === 'completed') {
+    const outcome = await this.dispatcher.completeOnce(taskId);
+    if (outcome === undefined || !outcome.changed) {
       return;
     }
 
-    const task = await this.dispatcher.complete(taskId);
-    if (task === undefined || task.status !== 'completed') {
-      return;
-    }
-
-    this.nativeClient?.send(taskCompletedEnvelope(task));
+    this.nativeClient?.send(taskCompletedEnvelope(outcome.task));
     await this.publish();
   }
 
   /** Persists a failure and sends `task.failed` with the error code/message. */
   async failTask(taskId: string, error: string): Promise<void> {
     await this.start();
-    const current = await this.dispatcher.get(taskId);
-    if (
-      current === undefined ||
-      current.status === 'completed' ||
-      current.status === 'failed' ||
-      current.status === 'cancelled'
-    ) {
+    const outcome = await this.dispatcher.failOnce(taskId, error);
+    if (outcome === undefined || !outcome.changed) {
       return;
     }
 
-    const task = await this.dispatcher.fail(taskId, error);
-    if (task === undefined || task.status !== 'failed') {
-      return;
-    }
-
-    this.messenger?.taskFailed(task, error);
+    this.nativeClient?.send(taskFailedEnvelope(outcome.task, error));
     await this.publish();
   }
 

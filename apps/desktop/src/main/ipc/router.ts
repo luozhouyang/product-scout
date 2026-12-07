@@ -294,15 +294,30 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     getDashboardSummary(services.dashboard),
   );
 
-  // Research handlers validate their own inputs and return contract-typed
-  // values, so they are attached directly rather than re-wrapped.
+  // Research services are contract-typed but still wrapped by `fromMap` so
+  // the router owns input/output validation and AppError → IPC error
+  // normalization (a raw handler would leak INTERNAL_ERROR for AppErrors).
   if (services.research !== undefined) {
     const research = services.research;
-    for (const [channel, handler] of Object.entries(research)) {
-      if (channel in handlers) {
-        handlers[channel as IpcChannel] = async (_event, input) => handler(input);
-      }
-    }
+    handlers['research.create'] = fromMap('research.create', (input) =>
+      research['research.create'](input),
+    );
+    handlers['research.list'] = fromMap('research.list', (input) =>
+      research['research.list'](input),
+    );
+    handlers['research.get'] = fromMap('research.get', (input) => research['research.get'](input));
+    handlers['research.start'] = fromMap('research.start', (input) =>
+      research['research.start'](input),
+    );
+    handlers['research.pause'] = fromMap('research.pause', (input) =>
+      research['research.pause'](input),
+    );
+    handlers['research.resume'] = fromMap('research.resume', (input) =>
+      research['research.resume'](input),
+    );
+    handlers['research.cancel'] = fromMap('research.cancel', (input) =>
+      research['research.cancel'](input),
+    );
   }
 
   return handlers;

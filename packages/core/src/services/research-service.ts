@@ -69,9 +69,10 @@ export class ResearchService {
     const limit = input.limit ?? 50;
     const offset = input.offset ?? 0;
 
-    // The repository is ordered by creation time; fetch enough rows to apply
-    // the optional status filter before slicing.
-    const rows = this.repository.listTasks(Math.max(limit + offset, limit));
+    // The repository does not expose a status-filtered query, so fetch the
+    // local history and filter *before* paginating. Filtering after slicing
+    // produced short/empty pages whenever many tasks shared other statuses.
+    const rows = this.repository.listTasks(100_000);
     const filtered =
       input.status === undefined ? rows : rows.filter((task) => task.status === input.status);
     return filtered.slice(offset, offset + limit);
