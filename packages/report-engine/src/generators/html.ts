@@ -46,6 +46,7 @@ ul { margin: 0 0 10px; padding-left: 22px; }
 li { margin: 0 0 4px; white-space: pre-wrap; }
 .generated, .muted { color: var(--muted); font-size: 12px; }
 .evidence { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.evidence.missing { color: #9b2c2c; }
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
@@ -103,6 +104,13 @@ export function generateHtmlReport(document: ReportDocument): string {
     if (section.evidenceIds.length > 0) {
       body.push(
         `<p class="evidence">证据：${section.evidenceIds
+          .map((id) => `<code>${escapeHtml(id)}</code>`)
+          .join(', ')}</p>`,
+      );
+    }
+    if (section.missingEvidenceIds.length > 0) {
+      body.push(
+        `<p class="evidence missing">缺少证据：${section.missingEvidenceIds
           .map((id) => `<code>${escapeHtml(id)}</code>`)
           .join(', ')}</p>`,
       );

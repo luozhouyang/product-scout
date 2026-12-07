@@ -117,4 +117,84 @@ describe('buildMarketEntryStrategy', () => {
     expect(competitionRisks[0]?.description).toBe('Established brands dominate the first page.');
     expect(strategy.risks.some((risk) => risk.category === 'data_gap')).toBe(true);
   });
+
+  it('rejects invalid entry inputs instead of inventing attributes', () => {
+    expect(() =>
+      buildMarketEntryStrategy({
+        ...baseInput,
+        opportunityId: '   ',
+      }),
+    ).toThrow(/opportunityId/);
+
+    expect(() =>
+      buildMarketEntryStrategy({
+        ...baseInput,
+        pricingStrategy: { targetPrice: -1, evidenceIds: ['e1'] },
+      }),
+    ).toThrow(/targetPrice/);
+
+    expect(() =>
+      buildMarketEntryStrategy({
+        ...baseInput,
+        pricingStrategy: { targetPrice: 20, evidenceIds: [] },
+      }),
+    ).toThrow(/evidenceIds/);
+
+    expect(() =>
+      buildMarketEntryStrategy({
+        ...baseInput,
+        risks: [
+          {
+            category: 'competition',
+            description: 'Risk',
+            severity: 'critical' as 'high',
+          },
+        ],
+      }),
+    ).toThrow(/severity/);
+
+    expect(() =>
+      buildMarketEntryStrategy({
+        ...baseInput,
+        actionPlan: [{ id: 'action-1', title: 'Launch', status: 'unknown' as 'pending' }],
+      }),
+    ).toThrow(/status/);
+  });
+
+  it('drops non-empty recommendations that have no evidence and surfaces the gap', () => {
+    const strategy = buildMarketEntryStrategy({
+      ...baseInput,
+      productConcepts: [
+        {
+          name: 'Compression cube',
+          description: 'A packing cube with compression',
+          differentiation: 'Saves carry-on space',
+          evidenceIds: [],
+        },
+      ],
+      listingStrategy: {
+        title: 'Compression travel cube',
+        keywords: ['travel', 'compression'],
+        evidenceIds: [],
+      },
+      marketingStrategy: {
+        channels: ['search'],
+        evidenceIds: [],
+      },
+    });
+
+    expect(strategy.productConcepts).toEqual([]);
+    expect(strategy.listingStrategy.titleTemplate).toBeUndefined();
+    expect(strategy.listingStrategy.keywords).toEqual([]);
+    expect(strategy.marketingStrategy.channels).toEqual([]);
+    expect(strategy.risks.some((risk) => risk.category === 'data_gap')).toBe(true);
+  });
+
+  it('marks a missing currency with XXX and a data gap instead of fabricating USD', () => {
+    const strategy = buildMarketEntryStrategy(baseInput);
+
+    expect(strategy.pricingStrategy.currency).toBe('XXX');
+    const dataGap = strategy.risks.find((risk) => risk.category === 'data_gap');
+    expect(dataGap?.description).toContain('币种');
+  });
 });

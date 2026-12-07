@@ -86,8 +86,10 @@ export interface ReportSection {
   content: string;
   /** Bullet lines (sources and risks), rendered as a list by rich formats. */
   list: string[];
-  /** Evidence ids supporting this section, in caller order. */
+  /** Evidence ids supporting this section that exist in the appendix. */
   evidenceIds: string[];
+  /** Referenced evidence ids with no matching appendix row. */
+  missingEvidenceIds: string[];
 }
 
 export const MISSING_SECTION_TEXT = '无可用数据';
@@ -159,10 +161,16 @@ function sectionList(document: ReportDocument, key: ReportSectionKey): string[] 
  * omitted, so a reader can tell "not analysed" apart from "analysed and empty".
  */
 export function buildReportSections(document: ReportDocument): ReportSection[] {
+  const knownEvidenceIds = new Set(
+    (document.evidence ?? []).map((entry) => entry.id.trim()).filter((id) => id.length > 0),
+  );
+
   return REPORT_SECTION_DEFINITIONS.map((definition) => {
     const content = sectionText(document, definition.key);
     const list = sectionList(document, definition.key);
-    const evidenceIds = uniqueNonBlank(document.sectionEvidence?.[definition.key]);
+    const requestedEvidenceIds = uniqueNonBlank(document.sectionEvidence?.[definition.key]);
+    const evidenceIds = requestedEvidenceIds.filter((id) => knownEvidenceIds.has(id));
+    const missingEvidenceIds = requestedEvidenceIds.filter((id) => !knownEvidenceIds.has(id));
 
     return {
       key: definition.key,
@@ -170,8 +178,19 @@ export function buildReportSections(document: ReportDocument): ReportSection[] {
       content: content.length > 0 ? content : list.length === 0 ? MISSING_SECTION_TEXT : '',
       list,
       evidenceIds,
+      missingEvidenceIds,
     };
   });
+}
+
+/** Evidence column text shared by CSV/XLSX, including the missing marker. */
+export function formatSectionEvidence(section: ReportSection): string {
+  const known = section.evidenceIds.join('; ');
+  const missing =
+    section.missingEvidenceIds.length === 0
+      ? ''
+      : `缺少证据：${section.missingEvidenceIds.join('; ')}`;
+  return [known, missing].filter((part) => part.length > 0).join('; ');
 }
 
 /** Formats one evidence row for the human-readable appendix. */

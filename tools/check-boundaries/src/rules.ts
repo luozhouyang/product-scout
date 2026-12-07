@@ -33,6 +33,8 @@ export const allowedWorkspaceEdges: Record<string, readonly string[]> = {
     'database',
     'agent-runtime',
     'mcp-server',
+    'report-engine',
+    'connectors',
   ],
   '@product-intelligence/extension': ['contracts', 'shared', 'ui', 'connector-sdk'],
 };

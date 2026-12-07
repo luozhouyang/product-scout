@@ -1,23 +1,48 @@
-import * as XLSX from 'xlsx';
+import { Workbook } from 'exceljs';
 
-import { buildReportSections, type ReportDocument } from '../templates/sections.ts';
+import {
+  buildReportSections,
+  formatSectionEvidence,
+  type ReportDocument,
+} from '../templates/sections.ts';
 import { sectionContentWithEvidence } from './markdown.ts';
 
 type Cell = string | number;
 
+/** Excel's hard cell text limit; longer values trigger a repair prompt. */
+export const MAX_XLSX_CELL_LENGTH = 32_767;
+
+function truncateCell(value: string): string {
+  if (value.length <= MAX_XLSX_CELL_LENGTH) {
+    return value;
+  }
+  return `${value.slice(0, MAX_XLSX_CELL_LENGTH - 1)}…`;
+}
+
 function cell(value: string | number | undefined): Cell {
-  return value ?? '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : '';
+  }
+  return truncateCell(value ?? '');
 }
 
 function addSheet(
-  workbook: XLSX.WorkBook,
+  workbook: Workbook,
   name: string,
   rows: readonly (readonly Cell[])[],
   widths: readonly number[],
 ): void {
-  const sheet = XLSX.utils.aoa_to_sheet(rows.map((row) => [...row]));
-  sheet['!cols'] = widths.map((width) => ({ wch: width }));
-  XLSX.utils.book_append_sheet(workbook, sheet, name);
+  const sheet = workbook.addWorksheet(name, {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  widths.forEach((width, index) => {
+    sheet.getColumn(index + 1).width = width;
+  });
+  for (const row of rows) {
+    sheet.addRow([...row]);
+  }
+  sheet.getRow(1).font = { bold: true };
 }
 
 /**
@@ -27,9 +52,20 @@ function addSheet(
  * format. The three analysis sheets required by the brief (Opportunities,
  * Profit Scenarios, Evidence) follow in a fixed order; empty tables still get
  * their header row so a reader knows the analysis ran and found nothing.
+ *
+ * Workbook metadata is pinned to the Unix epoch so identical input produces
+ * identical bytes. Strings longer than Excel's 32,767-character cell limit are
+ * truncated with an ellipsis instead of producing a file Excel must repair.
  */
-export function generateXlsxReport(document: ReportDocument): Buffer {
-  const workbook = XLSX.utils.book_new();
+export async function generateXlsxReport(document: ReportDocument): Promise<Buffer> {
+  const workbook = new Workbook();
+  const epoch = new Date(0);
+  workbook.creator = 'Product Intelligence';
+  workbook.lastModifiedBy = 'Product Intelligence';
+  workbook.title = document.title;
+  workbook.created = epoch;
+  workbook.modified = epoch;
+  workbook.lastPrinted = epoch;
 
   addSheet(
     workbook,
@@ -40,7 +76,7 @@ export function generateXlsxReport(document: ReportDocument): Buffer {
         section.key,
         section.heading,
         sectionContentWithEvidence(section, document),
-        section.evidenceIds.join('; '),
+        formatSectionEvidence(section),
       ]),
     ],
     [22, 20, 80, 24],
@@ -53,7 +89,7 @@ export function generateXlsxReport(document: ReportDocument): Buffer {
       ['ID', 'Name', 'Market', 'Score', 'Confidence', 'Description'],
       ...(document.opportunities ?? []).map((opportunity) => [
         cell(opportunity.id),
-        opportunity.name,
+        cell(opportunity.name),
         cell(opportunity.market),
         cell(opportunity.score),
         cell(opportunity.confidence),
@@ -70,7 +106,7 @@ export function generateXlsxReport(document: ReportDocument): Buffer {
       ['ID', 'Name', 'Currency', 'Selling Price', 'Quantity', 'Net Profit', 'Net Margin'],
       ...(document.profitScenarios ?? []).map((scenario) => [
         cell(scenario.id),
-        scenario.name,
+        cell(scenario.name),
         cell(scenario.currency),
         cell(scenario.sellingPrice),
         cell(scenario.quantity),
@@ -87,7 +123,7 @@ export function generateXlsxReport(document: ReportDocument): Buffer {
     [
       ['ID', 'Title', 'Type', 'URL', 'Observed At', 'Confidence', 'Summary'],
       ...(document.evidence ?? []).map((evidence) => [
-        evidence.id,
+        cell(evidence.id),
         cell(evidence.title),
         cell(evidence.sourceType),
         cell(evidence.sourceUrl),
@@ -99,9 +135,6 @@ export function generateXlsxReport(document: ReportDocument): Buffer {
     [24, 36, 16, 48, 26, 12, 56],
   );
 
-  return XLSX.write(workbook, {
-    type: 'buffer',
-    bookType: 'xlsx',
-    compression: true,
-  }) as Buffer;
+  const buffer = await workbook.xlsx.writeBuffer();
+  return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer as ArrayBuffer);
 }

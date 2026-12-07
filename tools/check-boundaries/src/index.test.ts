@@ -26,6 +26,17 @@ describe('checkBoundaries', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('accepts desktop -> report-engine for the report export service', () => {
+    const result = checkBoundaries([
+      {
+        name: '@product-intelligence/desktop',
+        dependencies: { '@product-intelligence/report-engine': 'workspace:*' },
+      },
+    ]);
+
+    expect(result.ok).toBe(true);
+  });
+
   it('rejects a forbidden edge with a non-workspace specifier', () => {
     const result = checkBoundaries([
       {

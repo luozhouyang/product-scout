@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
+import { basename, dirname, resolve, sep } from 'node:path';
 
-import type { ReportFormat, ResearchReport } from '@product-intelligence/contracts';
+import {
+  ResearchReportSchema,
+  type ReportFormat,
+  type ResearchReport,
+} from '@product-intelligence/contracts';
 import {
   generateCsvReport,
   generateHtmlReport,
@@ -109,13 +113,30 @@ async function writeAtomically(filePath: string, payload: string | Uint8Array): 
   const directory = dirname(filePath);
   await mkdir(directory, { recursive: true });
 
-  const temporary = join(directory, `.${basename(filePath)}.${randomUUID()}.tmp`);
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  const handle = await open(temporary, 'wx');
   try {
-    await writeFile(temporary, payload, { flag: 'wx' });
+    await handle.writeFile(payload);
+    // Flush file data before the rename makes it visible.
+    await handle.sync();
+    await handle.close();
     await rename(temporary, filePath);
   } catch (error) {
+    await handle.close().catch(() => undefined);
     await unlink(temporary).catch(() => undefined);
     throw error;
+  }
+
+  // Persist the directory entry too; not all platforms support directory fsync.
+  try {
+    const directoryHandle = await open(directory, 'r');
+    try {
+      await directoryHandle.sync();
+    } finally {
+      await directoryHandle.close();
+    }
+  } catch {
+    // Best-effort: Windows rejects opening directories this way.
   }
 }
 
@@ -126,7 +147,11 @@ export class ReportService {
   private readonly pdfRenderer: PdfRenderer | undefined;
 
   constructor(options: ReportServiceOptions) {
-    this.reportsDir = resolve(options.reportsDir);
+    const reportsDir = options.reportsDir.trim();
+    if (reportsDir.length === 0) {
+      throw new ReportServiceError('invalid_input', 'reportsDir must be a non-empty path');
+    }
+    this.reportsDir = resolve(reportsDir);
     this.now = options.now ?? (() => new Date());
     this.createId = options.createId ?? newId;
     this.pdfRenderer = options.pdfRenderer;
@@ -144,13 +169,32 @@ export class ReportService {
     if (data.title.trim().length === 0) {
       throw new ReportServiceError('invalid_input', 'report title must be a non-empty string');
     }
+    const extension = EXTENSIONS[format];
+    if (extension === undefined) {
+      throw new ReportServiceError('invalid_input', `unsupported report format: ${String(format)}`);
+    }
 
     const generatedAt = this.now();
     const reportId = safeId(this.createId());
-    const fileName = `${timestamp(generatedAt)}-${reportId}.${EXTENSIONS[format]}`;
-    const filePath = resolve(this.reportsDir, fileName);
+    const fileName = `${timestamp(generatedAt)}-${reportId}.${extension}`;
 
-    if (basename(filePath) !== fileName || !isInside(this.reportsDir, filePath)) {
+    let reportsRoot: string;
+    try {
+      await mkdir(this.reportsDir, { recursive: true });
+      reportsRoot = await realpath(this.reportsDir);
+    } catch (error) {
+      throw new ReportServiceError('write_failed', 'failed to prepare the reports directory', {
+        cause: error,
+      });
+    }
+
+    const filePath = resolve(this.reportsDir, fileName);
+    const containingDirectory = await realpath(dirname(filePath)).catch(() => undefined);
+    if (
+      basename(filePath) !== fileName ||
+      containingDirectory === undefined ||
+      !isInside(reportsRoot, containingDirectory)
+    ) {
       throw new ReportServiceError('unsafe_path', `refusing to write outside reports: ${fileName}`);
     }
 
@@ -163,7 +207,7 @@ export class ReportService {
         payload = generateCsvReport(data);
         break;
       case 'xlsx':
-        payload = generateXlsxReport(data);
+        payload = await generateXlsxReport(data);
         break;
       case 'pdf': {
         if (this.pdfRenderer === undefined) {
@@ -189,12 +233,14 @@ export class ReportService {
       });
     }
 
-    const evidenceIds = uniqueNonBlank([
-      ...(data.evidenceIds ?? []),
-      ...(data.evidence ?? []).map((entry) => entry.id),
-    ]);
+    const appendixIds = uniqueNonBlank((data.evidence ?? []).map((entry) => entry.id));
+    const requestedEvidenceIds = uniqueNonBlank([...(data.evidenceIds ?? []), ...appendixIds]);
+    const evidenceIds =
+      data.evidence === undefined
+        ? requestedEvidenceIds
+        : requestedEvidenceIds.filter((id) => appendixIds.includes(id));
 
-    return {
+    return ResearchReportSchema.parse({
       id: reportId,
       taskId,
       opportunityIds: uniqueNonBlank(data.opportunityIds),
@@ -202,7 +248,7 @@ export class ReportService {
       filePath,
       generatedAt: generatedAt.toISOString(),
       evidenceIds,
-    };
+    });
   }
 }
 

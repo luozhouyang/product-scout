@@ -1,5 +1,5 @@
+import { Workbook } from 'exceljs';
 import { describe, expect, it } from 'vitest';
-import * as XLSX from 'xlsx';
 
 import { generateCsvReport } from './generators/csv.ts';
 import { generateHtmlReport } from './generators/html.ts';
@@ -10,6 +10,26 @@ import {
   buildReportSections,
   type ReportDocument,
 } from './templates/sections.ts';
+
+async function readWorkbook(buffer: Buffer): Promise<Workbook> {
+  const workbook = new Workbook();
+  await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  return workbook;
+}
+
+function sheetRows(workbook: Workbook, name: string): unknown[][] {
+  const sheet = workbook.getWorksheet(name);
+  if (sheet === undefined) {
+    throw new Error(`worksheet not found: ${name}`);
+  }
+
+  const rows: unknown[][] = [];
+  sheet.eachRow((row) => {
+    const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+    rows.push(values);
+  });
+  return rows;
+}
 
 const document: ReportDocument = {
   title: 'Opportunity Report',
@@ -110,6 +130,18 @@ describe('generateMarkdownReport', () => {
     expect(first).toBe(second);
     expect(first).toContain('无可用数据');
   });
+
+  it('neutralizes raw HTML in user-supplied text', () => {
+    const markdown = generateMarkdownReport({
+      title: '<script>alert(1)</script>',
+      executiveSummary: '<img src=x onerror=alert(1)>',
+    });
+
+    expect(markdown).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(markdown).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(markdown).not.toContain('<script>alert(1)</script>');
+    expect(markdown).not.toContain('<img src=x');
+  });
 });
 
 describe('buildReportSections', () => {
@@ -138,6 +170,22 @@ describe('buildReportSections', () => {
     const ids = sections.flatMap((section) => section.evidenceIds);
 
     expect(ids).toEqual(['ev-1', 'ev-2']);
+  });
+
+  it('separates unknown evidence references and renders a missing marker', () => {
+    const dangling: ReportDocument = {
+      ...document,
+      sectionEvidence: { executiveSummary: ['ev-1', 'ev-9'] },
+    };
+    const section = buildReportSections(dangling).find(
+      (candidate) => candidate.key === 'executiveSummary',
+    );
+
+    expect(section?.evidenceIds).toEqual(['ev-1']);
+    expect(section?.missingEvidenceIds).toEqual(['ev-9']);
+    expect(generateMarkdownReport(dangling)).toContain('缺少证据：`ev-9`');
+    expect(generateHtmlReport(dangling)).toContain('缺少证据：<code>ev-9</code>');
+    expect(generateCsvReport(dangling)).toContain('缺少证据：ev-9');
   });
 });
 
@@ -191,34 +239,42 @@ describe('generateCsvReport', () => {
   it('is deterministic', () => {
     expect(generateCsvReport(document)).toBe(generateCsvReport(document));
   });
+
+  it('neutralizes spreadsheet formula prefixes', () => {
+    const hyperlink = generateCsvReport({
+      title: 'Formula',
+      risks: ['=HYPERLINK("http://evil.example")'],
+    });
+    expect(hyperlink).toContain("'=HYPERLINK");
+
+    for (const formula of ['+SUM(A1:A2)', '-1+1', '@cmd|calc']) {
+      const csv = generateCsvReport({ title: 'Formula', risks: [formula] });
+      expect(csv).toContain(`'${formula}`);
+      expect(csv).not.toMatch(/,=/);
+    }
+  });
 });
 
 describe('generateXlsxReport', () => {
-  it('writes the required sheets with deterministic rows', () => {
-    const buffer = generateXlsxReport(document);
+  it('writes the required sheets with deterministic rows', async () => {
+    const buffer = await generateXlsxReport(document);
     expect(buffer.subarray(0, 2).toString('latin1')).toBe('PK');
 
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
-    expect(workbook.SheetNames).toEqual([
+    const workbook = await readWorkbook(buffer);
+    expect(workbook.worksheets.map((worksheet) => worksheet.name)).toEqual([
       'Summary',
       'Opportunities',
       'Profit Scenarios',
       'Evidence',
     ]);
 
-    const summary = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['Summary']!, {
-      header: 1,
-      blankrows: false,
-    });
+    const summary = sheetRows(workbook, 'Summary');
     expect(summary[0]).toEqual(['Section', 'Heading', 'Content', 'Evidence']);
     expect(summary.slice(1).map((row) => row[1])).toEqual(
       REPORT_SECTION_DEFINITIONS.map((definition) => definition.heading),
     );
 
-    const opportunities = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['Opportunities']!, {
-      header: 1,
-      blankrows: false,
-    });
+    const opportunities = sheetRows(workbook, 'Opportunities');
     expect(opportunities[0]).toEqual([
       'ID',
       'Name',
@@ -236,10 +292,7 @@ describe('generateXlsxReport', () => {
       'Packing cube with compression',
     ]);
 
-    const evidence = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['Evidence']!, {
-      header: 1,
-      blankrows: false,
-    });
+    const evidence = sheetRows(workbook, 'Evidence');
     expect(evidence[0]).toEqual([
       'ID',
       'Title',
@@ -250,5 +303,24 @@ describe('generateXlsxReport', () => {
       'Summary',
     ]);
     expect(evidence.slice(1).map((row) => row[0])).toEqual(['ev-1', 'ev-2']);
+  });
+
+  it('produces identical bytes for identical input', async () => {
+    const first = await generateXlsxReport(document);
+    const second = await generateXlsxReport(document);
+
+    expect(first.equals(second)).toBe(true);
+  });
+
+  it('clamps strings to the Excel cell limit', async () => {
+    const buffer = await generateXlsxReport({
+      title: 'Long cell',
+      opportunities: [{ name: 'Long opportunity', description: 'x'.repeat(40_000) }],
+    });
+    const workbook = await readWorkbook(buffer);
+    const description = sheetRows(workbook, 'Opportunities')[1]?.[5];
+
+    expect(String(description)).toHaveLength(32_767);
+    expect(String(description).endsWith('…')).toBe(true);
   });
 });

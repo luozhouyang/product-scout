@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -129,6 +129,42 @@ describe('ReportService', () => {
       code: 'invalid_input',
     } satisfies Partial<ReportServiceError>);
     expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('rejects an empty reports directory', () => {
+    expect(() => new ReportService({ reportsDir: '   ' })).toThrow(ReportServiceError);
+  });
+
+  it('filters evidence ids that are missing from the appendix', async () => {
+    const service = new ReportService({
+      reportsDir: directory,
+      now: () => new Date('2026-12-07T00:00:00.000Z'),
+      createId: () => 'report-5',
+    });
+
+    const report = await service.export('markdown', {
+      ...data,
+      evidenceIds: ['ev-1', 'ev-9'],
+      evidence: [{ id: 'ev-1', title: 'Observed listing' }],
+    });
+
+    expect(report.evidenceIds).toEqual(['ev-1']);
+  });
+
+  it('cleans up the temporary file when the final rename fails', async () => {
+    const service = new ReportService({
+      reportsDir: directory,
+      now: () => new Date('2026-12-07T00:00:00.000Z'),
+      createId: () => 'report-6',
+    });
+    const conflictingTarget = join(directory, '2026-12-07T00-00-00-000Z-report-6.md');
+    await mkdir(conflictingTarget);
+
+    await expect(service.export('markdown', data)).rejects.toMatchObject({
+      code: 'write_failed',
+    } satisfies Partial<ReportServiceError>);
+
+    expect(await readdir(directory)).toEqual(['2026-12-07T00-00-00-000Z-report-6.md']);
   });
 
   it('exports through the functional wrapper', async () => {
