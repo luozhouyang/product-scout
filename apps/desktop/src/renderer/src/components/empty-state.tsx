@@ -25,7 +25,7 @@ export function EmptyState({ title, description, icon: Icon, action, className }
       {Icon === undefined ? null : (
         <Icon aria-hidden="true" className="size-6 text-muted-foreground" />
       )}
-      <p className="text-sm font-medium text-foreground">{title}</p>
+      <h2 className="text-sm font-medium text-foreground">{title}</h2>
       {description === undefined ? null : (
         <p className="max-w-sm text-sm leading-6 text-muted-foreground">{description}</p>
       )}

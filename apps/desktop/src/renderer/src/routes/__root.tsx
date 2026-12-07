@@ -15,14 +15,15 @@ import { applyTheme, cycleTheme, resolveTheme, useTheme } from '../stores/ui-sto
 function ThemeToggle() {
   const theme = useTheme();
   const resolved = resolveTheme(theme);
+  const next = resolved === 'dark' ? 'light' : 'dark';
   const Icon = theme === 'system' ? Monitor : resolved === 'dark' ? Moon : Sun;
 
   return (
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={`Switch theme (currently ${theme})`}
-      title={`Theme: ${theme}`}
+      aria-label={`Switch to ${next} theme`}
+      title={`Theme: ${theme} (click for ${next})`}
       onClick={cycleTheme}
     >
       <Icon aria-hidden="true" />
@@ -77,7 +78,7 @@ export function RootLayout({ path, children }: RootLayoutProps) {
               <ThemeToggle />
             </div>
           </header>
-          <main className="flex min-h-0 flex-1 flex-col">{children}</main>
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>

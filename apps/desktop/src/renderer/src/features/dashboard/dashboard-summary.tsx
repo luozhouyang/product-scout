@@ -70,7 +70,9 @@ function SummaryCard({ title, description, icon: Icon, children }: SummaryCardPr
           <span className="flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground">
             <Icon aria-hidden="true" className="size-4" />
           </span>
-          <CardTitle>{title}</CardTitle>
+          <CardTitle role="heading" aria-level={2}>
+            {title}
+          </CardTitle>
         </div>
         <CardDescription>{description}</CardDescription>
       </CardHeader>
@@ -152,7 +154,7 @@ function CollectionStatus({ status }: { status: DashboardCollectionStatus | unde
   return (
     <div className="flex flex-col gap-1">
       <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <span aria-hidden="true" className="size-2 rounded-full bg-emerald-500" />
+        <span aria-hidden="true" className="size-2 rounded-full bg-success" />
         Collector connected
       </p>
       {status.pendingTasks > 0 ? (
@@ -166,6 +168,7 @@ function CollectionStatus({ status }: { status: DashboardCollectionStatus | unde
 export function DashboardSummary({ summary }: DashboardSummaryProps) {
   const newOpportunities = summary.newOpportunities ?? summary.topOpportunities ?? [];
   const warnings = summary.warnings ?? [];
+  const hasNewOpportunities = summary.newOpportunities !== undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -177,8 +180,8 @@ export function DashboardSummary({ summary }: DashboardSummaryProps) {
           </AlertTitle>
           <AlertDescription>
             <ul className="flex list-disc flex-col gap-1 pl-4">
-              {warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+              {warnings.map((warning, index) => (
+                <li key={`${index}:${warning}`}>{warning}</li>
               ))}
             </ul>
           </AlertDescription>
@@ -195,8 +198,12 @@ export function DashboardSummary({ summary }: DashboardSummaryProps) {
         </SummaryCard>
 
         <SummaryCard
-          title="Newly discovered opportunities"
-          description="Products surfaced by the discovery pipeline."
+          title={hasNewOpportunities ? 'Newly discovered opportunities' : 'Top opportunities'}
+          description={
+            hasNewOpportunities
+              ? 'Products surfaced by the discovery pipeline.'
+              : 'The highest-ranked opportunities from the latest analysis.'
+          }
           icon={Compass}
         >
           <OpportunityList items={newOpportunities} emptyMessage="No opportunities yet" />

@@ -76,7 +76,12 @@ export function useHashPath(): string {
 
   useEffect(() => {
     if (window.location.hash === '') {
-      window.history.replaceState(null, '', `#${DEFAULT_PATH}`);
+      try {
+        window.history.replaceState(null, '', `#${DEFAULT_PATH}`);
+      } catch {
+        // Some sandboxed/`file://` contexts reject replaceState; navigation
+        // still works because the state below already defaults to the dashboard.
+      }
     }
     const onChange = () => {
       setPath(currentHashPath());
@@ -91,9 +96,13 @@ export function useHashPath(): string {
   return path;
 }
 
+export function resolveRoute(path: string): ComponentType {
+  return ROUTES[path] ?? NotFoundPage;
+}
+
 export function Router() {
   const path = useHashPath();
-  const Page = ROUTES[path] ?? NotFoundPage;
+  const Page = resolveRoute(path);
 
   return (
     <RootLayout path={path}>

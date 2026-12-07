@@ -1,1 +1,9 @@
 @import '@product-intelligence/ui/globals.css';
+
+:root {
+  --success: var(--chart-2);
+}
+
+@theme inline {
+  --color-success: var(--success);
+}

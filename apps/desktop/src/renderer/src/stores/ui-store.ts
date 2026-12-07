@@ -87,10 +87,9 @@ export function setTheme(theme: ThemePreference): void {
   emit();
 }
 
-/** Cycle light → dark → system, useful for a single keyboard-friendly toggle. */
+/** Toggle to the opposite resolved scheme so the first click is always visible. */
 export function cycleTheme(): void {
-  const next: ThemePreference =
-    state.theme === 'light' ? 'dark' : state.theme === 'dark' ? 'system' : 'light';
+  const next: ThemePreference = resolveTheme(state.theme) === 'dark' ? 'light' : 'dark';
   setTheme(next);
 }
 

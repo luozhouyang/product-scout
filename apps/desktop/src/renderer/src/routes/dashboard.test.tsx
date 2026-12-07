@@ -60,6 +60,29 @@ describe('DashboardPage', () => {
     expect(screen.getByText('No profitable opportunities yet')).toBeInTheDocument();
     expect(screen.getByText('Collector disconnected')).toBeInTheDocument();
     expect(screen.queryByText('0')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Recent research tasks' }),
+    ).toBeInTheDocument();
+  });
+
+  it('never renders non-zero IPC counts as inferred metrics', () => {
+    mockSummary({
+      ...emptySummary,
+      counts: { ...emptySummary.counts, listings: 987654, opportunities: 987655 },
+    });
+    render(<DashboardPage />);
+
+    expect(screen.queryByText('987654')).not.toBeInTheDocument();
+    expect(screen.queryByText('987655')).not.toBeInTheDocument();
+  });
+
+  it('labels ranked top opportunities honestly when discovery data is absent', () => {
+    const { newOpportunities: _newOpportunities, ...withoutNewOpportunities } = emptySummary;
+    mockSummary(withoutNewOpportunities);
+    render(<DashboardPage />);
+
+    expect(screen.getByText('Top opportunities')).toBeInTheDocument();
+    expect(screen.queryByText('Newly discovered opportunities')).not.toBeInTheDocument();
   });
 
   it('shows a loading state without rendering counts', () => {
@@ -82,6 +105,16 @@ describe('DashboardPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('No recent research')).toBeInTheDocument();
     expect(screen.getByText('Collector status unavailable')).toBeInTheDocument();
+  });
+
+  it('renders the generic error branch for non-NOT_IMPLEMENTED failures', () => {
+    mockSummary(undefined, {
+      error: { code: 'INTERNAL_ERROR', message: 'Capture pipeline exploded.' },
+    });
+    render(<DashboardPage />);
+
+    expect(screen.getByText('Could not load dashboard')).toBeInTheDocument();
+    expect(screen.getByText('Capture pipeline exploded.')).toBeInTheDocument();
   });
 
   it('keeps warnings visible but never invents data', () => {
