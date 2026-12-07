@@ -13,6 +13,15 @@ describe('extractReviewThemes', () => {
     ).toEqual([]);
   });
 
+  it('drops themes whose reviews carry no evidence id', () => {
+    expect(
+      extractReviewThemes([
+        { content: 'fabric pilling after washing' },
+        { content: 'fabric pilling again' },
+      ]),
+    ).toEqual([]);
+  });
+
   it('groups a recurring complaint into an evidence-backed negative theme', () => {
     const themes = extractReviewThemes(
       [
@@ -59,7 +68,7 @@ describe('extractReviewThemes', () => {
     );
   });
 
-  it('derives sentiment from ratings and merges singular and plural wording', () => {
+  it('derives sentiment from ratings', () => {
     const themes = extractReviewThemes(
       [
         { id: 'r1', evidenceId: 'e1', rating: 5, content: 'Perfect gift, the colors pop.' },
@@ -74,7 +83,23 @@ describe('extractReviewThemes', () => {
       count: 2,
       evidenceIds: ['e1', 'e2'],
     });
-    expect(themes.some((theme) => theme.theme === 'colors')).toBe(false);
+  });
+
+  it('merges singular and plural wording before counting', () => {
+    const themes = extractReviewThemes(
+      [
+        { id: 'r1', evidenceId: 'e1', rating: 5, content: 'colors pop' },
+        { id: 'r2', evidenceId: 'e2', rating: 5, content: 'color pop' },
+      ],
+      { minCount: 2 },
+    );
+
+    expect(themes).toContainEqual({
+      theme: 'color pop',
+      sentiment: 'positive',
+      count: 2,
+      evidenceIds: ['e1', 'e2'],
+    });
   });
 
   it('marks a theme with both praise and complaints as mixed', () => {
@@ -94,10 +119,36 @@ describe('extractReviewThemes', () => {
     });
   });
 
-  it('falls back to review ids for evidence and caps output deterministically', () => {
+  it('applies negation instead of turning a complaint into a positive theme', () => {
     const themes = extractReviewThemes(
       [
-        { id: 'r1', rating: 1, content: 'fabric pilling after washing' },
+        { id: 'r1', evidenceId: 'e1', content: 'not great fabric quality' },
+        { id: 'r2', evidenceId: 'e2', content: 'not great fabric quality at all' },
+      ],
+      { minCount: 2 },
+    );
+
+    expect(themes.find((theme) => theme.theme === 'fabric quality')?.sentiment).toBe('negative');
+    expect(themes.some((theme) => theme.sentiment === 'positive')).toBe(false);
+  });
+
+  it('never builds a bigram by splicing out a negation', () => {
+    const themes = extractReviewThemes(
+      [
+        { id: 'r1', evidenceId: 'e1', rating: 1, content: 'not worth the money' },
+        { id: 'r2', evidenceId: 'e2', rating: 1, content: 'not worth the money at all' },
+      ],
+      { minCount: 2 },
+    );
+
+    expect(themes.map((theme) => theme.theme)).not.toContain('worth money');
+    expect(themes.every((theme) => theme.sentiment === 'negative')).toBe(true);
+  });
+
+  it('falls back to review ids for evidence, including empty evidence ids', () => {
+    const themes = extractReviewThemes(
+      [
+        { id: 'r1', evidenceId: '', rating: 1, content: 'fabric pilling after washing' },
         { id: 'r2', rating: 1, content: 'fabric pilling again' },
         { id: 'r3', rating: 5, content: 'beautiful packaging' },
         { id: 'r4', rating: 5, content: 'beautiful packaging again' },
@@ -107,7 +158,18 @@ describe('extractReviewThemes', () => {
     );
 
     expect(themes).toHaveLength(1);
-    expect(themes[0]?.evidenceIds[0]).toBe('r1');
     expect(themes[0]?.theme).toBe('fabric pilling');
+    expect(themes[0]?.evidenceIds).toEqual(['r1', 'r2', 'r5']);
+  });
+
+  it('is deterministic', () => {
+    const reviews = [
+      { id: 'r1', evidenceId: 'e1', rating: 1, content: 'thin material broke quickly' },
+      { id: 'r2', evidenceId: 'e2', rating: 2, content: 'thin material ripped quickly' },
+    ];
+
+    expect(extractReviewThemes(reviews, { minCount: 2 })).toEqual(
+      extractReviewThemes(reviews, { minCount: 2 }),
+    );
   });
 });

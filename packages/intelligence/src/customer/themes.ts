@@ -200,7 +200,7 @@ const POSITIVE_WORDS = new Set([
   'sturdy',
   'warm',
   'well',
-  'works',
+  'work',
 ]);
 
 const NEGATIVE_WORDS = new Set([
@@ -240,6 +240,33 @@ const NEGATIVE_WORDS = new Set([
   'wrong',
 ]);
 
+const NEGATORS = new Set([
+  'barely',
+  'cannot',
+  'cant',
+  'couldnt',
+  'didnt',
+  'doesnt',
+  'dont',
+  'hardly',
+  'hasnt',
+  'havent',
+  'isnt',
+  'never',
+  'none',
+  'not',
+  'nothing',
+  'shouldnt',
+  'wasnt',
+  'werent',
+  'without',
+  'wont',
+  'wouldnt',
+]);
+
+/** How many following tokens a negator can flip. */
+const NEGATION_WINDOW = 3;
+
 const PLURAL_EXCEPTIONS = new Set([
   'jeans',
   'leggings',
@@ -276,7 +303,7 @@ function normalizeWord(word: string): string {
   return word;
 }
 
-function tokenize(text: string, stopwords: ReadonlySet<string>): string[][] {
+function tokenizeWords(text: string): string[][] {
   return text
     .toLowerCase()
     .normalize('NFKC')
@@ -285,14 +312,49 @@ function tokenize(text: string, stopwords: ReadonlySet<string>): string[][] {
       sentence
         .replace(/['’]/g, '')
         .split(/[^\p{L}\p{N}]+/u)
-        .filter((token) => {
-          if (token.length < 3 || !/\p{L}/u.test(token)) {
-            return false;
-          }
-          return !stopwords.has(normalizeWord(token));
-        })
+        .filter((token) => token.length >= 3 && /\p{L}/u.test(token))
         .map(normalizeWord),
     );
+}
+
+/**
+ * Lexicon sentiment with a short negation window. Used only when a review has
+ * no rating; "not great" therefore scores negative rather than positive.
+ */
+function textSentiment(content: string): Exclude<ReviewSentiment, 'mixed'> {
+  let score = 0;
+
+  for (const sentence of tokenizeWords(content)) {
+    let negationsLeft = 0;
+    for (const word of sentence) {
+      if (NEGATORS.has(word)) {
+        negationsLeft = NEGATION_WINDOW;
+        continue;
+      }
+
+      let polarity = 0;
+      if (POSITIVE_WORDS.has(word)) {
+        polarity = 1;
+      } else if (NEGATIVE_WORDS.has(word)) {
+        polarity = -1;
+      }
+
+      if (polarity !== 0) {
+        score += negationsLeft > 0 ? -polarity : polarity;
+      }
+      if (negationsLeft > 0) {
+        negationsLeft -= 1;
+      }
+    }
+  }
+
+  if (score > 0) {
+    return 'positive';
+  }
+  if (score < 0) {
+    return 'negative';
+  }
+  return 'neutral';
 }
 
 function reviewSentiment(review: ReviewInput): Exclude<ReviewSentiment, 'mixed'> {
@@ -307,23 +369,12 @@ function reviewSentiment(review: ReviewInput): Exclude<ReviewSentiment, 'mixed'>
     return 'neutral';
   }
 
-  const words = new Set(tokenize(review.content, new Set()).flat());
-  let score = 0;
-  for (const word of words) {
-    if (POSITIVE_WORDS.has(word)) {
-      score += 1;
-    }
-    if (NEGATIVE_WORDS.has(word)) {
-      score -= 1;
-    }
-  }
-  if (score > 0) {
-    return 'positive';
-  }
-  if (score < 0) {
-    return 'negative';
-  }
-  return 'neutral';
+  return textSentiment(review.content);
+}
+
+function evidenceIdFor(review: ReviewInput): string | undefined {
+  const evidenceId = (review.evidenceId ?? '').trim() || (review.id ?? '').trim();
+  return evidenceId.length > 0 ? evidenceId : undefined;
 }
 
 function addCandidate(
@@ -398,7 +449,7 @@ export function extractReviewThemes(
     return [];
   }
 
-  const stopwords = new Set(DEFAULT_STOPWORDS);
+  const stopwords = new Set([...DEFAULT_STOPWORDS, ...NEGATORS]);
   for (const extra of options.stopwords ?? []) {
     const normalized = extra.trim().toLowerCase();
     if (normalized.length > 0) {
@@ -406,24 +457,41 @@ export function extractReviewThemes(
     }
   }
 
+  // A review without any evidence id cannot ground a theme; drop it up front so
+  // counts, evidence and the minimum-frequency threshold all describe the same
+  // grounded review set.
+  const grounded = reviews
+    .map((review) => ({ review, evidenceId: evidenceIdFor(review) }))
+    .filter((entry): entry is { review: ReviewInput; evidenceId: string } => {
+      return entry.evidenceId !== undefined;
+    });
+  if (grounded.length === 0) {
+    return [];
+  }
+
   const candidates = new Map<string, Candidate>();
   const sentiments: Exclude<ReviewSentiment, 'mixed'>[] = [];
 
-  reviews.forEach((review, reviewIndex) => {
+  grounded.forEach(({ review }, reviewIndex) => {
     sentiments.push(reviewSentiment(review));
     const documentUnigrams = new Set<string>();
     const documentBigrams = new Set<string>();
 
-    for (const sentence of tokenize(review.content, stopwords)) {
-      for (const token of sentence) {
-        documentUnigrams.add(token);
+    for (const sentence of tokenizeWords(review.content)) {
+      for (const word of sentence) {
+        if (!stopwords.has(word)) {
+          documentUnigrams.add(word);
+        }
       }
+      // Bigrams only join words that were adjacent before stopword removal, so a
+      // removed negation ("not worth the money") can never be spliced away.
       for (let index = 0; index + 1 < sentence.length; index += 1) {
         const first = sentence[index];
         const second = sentence[index + 1];
-        if (first !== undefined && second !== undefined) {
-          documentBigrams.add(`${first} ${second}`);
+        if (!first || !second || stopwords.has(first) || stopwords.has(second)) {
+          continue;
         }
+        documentBigrams.add(`${first} ${second}`);
       }
     }
 
@@ -466,25 +534,30 @@ export function extractReviewThemes(
     return left.text < right.text ? -1 : left.text > right.text ? 1 : 0;
   });
 
-  return qualified.slice(0, maxThemes).map((candidate) => {
+  const themes: ReviewTheme[] = [];
+  for (const candidate of qualified) {
+    if (themes.length >= maxThemes) {
+      break;
+    }
     const indexes = [...candidate.reviewIndexes].sort((left, right) => left - right);
     const evidenceIds = new Set<string>();
     for (const index of indexes) {
-      const review = reviews[index];
-      if (!review) {
-        continue;
-      }
-      const evidenceId = review.evidenceId ?? review.id;
-      if (typeof evidenceId === 'string' && evidenceId.trim().length > 0) {
-        evidenceIds.add(evidenceId.trim());
+      const evidenceId = grounded[index]?.evidenceId;
+      if (evidenceId) {
+        evidenceIds.add(evidenceId);
       }
     }
+    if (evidenceIds.size === 0) {
+      continue;
+    }
 
-    return {
+    themes.push({
       theme: candidate.text,
       sentiment: mergeSentiments(indexes.map((index) => sentiments[index] ?? 'neutral')),
       count: candidate.reviewIndexes.size,
       evidenceIds: [...evidenceIds].sort(),
-    };
-  });
+    });
+  }
+
+  return themes;
 }

@@ -8,7 +8,11 @@
  * from attention/scenario evidence.
  */
 
+import type { CustomerSegment } from '@product-intelligence/contracts';
+
 import type { ReviewTheme } from './themes.ts';
+
+export type { CustomerSegment } from '@product-intelligence/contracts';
 
 export interface CountrySignal {
   country: string;
@@ -38,33 +42,26 @@ export interface CustomerAnalysisInput {
   countrySignals: readonly CountrySignal[];
   reviewThemes: readonly ReviewTheme[];
   keywordSignals: readonly KeywordSignal[];
-  /** Convenience union of the evidence used by the caller; signals remain authoritative. */
+  /**
+   * Optional convenience union supplied by the caller. Signal-level evidence is
+   * authoritative: this list never gates or pads the emitted evidence ids.
+   */
   evidenceIds: readonly string[];
   priceSignals?: readonly PriceSignal[];
   maxCountries?: number;
   maxItems?: number;
 }
 
-/** §11.2 customer segment. Deliberately has no age/income/gender fields. */
-export interface CustomerSegment {
-  id: string;
-  name: string;
-  targetCountries: string[];
-  interests: string[];
-  purchaseScenarios: string[];
-  purchaseMotivations: string[];
-  painPoints: string[];
-  priceSensitivity: PriceSensitivity | 'unknown';
-  evidenceIds: string[];
-  confidence: number;
-}
-
 export type CustomerAnalysisWarningCode =
   | 'country-signals-missing'
+  | 'country-signals-malformed'
   | 'country-signals-without-evidence'
   | 'review-themes-missing'
+  | 'review-themes-malformed'
   | 'review-themes-without-evidence'
+  | 'keyword-signals-malformed'
   | 'keyword-signals-without-evidence'
+  | 'price-signals-malformed'
   | 'price-signals-without-evidence'
   | 'price-signals-inconclusive'
   | 'no-evidence-backed-segment';
@@ -79,31 +76,67 @@ export interface CustomerAnalysisResult {
   warnings: CustomerAnalysisWarning[];
 }
 
+type LabelSource = 'country' | 'theme' | 'keyword' | 'price';
+
 interface RankedLabel {
   label: string;
   count: number;
   evidenceIds: Set<string>;
+  source: LabelSource;
 }
 
-interface UsableCountry {
-  country: string;
-  count: number;
-  evidenceIds: Set<string>;
+interface UsableCountry extends RankedLabel {
+  source: 'country';
 }
 
 interface UsableTheme extends RankedLabel {
+  source: 'theme';
   sentiment: ReviewTheme['sentiment'];
 }
 
 interface UsableKeyword extends RankedLabel {
+  source: 'keyword';
   kind: KeywordSignalKind;
 }
 
-interface UsablePrice {
+interface UsablePrice extends RankedLabel {
+  source: 'price';
   value: PriceSensitivity;
-  count: number;
-  evidenceIds: Set<string>;
 }
+
+interface Collection<T> {
+  items: T[];
+  malformed: number;
+  unsourced: number;
+}
+
+const KEYWORD_KINDS: readonly KeywordSignalKind[] = [
+  'interest',
+  'scenario',
+  'motivation',
+  'pain_point',
+];
+
+const SENTIMENTS: readonly ReviewTheme['sentiment'][] = [
+  'positive',
+  'negative',
+  'neutral',
+  'mixed',
+];
+
+const PLACEHOLDER_COUNTRIES = new Set([
+  'all',
+  'any',
+  'global',
+  'international',
+  'n/a',
+  'na',
+  'none',
+  'other',
+  'unknown',
+  'world',
+  'worldwide',
+]);
 
 function isPositiveCount(value: number): boolean {
   return Number.isFinite(value) && value > 0;
@@ -124,6 +157,10 @@ function normalizeCountry(country: string): string {
   return trimmed.length === 2 ? trimmed.toUpperCase() : trimmed;
 }
 
+function isPlaceholderCountry(country: string): boolean {
+  return country.length === 0 || PLACEHOLDER_COUNTRIES.has(country.toLowerCase());
+}
+
 function normalizeLabel(label: string): string {
   return label.trim().replace(/\s+/g, ' ');
 }
@@ -139,15 +176,27 @@ function positiveLimit(value: number | undefined, fallback: number): number {
   return Math.max(0, Math.floor(value));
 }
 
-function collectCountries(signals: readonly CountrySignal[]): UsableCountry[] {
+function isKeywordKind(value: string | undefined): value is KeywordSignalKind {
+  return value !== undefined && (KEYWORD_KINDS as readonly string[]).includes(value);
+}
+
+function isSentiment(value: string): value is ReviewTheme['sentiment'] {
+  return (SENTIMENTS as readonly string[]).includes(value);
+}
+
+function collectCountries(signals: readonly CountrySignal[]): Collection<UsableCountry> {
+  const result: Collection<UsableCountry> = { items: [], malformed: 0, unsourced: 0 };
   const byCountry = new Map<string, UsableCountry>();
+
   for (const signal of signals) {
-    if (!isPositiveCount(signal.count)) {
+    const country = normalizeCountry(signal.country ?? '');
+    if (!isPositiveCount(signal.count) || isPlaceholderCountry(country)) {
+      result.malformed += 1;
       continue;
     }
-    const country = normalizeCountry(signal.country ?? '');
     const evidenceIds = normalizeEvidenceIds(signal.evidenceIds);
-    if (country.length === 0 || evidenceIds.size === 0) {
+    if (evidenceIds.size === 0) {
+      result.unsourced += 1;
       continue;
     }
     const key = labelKey(country);
@@ -158,21 +207,34 @@ function collectCountries(signals: readonly CountrySignal[]): UsableCountry[] {
         existing.evidenceIds.add(id);
       }
     } else {
-      byCountry.set(key, { country, count: signal.count, evidenceIds });
+      byCountry.set(key, {
+        label: country,
+        count: signal.count,
+        evidenceIds,
+        source: 'country',
+      });
     }
   }
 
-  return [...byCountry.values()].sort(
-    (left, right) => right.count - left.count || (left.country < right.country ? -1 : 1),
+  result.items = [...byCountry.values()].sort(
+    (left, right) => right.count - left.count || (left.label < right.label ? -1 : 1),
   );
+  return result;
 }
 
-function collectThemes(themes: readonly ReviewTheme[]): UsableTheme[] {
+function collectThemes(themes: readonly ReviewTheme[]): Collection<UsableTheme> {
+  const result: Collection<UsableTheme> = { items: [], malformed: 0, unsourced: 0 };
   const byTheme = new Map<string, UsableTheme>();
+
   for (const theme of themes) {
     const label = normalizeLabel(theme.theme ?? '');
+    if (label.length === 0 || !isPositiveCount(theme.count) || !isSentiment(theme.sentiment)) {
+      result.malformed += 1;
+      continue;
+    }
     const evidenceIds = normalizeEvidenceIds(theme.evidenceIds);
-    if (label.length === 0 || !isPositiveCount(theme.count) || evidenceIds.size === 0) {
+    if (evidenceIds.size === 0) {
+      result.unsourced += 1;
       continue;
     }
     const key = labelKey(label);
@@ -188,22 +250,35 @@ function collectThemes(themes: readonly ReviewTheme[]): UsableTheme[] {
         label,
         count: theme.count,
         evidenceIds,
+        source: 'theme',
         sentiment: theme.sentiment,
       });
     }
   }
 
-  return [...byTheme.values()].sort(
+  result.items = [...byTheme.values()].sort(
     (left, right) => right.count - left.count || (left.label < right.label ? -1 : 1),
   );
+  return result;
 }
 
-function collectKeywords(signals: readonly KeywordSignal[]): UsableKeyword[] {
+function collectKeywords(signals: readonly KeywordSignal[]): Collection<UsableKeyword> {
+  const result: Collection<UsableKeyword> = { items: [], malformed: 0, unsourced: 0 };
   const byKeyword = new Map<string, UsableKeyword>();
+
   for (const signal of signals) {
     const label = normalizeLabel(signal.keyword ?? '');
+    if (
+      label.length === 0 ||
+      !isPositiveCount(signal.count) ||
+      (signal.kind !== undefined && !isKeywordKind(signal.kind))
+    ) {
+      result.malformed += 1;
+      continue;
+    }
     const evidenceIds = normalizeEvidenceIds(signal.evidenceIds);
-    if (label.length === 0 || !isPositiveCount(signal.count) || evidenceIds.size === 0) {
+    if (evidenceIds.size === 0) {
+      result.unsourced += 1;
       continue;
     }
     const kind = signal.kind ?? 'interest';
@@ -215,27 +290,38 @@ function collectKeywords(signals: readonly KeywordSignal[]): UsableKeyword[] {
         existing.evidenceIds.add(id);
       }
     } else {
-      byKeyword.set(key, { label, count: signal.count, evidenceIds, kind });
+      byKeyword.set(key, {
+        label,
+        count: signal.count,
+        evidenceIds,
+        source: 'keyword',
+        kind,
+      });
     }
   }
 
-  return [...byKeyword.values()].sort(
+  result.items = [...byKeyword.values()].sort(
     (left, right) => right.count - left.count || (left.label < right.label ? -1 : 1),
   );
+  return result;
 }
 
-function collectPrices(signals: readonly PriceSignal[]): UsablePrice[] {
+function collectPrices(signals: readonly PriceSignal[]): Collection<UsablePrice> {
+  const result: Collection<UsablePrice> = { items: [], malformed: 0, unsourced: 0 };
   const byValue = new Map<PriceSensitivity, UsablePrice>();
+
   for (const signal of signals) {
     const value = signal.priceSensitivity;
-    if (value !== 'low' && value !== 'medium' && value !== 'high') {
-      continue;
-    }
-    if (!isPositiveCount(signal.count)) {
+    if (
+      (value !== 'low' && value !== 'medium' && value !== 'high') ||
+      !isPositiveCount(signal.count)
+    ) {
+      result.malformed += 1;
       continue;
     }
     const evidenceIds = normalizeEvidenceIds(signal.evidenceIds);
     if (evidenceIds.size === 0) {
+      result.unsourced += 1;
       continue;
     }
     const existing = byValue.get(value);
@@ -245,16 +331,21 @@ function collectPrices(signals: readonly PriceSignal[]): UsablePrice[] {
         existing.evidenceIds.add(id);
       }
     } else {
-      byValue.set(value, { value, count: signal.count, evidenceIds });
+      byValue.set(value, {
+        label: value,
+        count: signal.count,
+        evidenceIds,
+        source: 'price',
+        value,
+      });
     }
   }
-  return [...byValue.values()].sort((left, right) => right.count - left.count);
+
+  result.items = [...byValue.values()].sort((left, right) => right.count - left.count);
+  return result;
 }
 
 function resolvePriceSensitivity(prices: readonly UsablePrice[]): PriceSensitivity | 'unknown' {
-  if (prices.length === 0) {
-    return 'unknown';
-  }
   const first = prices[0];
   const second = prices[1];
   if (!first) {
@@ -298,19 +389,23 @@ function computeConfidence(
   return Math.round(Math.min(0.95, confidence) * 100) / 100;
 }
 
-function dedupeLabels(labels: readonly RankedLabel[], limit: number): string[] {
+/**
+ * Deduplicates and truncates labels. The limit is checked before pushing, so a
+ * limit of zero emits nothing.
+ */
+function selectLabels(labels: readonly RankedLabel[], limit: number): RankedLabel[] {
   const seen = new Set<string>();
-  const result: string[] = [];
+  const result: RankedLabel[] = [];
   for (const label of labels) {
+    if (result.length >= limit) {
+      break;
+    }
     const key = labelKey(label.label);
     if (seen.has(key)) {
       continue;
     }
     seen.add(key);
-    result.push(label.label);
-    if (result.length >= limit) {
-      break;
-    }
+    result.push(label);
   }
   return result;
 }
@@ -323,6 +418,12 @@ function collectEvidence(labels: readonly RankedLabel[]): string[] {
     }
   }
   return [...evidence].sort();
+}
+
+function volumeOf(labels: readonly RankedLabel[], source: LabelSource): number {
+  return labels
+    .filter((label) => label.source === source)
+    .reduce((total, label) => total + label.count, 0);
 }
 
 /**
@@ -340,11 +441,19 @@ export function analyzeCustomerSegmentsDetailed(
       code: 'country-signals-missing',
       message: 'No sourced country signals were provided; target countries were not inferred.',
     });
-  } else if (countries.length === 0) {
-    warnings.push({
-      code: 'country-signals-without-evidence',
-      message: 'Country signals carried no evidence ids and were ignored.',
-    });
+  } else {
+    if (countries.malformed > 0) {
+      warnings.push({
+        code: 'country-signals-malformed',
+        message: 'Country signals with invalid counts or placeholder countries were ignored.',
+      });
+    }
+    if (countries.unsourced > 0) {
+      warnings.push({
+        code: 'country-signals-without-evidence',
+        message: 'Country signals carried no evidence ids and were ignored.',
+      });
+    }
   }
 
   const themes = collectThemes(input.reviewThemes);
@@ -353,15 +462,29 @@ export function analyzeCustomerSegmentsDetailed(
       code: 'review-themes-missing',
       message: 'No review themes were provided; interests, pain points and motivations stay empty.',
     });
-  } else if (themes.length === 0) {
-    warnings.push({
-      code: 'review-themes-without-evidence',
-      message: 'Review themes carried no evidence ids and were ignored.',
-    });
+  } else {
+    if (themes.malformed > 0) {
+      warnings.push({
+        code: 'review-themes-malformed',
+        message: 'Review themes with invalid counts or unknown sentiment were ignored.',
+      });
+    }
+    if (themes.unsourced > 0) {
+      warnings.push({
+        code: 'review-themes-without-evidence',
+        message: 'Review themes carried no evidence ids and were ignored.',
+      });
+    }
   }
 
   const keywords = collectKeywords(input.keywordSignals);
-  if (input.keywordSignals.length > 0 && keywords.length === 0) {
+  if (keywords.malformed > 0) {
+    warnings.push({
+      code: 'keyword-signals-malformed',
+      message: 'Keyword signals with invalid counts or unknown kinds were ignored.',
+    });
+  }
+  if (keywords.unsourced > 0) {
     warnings.push({
       code: 'keyword-signals-without-evidence',
       message: 'Keyword signals carried no evidence ids and were ignored.',
@@ -370,15 +493,21 @@ export function analyzeCustomerSegmentsDetailed(
 
   const priceSignals = input.priceSignals ?? [];
   const prices = collectPrices(priceSignals);
-  if (priceSignals.length > 0 && prices.length === 0) {
+  if (prices.malformed > 0) {
+    warnings.push({
+      code: 'price-signals-malformed',
+      message: 'Price signals with invalid counts or sensitivity values were ignored.',
+    });
+  }
+  if (prices.unsourced > 0) {
     warnings.push({
       code: 'price-signals-without-evidence',
       message: 'Price signals carried no evidence ids and were ignored.',
     });
   }
 
-  const priceSensitivity = resolvePriceSensitivity(prices);
-  if (priceSignals.length > 0 && prices.length > 0 && priceSensitivity === 'unknown') {
+  const priceSensitivity = resolvePriceSensitivity(prices.items);
+  if (prices.items.length > 0 && priceSensitivity === 'unknown') {
     warnings.push({
       code: 'price-signals-inconclusive',
       message: 'Price signals disagreed with equal weight; price sensitivity stays unknown.',
@@ -388,18 +517,28 @@ export function analyzeCustomerSegmentsDetailed(
   const maxCountries = positiveLimit(input.maxCountries, 10);
   const maxItems = positiveLimit(input.maxItems, 10);
 
-  const positiveThemes = themes.filter((theme) => theme.sentiment === 'positive');
-  const negativeThemes = themes.filter((theme) => theme.sentiment === 'negative');
-  const interestKeywords = keywords.filter((keyword) => keyword.kind === 'interest');
-  const scenarioKeywords = keywords.filter((keyword) => keyword.kind === 'scenario');
-  const motivationKeywords = keywords.filter((keyword) => keyword.kind === 'motivation');
-  const painKeywords = keywords.filter((keyword) => keyword.kind === 'pain_point');
+  const positiveThemes = themes.items.filter((theme) => theme.sentiment === 'positive');
+  const negativeThemes = themes.items.filter((theme) => theme.sentiment === 'negative');
+  const interestKeywords = keywords.items.filter((keyword) => keyword.kind === 'interest');
+  const scenarioKeywords = keywords.items.filter((keyword) => keyword.kind === 'scenario');
+  const motivationKeywords = keywords.items.filter((keyword) => keyword.kind === 'motivation');
+  const painKeywords = keywords.items.filter((keyword) => keyword.kind === 'pain_point');
 
-  const targetCountries = countries.slice(0, maxCountries).map((country) => country.country);
-  const interests = dedupeLabels([...positiveThemes, ...interestKeywords], maxItems);
-  const purchaseScenarios = dedupeLabels(scenarioKeywords, maxItems);
-  const purchaseMotivations = dedupeLabels(motivationKeywords, maxItems);
-  const painPoints = dedupeLabels([...negativeThemes, ...painKeywords], maxItems);
+  const selectedCountries = selectLabels(countries.items, maxCountries);
+  const selectedInterests = selectLabels([...positiveThemes, ...interestKeywords], maxItems);
+  const selectedScenarios = selectLabels(scenarioKeywords, maxItems);
+  const selectedMotivations = selectLabels(motivationKeywords, maxItems);
+  const selectedPainPoints = selectLabels([...negativeThemes, ...painKeywords], maxItems);
+  const selectedPrices =
+    priceSensitivity === 'unknown'
+      ? []
+      : prices.items.filter((price) => price.value === priceSensitivity);
+
+  const targetCountries = selectedCountries.map((country) => country.label);
+  const interests = selectedInterests.map((label) => label.label);
+  const purchaseScenarios = selectedScenarios.map((label) => label.label);
+  const purchaseMotivations = selectedMotivations.map((label) => label.label);
+  const painPoints = selectedPainPoints.map((label) => label.label);
 
   const hasDescriptor =
     targetCountries.length > 0 ||
@@ -417,29 +556,28 @@ export function analyzeCustomerSegmentsDetailed(
     return { segments: [], warnings };
   }
 
+  // Only labels that actually reached an emitted field contribute evidence,
+  // volumes and confidence. Neutral/mixed themes, truncated labels and
+  // inconclusive price evidence are excluded.
   const contributingLabels: RankedLabel[] = [
-    ...countries.map((country) => ({
-      label: country.country,
-      count: country.count,
-      evidenceIds: country.evidenceIds,
-    })),
-    ...themes,
-    ...keywords,
-    ...prices.map((price) => ({
-      label: price.value,
-      count: price.count,
-      evidenceIds: price.evidenceIds,
-    })),
+    ...selectedCountries,
+    ...selectedInterests,
+    ...selectedScenarios,
+    ...selectedMotivations,
+    ...selectedPainPoints,
+    ...selectedPrices,
   ];
   const evidenceIds = collectEvidence(contributingLabels);
+  const hasReviewEvidence = [...selectedInterests, ...selectedPainPoints].some(
+    (label) => label.source === 'theme',
+  );
+
   const name =
     targetCountries.length > 0
       ? `Customers in ${targetCountries.join(', ')}`
-      : 'Review-driven customer segment';
-
-  const countryVolume = countries.reduce((total, country) => total + country.count, 0);
-  const themeVolume = themes.reduce((total, theme) => total + theme.count, 0);
-  const keywordVolume = keywords.reduce((total, keyword) => total + keyword.count, 0);
+      : hasReviewEvidence
+        ? 'Review-driven customer segment'
+        : 'Evidence-backed customer segment';
 
   const segment: CustomerSegment = {
     id: `customer-segment-${stableHash(`${name}|${evidenceIds.join(',')}`)}`,
@@ -452,9 +590,9 @@ export function analyzeCustomerSegmentsDetailed(
     priceSensitivity,
     evidenceIds,
     confidence: computeConfidence(
-      countryVolume,
-      themeVolume,
-      keywordVolume,
+      volumeOf(contributingLabels, 'country'),
+      volumeOf(contributingLabels, 'theme'),
+      volumeOf(contributingLabels, 'keyword'),
       evidenceIds.length,
       priceSensitivity !== 'unknown',
     ),

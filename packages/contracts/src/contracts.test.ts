@@ -4,6 +4,7 @@ import {
   CollectMessageTypeSchema,
   CollectTaskPayloadSchema,
   CollectionEventSchema,
+  CustomerSegmentSchema,
   EvidenceSchema,
   IpcMap,
   MessageEnvelopeSchema,
@@ -118,6 +119,33 @@ describe('contracts', () => {
         status: 'unknown',
       }),
     ).toThrow();
+  });
+
+  it('validates a §11.2 customer segment and requires evidence', () => {
+    const segment = CustomerSegmentSchema.parse({
+      id: 'customer-segment-1',
+      name: 'Customers in US',
+      targetCountries: ['US'],
+      interests: ['gift ready'],
+      purchaseScenarios: [],
+      purchaseMotivations: [],
+      painPoints: ['thin material'],
+      priceSensitivity: 'unknown',
+      evidenceIds: ['e1'],
+      confidence: 0.4,
+    });
+
+    expect(segment.painPoints).toEqual(['thin material']);
+
+    expect(() =>
+      CustomerSegmentSchema.parse({
+        ...segment,
+        evidenceIds: [],
+      }),
+    ).toThrow();
+
+    const withDemographic = { ...segment, ageRange: '25-34' };
+    expect(CustomerSegmentSchema.parse(withDemographic)).not.toHaveProperty('ageRange');
   });
 
   it('parses collection events as a discriminated union', () => {

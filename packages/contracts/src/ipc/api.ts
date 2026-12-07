@@ -248,16 +248,17 @@ export const CustomerAnalysisInputSchema = z.object({
 
 export type CustomerAnalysisInput = z.infer<typeof CustomerAnalysisInputSchema>;
 
-export const CustomerSegmentSchema = z.object({
+/** Dashboard share summary; distinct from the §11.2 `CustomerSegment`. */
+export const CustomerAnalysisSegmentSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
   share: ConfidenceSchema.optional(),
 });
 
-export type CustomerSegment = z.infer<typeof CustomerSegmentSchema>;
+export type CustomerAnalysisSegment = z.infer<typeof CustomerAnalysisSegmentSchema>;
 
 export const CustomerAnalysisSchema = z.object({
-  segments: z.array(CustomerSegmentSchema),
+  segments: z.array(CustomerAnalysisSegmentSchema),
   painPoints: z.array(z.string()),
   motivations: z.array(z.string()),
   confidence: ConfidenceSchema,
