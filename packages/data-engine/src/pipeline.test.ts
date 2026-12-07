@@ -1,3 +1,4 @@
+import type { Evidence } from '@product-intelligence/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { deduplicateListings } from './deduplication/deduplicator.ts';
@@ -192,6 +193,7 @@ describe('runDataPipeline', () => {
   it('synthesizes distinct external ids instead of collapsing blanks', async () => {
     const listings = new Map<string, { id: string }>();
     const observations: Array<{ id: string; listingId: string }> = [];
+    const evidence: Evidence[] = [];
 
     const deps: PipelineDeps = {
       listings: {
@@ -209,13 +211,21 @@ describe('runDataPipeline', () => {
       observations: {
         insert: (input) => observations.push({ id: input.id, listingId: input.listingId }),
       },
+      evidence: {
+        insertMany: (inputs) => evidence.push(...inputs),
+      },
       now: '2026-12-07T00:00:00.000Z',
     };
 
     const result = await runDataPipeline(
       {
         items: [
-          { ...baseRaw, externalId: '  ', price: 'Free shipping' },
+          {
+            ...baseRaw,
+            externalId: '  ',
+            title: '  Botanical   Wall Art ',
+            price: 'Free shipping',
+          },
           {
             ...baseRaw,
             externalId: '',
@@ -234,5 +244,12 @@ describe('runDataPipeline', () => {
     expect(observations).toHaveLength(2);
     expect(observations[0]?.id).not.toBe(observations[1]?.id);
     expect(result.quality[0]?.quality.completeness).toBeCloseTo(2 / 3);
+
+    // Raw evidence must follow the synthesized identity, not the blank id.
+    const rawTitle = evidence.find(
+      (entry) =>
+        entry.fieldPath === 'title' && entry.metadata.externalId === result.listings[0]?.externalId,
+    );
+    expect(rawTitle?.rawValue).toBe('  Botanical   Wall Art ');
   });
 });

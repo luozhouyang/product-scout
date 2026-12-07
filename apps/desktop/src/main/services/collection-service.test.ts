@@ -1,5 +1,7 @@
 import type { CollectResultPayload } from '@product-intelligence/contracts';
+import { runDataPipeline } from '@product-intelligence/data-engine';
 import {
+  CollectionChunkRepository,
   createDatabase,
   ListingRepository,
   ObservationRepository,
@@ -78,8 +80,55 @@ describe('CollectionService', () => {
     expect(replay.skipped).toBe(true);
     expect(service.hasProcessed('task-1:0:0')).toBe(true);
 
+    const chunks = new CollectionChunkRepository(handle.db).listByTask('task-1');
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.processedAt).toBe('2026-12-07T00:00:00.000Z');
+
     const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', 'listing-1');
     expect(new ObservationRepository(handle.db).listByListing(listing?.id ?? '')).toHaveLength(1);
+  });
+
+  it('skips a chunk after a service restart using the persistent store', async () => {
+    await service.processResult(payload());
+
+    const evidenceCount = (): number =>
+      (handle.db.$client.prepare('SELECT COUNT(*) AS n FROM evidence').get() as { n: number }).n;
+    const evidenceBefore = evidenceCount();
+
+    const restarted = new CollectionService({ db: handle });
+    const replay = await restarted.processResult(payload());
+
+    expect(replay.skipped).toBe(true);
+    expect(restarted.hasProcessed('task-1:0:0')).toBe(true);
+    expect(new CollectionChunkRepository(handle.db).listByTask('task-1')).toHaveLength(1);
+
+    const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', 'listing-1');
+    expect(new ObservationRepository(handle.db).listByListing(listing?.id ?? '')).toHaveLength(1);
+    expect(evidenceCount()).toBe(evidenceBefore);
+  });
+
+  it('retries an unprocessed chunk after a partial failure without duplicate observations', async () => {
+    let failOnce = true;
+    const flaky = new CollectionService({
+      db: handle,
+      pipeline: async (raw, deps) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('simulated pipeline failure');
+        }
+        return runDataPipeline(raw, deps);
+      },
+    });
+
+    await expect(flaky.processResult(payload())).rejects.toThrow('simulated pipeline failure');
+    expect(new CollectionChunkRepository(handle.db).isProcessed('task-1', 0, 0)).toBe(false);
+
+    const retried = await flaky.processResult(payload());
+    expect(retried.skipped).toBe(false);
+
+    const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', 'listing-1');
+    expect(new ObservationRepository(handle.db).listByListing(listing?.id ?? '')).toHaveLength(1);
+    expect(new CollectionChunkRepository(handle.db).isProcessed('task-1', 0, 0)).toBe(true);
   });
 
   it('keys chunks by page and chunk index', async () => {

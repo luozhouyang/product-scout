@@ -12,7 +12,11 @@ import { newId } from '@product-intelligence/shared';
 
 import { deduplicateListings, deduplicateReviews } from './deduplication/deduplicator.ts';
 import { generateEvidence } from './evidence/evidence-generator.ts';
-import { normalizeListing, type AdapterListing } from './normalization/listing-normalizer.ts';
+import {
+  normalizeListing,
+  syntheticExternalId,
+  type AdapterListing,
+} from './normalization/listing-normalizer.ts';
 import { assessQuality } from './quality/quality-assessor.ts';
 
 /**
@@ -147,7 +151,9 @@ function stableHash(value: string): string {
 }
 
 function rawKey(raw: AdapterListing): string {
-  return `${raw.platform.trim().toLowerCase()}\u0000${raw.externalId.trim()}`;
+  const platform = raw.platform.trim().toLowerCase();
+  const externalId = raw.externalId.trim();
+  return `${platform}\u0000${externalId.length > 0 ? externalId : syntheticExternalId(raw)}`;
 }
 
 function listingKey(listing: NormalizedListing): string {

@@ -22,6 +22,13 @@
       "when": 1796630224998,
       "tag": "0002_exotic_mongu",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796635769369,
+      "tag": "0003_oval_sue_storm",
+      "breakpoints": true
     }
   ]
 }

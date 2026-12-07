@@ -50,26 +50,27 @@ export class ObservationRepository {
   insert(input: ListingObservationInput): ListingObservation {
     const row = this.db
       .insert(listingObservations)
-      .values({
-        id: input.id,
-        listingId: input.listingId,
-        observedAt: input.observedAt,
-        price: input.price ?? null,
-        currency: input.currency ?? null,
-        reviewCount: input.reviewCount ?? null,
-        rating: input.rating ?? null,
-        salesEstimate: input.salesEstimate ?? null,
-        revenueEstimate: input.revenueEstimate ?? null,
-        rank: input.rank ?? null,
-        stockStatus: input.stockStatus ?? null,
-        sourceId: input.sourceId,
-        evidenceId: input.evidenceId ?? null,
-        createdAt: input.createdAt ?? nowIso(),
-      })
+      .values(toListingObservationValues(input))
       .returning()
       .get();
 
     return toListingObservation(row);
+  }
+
+  /**
+   * Append a listing observation unless the same primary key already exists.
+   * Used by replay-safe ingestion where a deterministic observation id may be
+   * replayed after a partial pipeline failure.
+   */
+  insertOrIgnore(input: ListingObservationInput): ListingObservation | undefined {
+    const row = this.db
+      .insert(listingObservations)
+      .values(toListingObservationValues(input))
+      .onConflictDoNothing()
+      .returning()
+      .get();
+
+    return row === undefined ? undefined : toListingObservation(row);
   }
 
   listByListing(listingId: string, range: ObservationRange = {}): ListingObservation[] {
@@ -131,6 +132,25 @@ export class ObservationRepository {
       .all()
       .map(toSellerObservation);
   }
+}
+
+function toListingObservationValues(input: ListingObservationInput) {
+  return {
+    id: input.id,
+    listingId: input.listingId,
+    observedAt: input.observedAt,
+    price: input.price ?? null,
+    currency: input.currency ?? null,
+    reviewCount: input.reviewCount ?? null,
+    rating: input.rating ?? null,
+    salesEstimate: input.salesEstimate ?? null,
+    revenueEstimate: input.revenueEstimate ?? null,
+    rank: input.rank ?? null,
+    stockStatus: input.stockStatus ?? null,
+    sourceId: input.sourceId,
+    evidenceId: input.evidenceId ?? null,
+    createdAt: input.createdAt ?? nowIso(),
+  };
 }
 
 function toListingObservation(row: ListingObservationRow): ListingObservation {

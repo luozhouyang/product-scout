@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { backupDatabase } from './backup.ts';
 import { createDatabase } from './client.ts';
+import { CollectionChunkRepository } from './repositories/collection-chunk-repository.ts';
 import { EvidenceRepository } from './repositories/evidence-repository.ts';
 import { FtsRepository } from './repositories/fts-repository.ts';
 import { ListingRepository } from './repositories/listing-repository.ts';
@@ -374,6 +375,7 @@ describe('database', () => {
       'agent_messages',
       'agent_sessions',
       'agent_tool_calls',
+      'collection_result_chunks',
       'connector_configs',
       'cost_profiles',
       'data_sources',
@@ -422,6 +424,40 @@ describe('database', () => {
       'review_fts',
       'seller_fts',
     ]);
+  });
+
+  it('stores collection chunks idempotently and tracks processing', () => {
+    const chunks = new CollectionChunkRepository(handle.db);
+    const payload = { records: [{ externalId: 'listing-1' }] };
+
+    const first = chunks.save({
+      id: 'chunk-1',
+      taskId: 'task-1',
+      pageIndex: 0,
+      chunkIndex: 0,
+      payload,
+    });
+    expect(first.inserted).toBe(true);
+    expect(first.record.hash).toHaveLength(64);
+
+    const duplicate = chunks.save({
+      id: 'chunk-2',
+      taskId: 'task-1',
+      pageIndex: 0,
+      chunkIndex: 0,
+      payload,
+    });
+    expect(duplicate.inserted).toBe(false);
+    expect(duplicate.record.id).toBe('chunk-1');
+    expect(chunks.listByTask('task-1')).toHaveLength(1);
+
+    expect(chunks.isProcessed('task-1', 0, 0)).toBe(false);
+    expect(chunks.markProcessed('task-1', 0, 0, '2026-12-07T00:00:00.000Z')).toBe(true);
+    expect(chunks.isProcessed('task-1', 0, 0)).toBe(true);
+    expect(chunks.find('task-1', 0, 0)?.processedAt).toBe('2026-12-07T00:00:00.000Z');
+
+    expect(chunks.purgeByTask('task-1')).toBe(1);
+    expect(chunks.listByTask('task-1')).toEqual([]);
   });
 
   it('backs up a live database with the sqlite backup API', async () => {

@@ -296,11 +296,14 @@ export class BackupService {
       reopened = this.openDatabase(this.databasePath);
     } catch (error) {
       if (swapped) {
-        await rm(this.databasePath, { force: true });
+        await rm(this.databasePath, { force: true }).catch(() => undefined);
         if (hadLiveDatabase) {
           await rename(rollbackPath, this.databasePath).catch(() => undefined);
         }
       }
+      // Never leave stale WAL/SHM files beside the rolled-back database.
+      await rm(`${this.databasePath}-wal`, { force: true }).catch(() => undefined);
+      await rm(`${this.databasePath}-shm`, { force: true }).catch(() => undefined);
       await rm(stagedDatabase, { force: true }).catch(() => undefined);
 
       // Best effort: reopen whatever remains so the service is not left dead.
