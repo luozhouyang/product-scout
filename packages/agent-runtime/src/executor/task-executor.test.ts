@@ -84,12 +84,7 @@ describe('AgentExecutor', () => {
     );
 
     expect(tools.call).not.toHaveBeenCalled();
-    expect(events.map((event) => event.type)).toEqual([
-      'plan.created',
-      'tool.called',
-      'tool.result',
-      'failed',
-    ]);
+    expect(events.map((event) => event.type)).toEqual(['plan.created', 'failed']);
     expect(events.at(-1)).toMatchObject({ type: 'failed' });
     const failure = events.at(-1);
     expect(failure?.type === 'failed' ? failure.error : '').toContain('unknown tool');
@@ -98,7 +93,9 @@ describe('AgentExecutor', () => {
   it('retries a transient tool failure once before succeeding', async () => {
     const call = vi
       .fn()
-      .mockRejectedValueOnce(new Error('temporary network failure'))
+      .mockRejectedValueOnce(
+        new AppError('RATE_LIMITED', 'temporary network failure', { retryable: true }),
+      )
       .mockResolvedValue({ ok: true });
     const sleep = vi.fn().mockResolvedValue(undefined);
     const executor = new AgentExecutor({
@@ -132,11 +129,15 @@ describe('AgentExecutor', () => {
     expect(events.some((event) => event.type === 'completed')).toBe(false);
   });
 
-  it('times out a tool call and reports it', async () => {
+  it('times out a tool call, aborts the in-flight tool and reports it', async () => {
+    let observedAbort = false;
     const call = vi.fn().mockImplementation(
       (_tool: string, _input: unknown, context: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
-          context.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          context.signal?.addEventListener('abort', () => {
+            observedAbort = true;
+            reject(new Error('aborted'));
+          });
         }),
     );
     const executor = new AgentExecutor({
@@ -152,6 +153,144 @@ describe('AgentExecutor', () => {
     const failure = events.at(-1);
     expect(failure?.type).toBe('failed');
     expect(failure?.type === 'failed' ? failure.error : '').toContain('timed out');
+    expect(observedAbort).toBe(true);
+  });
+
+  it('cancels an in-flight tool call and settles it with a result', async () => {
+    const controller = new AbortController();
+    let observedAbort = false;
+    const call = vi.fn().mockImplementation(
+      (_tool: string, _input: unknown, context: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          context.signal?.addEventListener('abort', () => {
+            observedAbort = true;
+            reject(new Error('aborted'));
+          });
+        }),
+    );
+    const executor = new AgentExecutor({ provider: createProvider(), retries: 0 });
+    const events: AgentEvent[] = [];
+
+    for await (const event of executor.run(
+      { steps: [{ tool: 'slow', input: {} }] },
+      { call },
+      { sessionId: 'session-1', signal: controller.signal },
+    )) {
+      events.push(event);
+      if (event.type === 'tool.called') {
+        setTimeout(() => controller.abort(), 5);
+      }
+    }
+
+    expect(observedAbort).toBe(true);
+    expect(events.at(-1)?.type).toBe('cancelled');
+    expect(
+      events.some(
+        (event) => event.type === 'tool.result' && event.error?.includes('TASK_CANCELLED'),
+      ),
+    ).toBe(true);
+  });
+
+  it('cancels during retry backoff and settles the tool call', async () => {
+    const controller = new AbortController();
+    const call = vi
+      .fn()
+      .mockRejectedValue(new AppError('RATE_LIMITED', 'temporary', { retryable: true }));
+    const sleep = vi.fn().mockImplementation(
+      (_ms: number, signal?: AbortSignal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const executor = new AgentExecutor({
+      provider: createProvider(),
+      retries: 1,
+      backoffMs: 0,
+      sleep,
+    });
+    const events: AgentEvent[] = [];
+
+    for await (const event of executor.run(
+      { steps: [{ tool: 'slow', input: {} }] },
+      { call },
+      { sessionId: 'session-1', signal: controller.signal },
+    )) {
+      events.push(event);
+      if (event.type === 'tool.called') {
+        setTimeout(() => controller.abort(), 5);
+      }
+    }
+
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(events.at(-1)?.type).toBe('cancelled');
+    expect(
+      events.some(
+        (event) => event.type === 'tool.result' && event.error?.includes('TASK_CANCELLED'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not retry a plain Error', async () => {
+    const call = vi.fn().mockRejectedValue(new Error('deterministic failure'));
+    const executor = new AgentExecutor({ provider: createProvider(), retries: 1 });
+
+    const events = await collect(
+      executor.run({ steps: [{ tool: 'a', input: {} }] }, { call }, { sessionId: 'session-1' }),
+    );
+
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(events.at(-1)?.type).toBe('failed');
+  });
+
+  it('ignores non-finite step and tool-call budgets instead of disabling caps', async () => {
+    const executor = new AgentExecutor({
+      provider: createProvider(),
+      maxSteps: Number.NaN,
+      maxToolCalls: Number.NaN,
+    });
+    const tools = { call: vi.fn().mockResolvedValue({ ok: true }) };
+
+    const capped = await collect(
+      executor.run({ steps: Array.from({ length: 13 }, () => ({ tool: 'a', input: {} })) }, tools, {
+        sessionId: 'session-1',
+      }),
+    );
+    expect(capped.at(-1)?.type).toBe('failed');
+
+    const budgeted = await collect(
+      executor.run(
+        {
+          steps: [
+            { tool: 'a', input: {} },
+            { tool: 'b', input: {} },
+          ],
+        },
+        tools,
+        { sessionId: 'session-2' },
+      ),
+    );
+    expect(budgeted.at(-1)?.type).toBe('completed');
+    expect(tools.call).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the default retry count for a non-finite value', async () => {
+    const call = vi
+      .fn()
+      .mockRejectedValue(new AppError('RATE_LIMITED', 'temporary', { retryable: true }));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const executor = new AgentExecutor({
+      provider: createProvider(),
+      retries: Number.POSITIVE_INFINITY,
+      backoffMs: 0,
+      sleep,
+    });
+
+    const events = await collect(
+      executor.run({ steps: [{ tool: 'a', input: {} }] }, { call }, { sessionId: 'session-1' }),
+    );
+
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)?.type).toBe('failed');
   });
 
   it('cancels before the first tool call when the signal is already aborted', async () => {

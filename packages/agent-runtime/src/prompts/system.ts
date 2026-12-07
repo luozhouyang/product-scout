@@ -22,8 +22,9 @@ Rules:
 - Every step must use one of the registered tools listed below. Never invent a tool.
 - Steps contain between 1 and the maximum number of steps given below.
 - "id" is unique and stable, "name" is a short human label, "input" is a JSON object
-  matching the tool's input schema, and "dependsOn" lists ids of earlier steps whose
-  output this step needs.
+  matching the tool's input schema, and "dependsOn" lists ids of earlier steps that
+  must run first. Dependencies are ordering-only: step outputs are persisted but are
+  not injected into later step inputs.
 - Prefer independent steps where possible and keep the plan minimal. Never emit a
   dependency cycle.
 - Do not claim data exists. If a tool may lack data, plan to inspect it explicitly.`;

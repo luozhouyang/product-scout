@@ -7,8 +7,10 @@
  * directly; both are ports supplied by the composition root.
  *
  * Failure policy: every run ends with exactly one of `completed`, `failed` or
- * `cancelled`. If the executor ends without a terminal event the runtime emits
- * `failed` rather than pretending the run succeeded.
+ * `cancelled`, even when persistence throws. Tool calls left running are always
+ * settled on the way out so resume never shows a stale `running` record. If the
+ * executor ends without a terminal event the runtime emits `failed` rather than
+ * pretending the run succeeded.
  */
 
 import type { AgentEvent, AgentPlan, JsonObject } from '@product-intelligence/contracts';
@@ -16,8 +18,13 @@ import { isAppError } from '@product-intelligence/shared';
 
 import type { AgentRunOptions, ToolProvider } from './executor/task-executor.ts';
 import { SessionMemory, type SessionSnapshot } from './memory/session-memory.ts';
-import { totalModelTokens } from './model-providers/provider.ts';
-import type { ResearchPlannerPort } from './planner/research-planner.ts';
+import {
+  EMPTY_MODEL_USAGE,
+  totalModelTokens,
+  type ModelUsage,
+} from './model-providers/provider.ts';
+import type { PlannerCallOptions, ResearchPlannerPort } from './planner/research-planner.ts';
+import { isAborted } from './utils/abort.ts';
 
 export interface PlanExecutorPort {
   run(plan: AgentPlan, tools: ToolProvider, options?: AgentRunOptions): AsyncIterable<AgentEvent>;
@@ -31,6 +38,8 @@ export interface AgentRuntimeOptions {
   maxSteps?: number;
   maxToolCalls?: number;
   maxTokens?: number;
+  /** Per-call model timeout forwarded to the planner. */
+  plannerTimeoutMs?: number;
 }
 
 export interface AgentRunRequest {
@@ -47,6 +56,7 @@ export class AgentRuntime {
   private readonly maxSteps: number | undefined;
   private readonly maxToolCalls: number | undefined;
   private readonly maxTokens: number | undefined;
+  private readonly plannerTimeoutMs: number | undefined;
 
   constructor(options: AgentRuntimeOptions) {
     this.planner = options.planner;
@@ -55,82 +65,135 @@ export class AgentRuntime {
     this.tools = options.tools;
     this.maxSteps = options.maxSteps;
     this.maxToolCalls = options.maxToolCalls;
-    this.maxTokens = options.maxTokens;
+    this.maxTokens = finiteOrUndefined(options.maxTokens);
+    this.plannerTimeoutMs = finiteOrUndefined(options.plannerTimeoutMs);
   }
 
   async *run(goal: string, request: AgentRunRequest = {}): AsyncGenerator<AgentEvent> {
-    if (goal.trim().length === 0) {
-      yield {
-        type: 'failed',
-        sessionId: globalThis.crypto.randomUUID(),
-        error: 'AGENT_ERROR: research goal must not be empty',
-      };
-      return;
-    }
-
-    const metadata = request.metadata ?? {};
-    const session = await this.memory.createSession(goal, metadata);
-    await this.memory.appendMessage(session.id, 'user', goal);
-    const signal = request.signal;
-
-    if (signal?.aborted === true) {
-      await this.memory.markSessionStatus(session.id, 'cancelled');
-      yield { type: 'cancelled', sessionId: session.id };
-      return;
-    }
-
-    let plan: AgentPlan;
-    try {
-      plan = await this.planner.createPlan(goal, request.context ?? {});
-    } catch (error) {
-      const message = describeError(error);
-      await this.memory.appendMessage(session.id, 'system', `Planning failed: ${message}`);
-      await this.memory.markSessionStatus(session.id, 'failed');
-      yield { type: 'failed', sessionId: session.id, error: message };
-      return;
-    }
-
-    await this.memory.attachPlan(session.id, plan.id);
-    await this.memory.appendMessage(session.id, 'system', JSON.stringify(plan));
-
-    const initialTokens =
-      this.planner.lastUsage === undefined ? 0 : totalModelTokens(this.planner.lastUsage);
-    const executorOptions: AgentRunOptions = {
-      sessionId: session.id,
-      ...(signal === undefined ? {} : { signal }),
-      ...(this.maxSteps === undefined ? {} : { maxSteps: this.maxSteps }),
-      ...(this.maxToolCalls === undefined ? {} : { maxToolCalls: this.maxToolCalls }),
-      ...(this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens }),
-      ...(initialTokens === 0 ? {} : { initialTokens }),
-    };
-
-    const narration = new Map<string, string>();
+    let sessionId: string | undefined;
     let terminal = false;
 
     try {
+      if (goal.trim().length === 0) {
+        yield {
+          type: 'failed',
+          sessionId: globalThis.crypto.randomUUID(),
+          error: 'AGENT_ERROR: research goal must not be empty',
+        };
+        return;
+      }
+
+      const session = await this.memory.createSession(goal, request.metadata ?? {});
+      sessionId = session.id;
+      await this.memory.appendMessage(session.id, 'user', goal);
+      const signal = request.signal;
+
+      if (isAborted(signal)) {
+        await this.memory.markSessionStatus(session.id, 'cancelled');
+        terminal = true;
+        yield { type: 'cancelled', sessionId: session.id };
+        return;
+      }
+
+      let plan: AgentPlan;
+      let plannerUsage: ModelUsage = { ...EMPTY_MODEL_USAGE };
+      const plannerOptions: PlannerCallOptions = {
+        ...(signal === undefined ? {} : { signal }),
+        ...(this.plannerTimeoutMs === undefined ? {} : { timeoutMs: this.plannerTimeoutMs }),
+      };
+
+      try {
+        if (this.planner.createPlanWithUsage !== undefined) {
+          const result = await this.planner.createPlanWithUsage(
+            goal,
+            request.context ?? {},
+            plannerOptions,
+          );
+          plan = result.plan;
+          plannerUsage = result.usage;
+        } else {
+          plan = await this.planner.createPlan(goal, request.context ?? {}, plannerOptions);
+          plannerUsage = this.planner.lastUsage ?? { ...EMPTY_MODEL_USAGE };
+        }
+      } catch (error) {
+        const message = describeError(error);
+        if (isCancellation(error, signal)) {
+          await this.memory.markSessionStatus(session.id, 'cancelled');
+          terminal = true;
+          yield { type: 'cancelled', sessionId: session.id };
+          return;
+        }
+        await this.memory.appendMessage(session.id, 'system', `Planning failed: ${message}`);
+        await this.memory.markSessionStatus(session.id, 'failed');
+        terminal = true;
+        yield { type: 'failed', sessionId: session.id, error: message };
+        return;
+      }
+
+      await this.memory.attachPlan(session.id, plan.id);
+      await this.memory.appendMessage(session.id, 'system', JSON.stringify(plan));
+
+      const initialTokens = totalModelTokens(plannerUsage);
+      const executorOptions: AgentRunOptions = {
+        sessionId: session.id,
+        ...(signal === undefined ? {} : { signal }),
+        ...(this.maxSteps === undefined ? {} : { maxSteps: this.maxSteps }),
+        ...(this.maxToolCalls === undefined ? {} : { maxToolCalls: this.maxToolCalls }),
+        ...(this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens }),
+        ...(initialTokens === 0 ? {} : { initialTokens }),
+      };
+
+      const narration = new Map<string, string>();
+
       for await (const event of this.executor.run(plan, this.tools, executorOptions)) {
         await this.persistEvent(session.id, event, narration);
-        yield event;
         if (event.type === 'completed' || event.type === 'failed' || event.type === 'cancelled') {
           terminal = true;
+        }
+        yield event;
+        if (terminal) {
           return;
         }
       }
-    } catch (error) {
-      const message = describeError(error);
-      await this.flushNarration(session.id, narration);
-      await this.memory.appendMessage(session.id, 'system', `Execution failed: ${message}`);
-      await this.memory.markSessionStatus(session.id, 'failed');
-      yield { type: 'failed', sessionId: session.id, error: message };
-      return;
-    }
 
-    if (!terminal) {
       await this.flushNarration(session.id, narration);
       const message = 'AGENT_ERROR: agent executor ended without a terminal event';
       await this.memory.appendMessage(session.id, 'system', message);
+      await this.memory.finishRunningToolCalls(session.id, 'failed', message);
       await this.memory.markSessionStatus(session.id, 'failed');
+      terminal = true;
       yield { type: 'failed', sessionId: session.id, error: message };
+    } catch (error) {
+      const message = describeError(error);
+      const failedSessionId = sessionId;
+      if (failedSessionId !== undefined) {
+        await bestEffort(() =>
+          this.memory.finishRunningToolCalls(failedSessionId, 'failed', message),
+        );
+        await bestEffort(() =>
+          this.memory.appendMessage(failedSessionId, 'system', `Run failed: ${message}`),
+        );
+        await bestEffort(() => this.memory.markSessionStatus(failedSessionId, 'failed'));
+      }
+      terminal = true;
+      yield {
+        type: 'failed',
+        sessionId: failedSessionId ?? globalThis.crypto.randomUUID(),
+        error: message,
+      };
+    } finally {
+      const abandonedSessionId = sessionId;
+      if (!terminal && abandonedSessionId !== undefined) {
+        // The consumer stopped reading without a terminal event: settle state.
+        await bestEffort(() =>
+          this.memory.finishRunningToolCalls(
+            abandonedSessionId,
+            'cancelled',
+            'run abandoned before a terminal event',
+          ),
+        );
+        await bestEffort(() => this.memory.markSessionStatus(abandonedSessionId, 'cancelled'));
+      }
     }
   }
 
@@ -145,18 +208,22 @@ export class AgentRuntime {
   ): Promise<void> {
     switch (event.type) {
       case 'plan.created':
+        return;
       case 'tool.called':
-        if (event.type === 'tool.called') {
-          await this.memory.recordToolCall({
-            id: event.toolCallId,
-            sessionId,
-            tool: event.tool,
-            input: event.input,
-          });
-        }
+        await this.memory.recordToolCall({
+          id: event.toolCallId,
+          sessionId,
+          tool: event.tool,
+          input: event.input,
+        });
         return;
       case 'tool.result': {
-        const status = event.error === undefined ? 'succeeded' : 'failed';
+        const status =
+          event.error === undefined
+            ? 'succeeded'
+            : event.error.startsWith('TASK_CANCELLED')
+              ? 'cancelled'
+              : 'failed';
         await this.memory.finishToolCall(event.toolCallId, {
           status,
           ...(event.output === undefined ? {} : { output: event.output }),
@@ -173,15 +240,26 @@ export class AgentRuntime {
       }
       case 'completed':
         await this.flushNarration(sessionId, narration);
+        await this.memory.finishRunningToolCalls(
+          sessionId,
+          'failed',
+          'tool call never settled before completion',
+        );
         await this.memory.markSessionStatus(sessionId, 'completed');
         return;
       case 'failed':
         await this.flushNarration(sessionId, narration);
         await this.memory.appendMessage(sessionId, 'system', `Run failed: ${event.error}`);
+        await this.memory.finishRunningToolCalls(sessionId, 'failed', event.error);
         await this.memory.markSessionStatus(sessionId, 'failed');
         return;
       case 'cancelled':
         await this.flushNarration(sessionId, narration);
+        await this.memory.finishRunningToolCalls(
+          sessionId,
+          'cancelled',
+          'run cancelled before the tool call settled',
+        );
         await this.memory.markSessionStatus(sessionId, 'cancelled');
         return;
       default:
@@ -195,6 +273,22 @@ export class AgentRuntime {
     }
     narration.clear();
   }
+}
+
+function isCancellation(error: unknown, signal: AbortSignal | undefined): boolean {
+  return isAborted(signal) || (isAppError(error) && error.code === 'TASK_CANCELLED');
+}
+
+async function bestEffort(action: () => Promise<unknown>): Promise<void> {
+  try {
+    await action();
+  } catch {
+    // Persistence is already failing; do not mask the terminal event.
+  }
+}
+
+function finiteOrUndefined(value: number | undefined): number | undefined {
+  return value === undefined || !Number.isFinite(value) ? undefined : value;
 }
 
 function describeError(error: unknown): string {

@@ -217,6 +217,31 @@ export class SessionMemory {
     return [...(await this.store.listToolCalls(sessionId))];
   }
 
+  /**
+   * Settles every tool call still marked `running` for a session. Used when a
+   * run ends (cancel/fail) so resume never shows a permanently running call.
+   */
+  async finishRunningToolCalls(
+    sessionId: string,
+    status: Extract<AgentToolCallStatus, 'succeeded' | 'failed' | 'cancelled'>,
+    error?: string,
+  ): Promise<AgentToolCall[]> {
+    const calls = await this.store.listToolCalls(sessionId);
+    const finished: AgentToolCall[] = [];
+    for (const call of calls) {
+      if (call.status !== 'running') {
+        continue;
+      }
+      finished.push(
+        await this.finishToolCall(call.id, {
+          status,
+          ...(error === undefined ? {} : { error }),
+        }),
+      );
+    }
+    return finished;
+  }
+
   async markSessionStatus(sessionId: string, status: AgentSessionStatus): Promise<AgentSession> {
     const session = await this.requireSession(sessionId);
     const updated = AgentSessionSchema.parse({

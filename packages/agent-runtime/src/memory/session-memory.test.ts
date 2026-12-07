@@ -125,4 +125,28 @@ describe('SessionMemory', () => {
       'tool:a:succeeded',
     ]);
   });
+
+  it('settles every running tool call when a run ends', async () => {
+    const memory = new SessionMemory();
+    const session = await memory.createSession('cancel me', {});
+    const running = await memory.recordToolCall({
+      sessionId: session.id,
+      tool: 'slow',
+      input: {},
+    });
+    const done = await memory.recordToolCall({
+      sessionId: session.id,
+      tool: 'fast',
+      input: {},
+    });
+    await memory.finishToolCall(done.id, { status: 'succeeded', output: {} });
+
+    const settled = await memory.finishRunningToolCalls(session.id, 'cancelled', 'run cancelled');
+
+    expect(settled.map((call) => call.id)).toEqual([running.id]);
+    const calls = await memory.listToolCalls(session.id);
+    expect(calls.find((call) => call.id === running.id)?.status).toBe('cancelled');
+    expect(calls.find((call) => call.id === done.id)?.status).toBe('succeeded');
+    expect(calls.every((call) => call.status !== 'running')).toBe(true);
+  });
 });

@@ -4,6 +4,11 @@
  * A model (or a caller) may omit ids, names and dependencies; the normalizer
  * fills safe defaults and then enforces the hard limits: at most 12 steps, only
  * registered tools, unique ids, resolvable dependencies and no cycles.
+ *
+ * `dependsOn` is ordering-only. Dependency outputs are persisted by the runtime
+ * but are not merged into downstream step inputs; a plan that needs a value
+ * from an earlier step must ask the model to place it in that step's `input`
+ * (for example by splitting the work into independent tool calls).
  */
 
 import {
@@ -65,10 +70,33 @@ export function planError(message: string, context?: Record<string, unknown>): A
 }
 
 export function effectiveStepLimit(configured?: number): number {
-  if (configured === undefined) {
+  if (configured === undefined || !Number.isFinite(configured)) {
     return MAX_PLAN_STEPS;
   }
   return Math.max(1, Math.min(Math.trunc(configured), MAX_PLAN_STEPS));
+}
+
+/**
+ * Coerces an injected numeric option to a bounded integer. Non-finite values
+ * (NaN, ±Infinity) fall back to the default rather than disabling a budget.
+ */
+export function sanitizeInteger(
+  value: number | undefined,
+  fallback: number,
+  minimum: number,
+): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(minimum, Math.trunc(value));
+}
+
+/** Returns a finite, non-negative option or `undefined` when it is unusable. */
+export function sanitizeNonNegative(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.max(0, value);
 }
 
 export function normalizePlan(input: PlanInput, options: NormalizePlanOptions = {}): AgentPlan {

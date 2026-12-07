@@ -68,13 +68,18 @@ export {
   MAX_PLAN_STEPS,
   normalizePlan,
   planError,
+  sanitizeInteger,
+  sanitizeNonNegative,
   topologicalOrder,
   type NormalizePlanOptions,
   type PlanInput,
   type PlanStepInput,
 } from './planner/plan.ts';
 export {
+  DEFAULT_PLANNER_TIMEOUT_MS,
   ResearchPlanner,
+  type PlannerCallOptions,
+  type PlannerResult,
   type ResearchPlannerOptions,
   type ResearchPlannerPort,
 } from './planner/research-planner.ts';
@@ -90,3 +95,11 @@ export {
   type AgentRuntimeOptions,
   type PlanExecutorPort,
 } from './runtime.ts';
+export {
+  cancellationError,
+  createAbortScope,
+  isAborted,
+  settleWithTimeout,
+  sleepWithSignal,
+  type AbortScope,
+} from './utils/abort.ts';

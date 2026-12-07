@@ -187,4 +187,77 @@ describe('ResearchPlanner', () => {
       code: 'AGENT_ERROR',
     });
   });
+
+  it('aborts the model request when the planning timeout elapses', async () => {
+    let observedAbort = false;
+    const provider = {
+      generate: vi.fn().mockImplementation(
+        (request: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            request.signal?.addEventListener('abort', () => {
+              observedAbort = true;
+              reject(new Error('aborted'));
+            });
+          }),
+      ),
+    };
+    const planner = new ResearchPlanner({
+      provider,
+      allowedTools: ['search_marketplace_products'],
+      timeoutMs: 10,
+    });
+
+    await expect(planner.createPlan('slow goal', {})).rejects.toMatchObject({
+      code: 'MODEL_ERROR',
+    });
+    expect(observedAbort).toBe(true);
+  });
+
+  it('honors a pre-aborted signal without calling the model', async () => {
+    const provider = { generate: vi.fn() };
+    const planner = new ResearchPlanner({
+      provider,
+      allowedTools: ['search_marketplace_products'],
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      planner.createPlan('cancelled goal', {}, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: 'TASK_CANCELLED' });
+    expect(provider.generate).not.toHaveBeenCalled();
+  });
+
+  it('returns usage from the planning call instead of shared state', async () => {
+    const planner = new ResearchPlanner({
+      provider: jsonProvider({
+        steps: [{ tool: 'search_marketplace_products' }],
+      }),
+      allowedTools: ['search_marketplace_products'],
+    });
+
+    const first = await planner.createPlanWithUsage('first', {});
+    expect(first.usage).toEqual({ inputTokens: 10, outputTokens: 20 });
+    expect(first.plan.goal).toBe('first');
+
+    const second = await planner.createPlanWithUsage('second', {});
+    expect(second.usage).toEqual({ inputTokens: 10, outputTokens: 20 });
+    expect(second.plan.goal).toBe('second');
+  });
+
+  it('ignores non-finite step limits instead of removing the hard cap', async () => {
+    const planner = new ResearchPlanner({
+      provider: jsonProvider({
+        steps: Array.from({ length: 13 }, () => ({
+          tool: 'search_marketplace_products',
+        })),
+      }),
+      allowedTools: ['search_marketplace_products'],
+      maxSteps: Number.NaN,
+    });
+
+    await expect(planner.createPlan('too much', {})).rejects.toMatchObject({
+      code: 'AGENT_ERROR',
+    });
+  });
 });

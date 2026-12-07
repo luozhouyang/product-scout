@@ -3,7 +3,7 @@ import { AppError } from '@product-intelligence/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AgentExecutor } from './executor/task-executor.ts';
-import { SessionMemory } from './memory/session-memory.ts';
+import { InMemoryAgentMemoryStore, SessionMemory } from './memory/session-memory.ts';
 import { ResearchPlanner } from './planner/research-planner.ts';
 import { AgentRuntime, type PlanExecutorPort } from './runtime.ts';
 
@@ -30,6 +30,12 @@ async function collect(events: AsyncIterable<AgentEvent>): Promise<AgentEvent[]>
     collected.push(event);
   }
   return collected;
+}
+
+class FailingMessageStore extends InMemoryAgentMemoryStore {
+  override saveMessage(): void {
+    throw new Error('disk full');
+  }
 }
 
 function narrationProvider() {
@@ -215,5 +221,141 @@ describe('AgentRuntime', () => {
       expect.anything(),
       expect.objectContaining({ maxSteps: 3, maxToolCalls: 4, maxTokens: 500 }),
     );
+  });
+
+  it('cancels an in-flight tool and leaves no running tool-call records', async () => {
+    const plannerProvider = {
+      generate: vi.fn().mockResolvedValue({
+        text: JSON.stringify({
+          steps: [{ tool: 'search_marketplace_products', input: { query: 'slow' } }],
+        }),
+        model: 'test-model',
+        usage: { inputTokens: 5, outputTokens: 5 },
+      }),
+    };
+    const planner = new ResearchPlanner({
+      provider: plannerProvider,
+      allowedTools: ['search_marketplace_products'],
+    });
+    const executor = new AgentExecutor({
+      provider: { generate: vi.fn(), stream: vi.fn() },
+      retries: 0,
+    });
+    let observedAbort = false;
+    const tools = {
+      call: vi.fn().mockImplementation(
+        (_tool: string, _input: unknown, context: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            context.signal?.addEventListener('abort', () => {
+              observedAbort = true;
+              reject(new Error('aborted'));
+            });
+          }),
+      ),
+    };
+    const memory = new SessionMemory();
+    const runtime = new AgentRuntime({ planner, executor, memory, tools });
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+
+    for await (const event of runtime.run('cancel this run', { signal: controller.signal })) {
+      events.push(event);
+      if (event.type === 'tool.called') {
+        setTimeout(() => controller.abort(), 5);
+      }
+    }
+
+    expect(observedAbort).toBe(true);
+    expect(events.at(-1)?.type).toBe('cancelled');
+    const session = (await memory.listSessions())[0];
+    expect(session?.status).toBe('cancelled');
+    const calls = await memory.listToolCalls(session!.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.status).toBe('cancelled');
+    expect(calls.every((call) => call.status !== 'running')).toBe(true);
+  });
+
+  it('attributes planning usage per concurrent run', async () => {
+    const memory = new SessionMemory();
+    const seen: Array<{ goal: string; initialTokens: number }> = [];
+    const executor: PlanExecutorPort = {
+      async *run(plan, _tools, options) {
+        seen.push({ goal: plan.goal, initialTokens: options?.initialTokens ?? 0 });
+        yield { type: 'completed', sessionId: options?.sessionId ?? 'session-x' };
+      },
+    };
+    const generate = vi
+      .fn()
+      .mockImplementation(async (request: { messages: readonly { content: string }[] }) => {
+        const content = request.messages[0]?.content ?? '';
+        const big = content.includes('big goal');
+        return {
+          text: JSON.stringify({
+            steps: [{ tool: 'search_marketplace_products', input: {} }],
+          }),
+          model: 'test-model',
+          usage: big
+            ? { inputTokens: 120, outputTokens: 80 }
+            : { inputTokens: 10, outputTokens: 10 },
+        };
+      });
+    const planner = new ResearchPlanner({
+      provider: { generate },
+      allowedTools: ['search_marketplace_products'],
+    });
+    const runtime = new AgentRuntime({ planner, executor, memory, tools: { call: vi.fn() } });
+
+    await Promise.all([collect(runtime.run('small goal')), collect(runtime.run('big goal'))]);
+
+    const small = seen.find((entry) => entry.goal === 'small goal');
+    const big = seen.find((entry) => entry.goal === 'big goal');
+    expect(small?.initialTokens).toBe(20);
+    expect(big?.initialTokens).toBe(200);
+  });
+
+  it('emits a terminal failure when persistence throws', async () => {
+    const memory = new SessionMemory({ store: new FailingMessageStore() });
+    const runtime = new AgentRuntime({
+      planner: { createPlan: vi.fn().mockResolvedValue(planFor('goal')), lastUsage: undefined },
+      executor: { run: vi.fn() },
+      memory,
+      tools: { call: vi.fn() },
+    });
+
+    const events = await collect(runtime.run('goal'));
+
+    expect(events.at(-1)).toMatchObject({
+      type: 'failed',
+      error: expect.stringContaining('disk full'),
+    });
+    const sessions = await memory.listSessions();
+    expect(sessions[0]?.status).toBe('failed');
+  });
+
+  it('settles the session when the consumer abandons the stream', async () => {
+    const memory = new SessionMemory();
+    const executor: PlanExecutorPort = {
+      async *run(_plan, _tools, options) {
+        yield {
+          type: 'plan.created' as const,
+          sessionId: options?.sessionId ?? 'session-x',
+          plan: planFor('goal'),
+        };
+      },
+    };
+    const runtime = new AgentRuntime({
+      planner: { createPlan: vi.fn().mockResolvedValue(planFor('goal')), lastUsage: undefined },
+      executor,
+      memory,
+      tools: { call: vi.fn() },
+    });
+
+    const iterator = runtime.run('goal')[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.value?.type).toBe('plan.created');
+    await iterator.return(undefined);
+
+    const sessions = await memory.listSessions();
+    expect(sessions[0]?.status).toBe('cancelled');
   });
 });

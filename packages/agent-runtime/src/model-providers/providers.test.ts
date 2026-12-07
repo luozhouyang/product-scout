@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AnthropicModelProvider, type AnthropicClient } from './anthropic.ts';
 import { OpenAiModelProvider, type OpenAiClient } from './openai.ts';
+import type { ModelStreamEvent } from './provider.ts';
 
 function caughtError(action: () => unknown): unknown {
   try {
@@ -79,6 +80,34 @@ describe('OpenAiModelProvider', () => {
       code: 'MODEL_ERROR',
     });
   });
+
+  it('streams text deltas and final usage', async () => {
+    async function* chunks() {
+      yield { choices: [{ delta: { content: 'Hel' } }], usage: null };
+      yield { choices: [{ delta: { content: 'lo' } }], usage: null };
+      yield { choices: [], usage: { prompt_tokens: 3, completion_tokens: 2 } };
+    }
+    const create = vi.fn().mockResolvedValue(chunks());
+    const client = { chat: { completions: { create } } } as unknown as OpenAiClient;
+    const provider = new OpenAiModelProvider({ client });
+
+    const events: ModelStreamEvent[] = [];
+    for await (const event of provider.stream({
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      events.push(event);
+    }
+
+    expect(events.filter((event) => event.type === 'text.delta')).toEqual([
+      { type: 'text.delta', delta: 'Hel' },
+      { type: 'text.delta', delta: 'lo' },
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      text: 'Hello',
+      usage: { inputTokens: 3, outputTokens: 2 },
+    });
+  });
 });
 
 describe('AnthropicModelProvider', () => {
@@ -143,6 +172,34 @@ describe('AnthropicModelProvider', () => {
 
     await expect(provider.generate({ messages: [] })).rejects.toMatchObject({
       code: 'MODEL_ERROR',
+    });
+  });
+
+  it('streams text deltas and usage', async () => {
+    async function* events() {
+      yield { type: 'message_start', message: { usage: { input_tokens: 3, output_tokens: 0 } } };
+      yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } };
+      yield { type: 'message_delta', usage: { output_tokens: 4 } };
+      yield { type: 'message_stop' };
+    }
+    const create = vi.fn().mockResolvedValue(events());
+    const client = { messages: { create } } as unknown as AnthropicClient;
+    const provider = new AnthropicModelProvider({ client });
+
+    const collected: ModelStreamEvent[] = [];
+    for await (const event of provider.stream({
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      collected.push(event);
+    }
+
+    expect(collected.filter((event) => event.type === 'text.delta')).toEqual([
+      { type: 'text.delta', delta: 'Hi' },
+    ]);
+    expect(collected.at(-1)).toMatchObject({
+      type: 'done',
+      text: 'Hi',
+      usage: { inputTokens: 3, outputTokens: 4 },
     });
   });
 });
