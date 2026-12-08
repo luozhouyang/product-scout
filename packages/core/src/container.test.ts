@@ -104,4 +104,38 @@ describe('createCoreContainer marketplace registration', () => {
       database.close();
     }
   });
+
+  it('constructs the review and keyword repositories on the shared database', () => {
+    const database = createTestDatabase();
+    container = createCoreContainer({ database });
+
+    try {
+      database.sqlite
+        .prepare(
+          `INSERT INTO reviews
+             (id, listing_id, external_id, rating, content, created_at, collected_at, evidence_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('review-1', 'listing-1', 'review-ext-1', 5, 'Lovely gift', NOW, NOW, 'evidence-1');
+      database.sqlite
+        .prepare(
+          `INSERT INTO keywords (id, term, normalized_term, market_id, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run('keyword-1', 'Wall Art', 'wall art', 'US', NOW);
+
+      expect(container.repositories.reviews.count()).toBe(1);
+      expect(container.repositories.reviews.listAll()).toEqual([
+        expect.objectContaining({ id: 'review-1', evidenceId: 'evidence-1' }),
+      ]);
+      expect(container.repositories.keywords.countKeywords('US')).toBe(1);
+      expect(container.repositories.keywords.listKeywords('US')).toEqual([
+        { id: 'keyword-1', term: 'Wall Art', normalizedTerm: 'wall art', marketId: 'US' },
+      ]);
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
 });

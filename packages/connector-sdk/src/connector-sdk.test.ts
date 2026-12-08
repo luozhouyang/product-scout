@@ -88,6 +88,46 @@ describe('connector-sdk', () => {
     expect(registry.getMarketplace('etsy')).toBe(connector);
   });
 
+  it('registers sourcing, trend and consumer research connectors by source', () => {
+    const registry = new ConnectorRegistry();
+
+    registry.registerSourcing(sourcingConnector);
+    registry.registerTrend(trendConnector);
+    registry.registerConsumerResearch(consumerResearchConnector);
+
+    expect(registry.getSourcing('alibaba')).toBe(sourcingConnector);
+    expect(registry.listSourcing()).toEqual(['alibaba']);
+    expect(registry.getTrend('google_trends')).toBe(trendConnector);
+    expect(registry.listTrends()).toEqual(['google_trends']);
+    expect(registry.getConsumerResearch('reddit')).toBe(consumerResearchConnector);
+    expect(registry.listConsumerResearch()).toEqual(['reddit']);
+
+    expect(registry.getSourcing('missing')).toBeUndefined();
+    expect(registry.getTrend('missing')).toBeUndefined();
+    expect(registry.getConsumerResearch('missing')).toBeUndefined();
+  });
+
+  it('rejects duplicate sourcing, trend and consumer research registration', () => {
+    const registry = new ConnectorRegistry();
+    registry.registerSourcing(sourcingConnector);
+    registry.registerTrend(trendConnector);
+    registry.registerConsumerResearch(consumerResearchConnector);
+
+    expect(() => registry.registerSourcing({ ...sourcingConnector, id: 'alibaba-2' })).toThrow(
+      /Sourcing connector already registered/,
+    );
+    expect(() => registry.registerTrend({ ...trendConnector, id: 'google-trends-2' })).toThrow(
+      /Trend connector already registered/,
+    );
+    expect(() =>
+      registry.registerConsumerResearch({ ...consumerResearchConnector, id: 'reddit-2' }),
+    ).toThrow(/Consumer research connector already registered/);
+
+    expect(registry.getSourcing('alibaba')).toBe(sourcingConnector);
+    expect(registry.getTrend('google_trends')).toBe(trendConnector);
+    expect(registry.getConsumerResearch('reddit')).toBe(consumerResearchConnector);
+  });
+
   it('keeps source metadata and status on success and partial results', () => {
     const retrievedAt = '2026-12-07T00:00:00.000Z';
     const successResult = success('etsy', [{ externalId: '1' }], {

@@ -1,0 +1,240 @@
+import {
+  KeywordObservationSchema,
+  KeywordSchema,
+  TrendObservationSchema,
+} from '@product-intelligence/contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { createDatabase } from '../client.ts';
+import { KeywordRepository } from './keyword-repository.ts';
+
+let handle: ReturnType<typeof createDatabase>;
+
+beforeEach(() => {
+  handle = createDatabase({ path: ':memory:', runMigrations: true });
+});
+
+afterEach(() => {
+  handle.close();
+});
+
+interface KeywordSeed {
+  id: string;
+  term: string;
+  normalizedTerm: string;
+  marketId?: string;
+}
+
+function insertKeyword(seed: KeywordSeed): void {
+  handle.sqlite
+    .prepare(
+      `INSERT INTO keywords (id, term, normalized_term, market_id, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(
+      seed.id,
+      seed.term,
+      seed.normalizedTerm,
+      seed.marketId ?? null,
+      '2026-12-01T00:00:00.000Z',
+    );
+}
+
+interface ObservationSeed {
+  id: string;
+  keywordId: string;
+  observedAt: string;
+  searchVolume?: number;
+  trendIndex?: number;
+  evidenceId?: string;
+}
+
+function insertObservation(seed: ObservationSeed): void {
+  handle.sqlite
+    .prepare(
+      `INSERT INTO keyword_observations
+         (id, keyword_id, observed_at, search_volume, trend_index, source_id, evidence_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      seed.id,
+      seed.keywordId,
+      seed.observedAt,
+      seed.searchVolume ?? null,
+      seed.trendIndex ?? null,
+      'google_trends',
+      seed.evidenceId ?? null,
+      '2026-12-01T00:00:00.000Z',
+    );
+}
+
+interface TrendSeed {
+  id: string;
+  keywordId: string;
+  periodStart: string;
+  periodEnd: string;
+  value: number;
+  evidenceId?: string;
+}
+
+function insertTrend(seed: TrendSeed): void {
+  handle.sqlite
+    .prepare(
+      `INSERT INTO trend_observations
+         (id, keyword_id, period_start, period_end, value, source_id, evidence_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      seed.id,
+      seed.keywordId,
+      seed.periodStart,
+      seed.periodEnd,
+      seed.value,
+      'google_trends',
+      seed.evidenceId ?? null,
+      '2026-12-01T00:00:00.000Z',
+    );
+}
+
+function seedCorpus(): void {
+  insertKeyword({ id: 'kw-us-1', term: 'Wall Art', normalizedTerm: 'wall art', marketId: 'US' });
+  insertKeyword({ id: 'kw-us-2', term: 'Desk Lamp', normalizedTerm: 'desk lamp', marketId: 'US' });
+  insertKeyword({ id: 'kw-de-1', term: 'Wandkunst', normalizedTerm: 'wandkunst', marketId: 'DE' });
+  insertKeyword({ id: 'kw-untagged', term: 'Mug', normalizedTerm: 'mug' });
+
+  insertObservation({
+    id: 'obs-us-1-old',
+    keywordId: 'kw-us-1',
+    observedAt: '2026-11-01T00:00:00.000Z',
+    searchVolume: 1200,
+    trendIndex: 41.5,
+    evidenceId: 'ev-1',
+  });
+  insertObservation({
+    id: 'obs-us-1-new',
+    keywordId: 'kw-us-1',
+    observedAt: '2026-12-01T00:00:00.000Z',
+  });
+  insertObservation({
+    id: 'obs-de-1',
+    keywordId: 'kw-de-1',
+    observedAt: '2026-12-02T00:00:00.000Z',
+    trendIndex: 12,
+  });
+
+  insertTrend({
+    id: 'trend-us-1-old',
+    keywordId: 'kw-us-1',
+    periodStart: '2026-10-01T00:00:00.000Z',
+    periodEnd: '2026-10-31T00:00:00.000Z',
+    value: 30,
+    evidenceId: 'ev-2',
+  });
+  insertTrend({
+    id: 'trend-us-1-new',
+    keywordId: 'kw-us-1',
+    periodStart: '2026-12-01T00:00:00.000Z',
+    periodEnd: '2026-12-31T00:00:00.000Z',
+    value: 55.5,
+  });
+  insertTrend({
+    id: 'trend-de-1',
+    keywordId: 'kw-de-1',
+    periodStart: '2026-12-01T00:00:00.000Z',
+    periodEnd: '2026-12-31T00:00:00.000Z',
+    value: 10,
+  });
+}
+
+describe('KeywordRepository', () => {
+  it('lists keywords deterministically and filters by market', () => {
+    seedCorpus();
+    const repository = new KeywordRepository(handle.db);
+
+    const all = repository.listKeywords();
+    expect(all.map((keyword) => keyword.id)).toEqual([
+      'kw-us-2',
+      'kw-untagged',
+      'kw-us-1',
+      'kw-de-1',
+    ]);
+    for (const keyword of all) {
+      expect(KeywordSchema.parse(keyword)).toEqual(keyword);
+    }
+
+    expect(repository.listKeywords('US').map((keyword) => keyword.id)).toEqual([
+      'kw-us-2',
+      'kw-us-1',
+    ]);
+    expect(repository.listKeywords('unknown')).toEqual([]);
+    expect(repository.listKeywords()).toHaveLength(4);
+  });
+
+  it('counts keywords nationally and per market', () => {
+    seedCorpus();
+    const repository = new KeywordRepository(handle.db);
+
+    expect(repository.countKeywords()).toBe(4);
+    expect(repository.countKeywords('US')).toBe(2);
+    expect(repository.countKeywords('DE')).toBe(1);
+    expect(repository.countKeywords('FR')).toBe(0);
+  });
+
+  it('lists observations newest first and omits unmeasured fields', () => {
+    seedCorpus();
+    const repository = new KeywordRepository(handle.db);
+
+    const observations = repository.listObservations();
+    expect(observations.map((observation) => observation.id)).toEqual([
+      'obs-de-1',
+      'obs-us-1-new',
+      'obs-us-1-old',
+    ]);
+    for (const observation of observations) {
+      expect(KeywordObservationSchema.parse(observation)).toEqual(observation);
+    }
+    expect(observations[0]).not.toHaveProperty('searchVolume');
+    expect(observations[1]).not.toHaveProperty('searchVolume');
+    expect(observations[1]).not.toHaveProperty('trendIndex');
+    expect(observations[2]).toMatchObject({ searchVolume: 1200, trendIndex: 41.5 });
+  });
+
+  it('filters observations and trends by keyword ids and limit', () => {
+    seedCorpus();
+    const repository = new KeywordRepository(handle.db);
+
+    expect(repository.listObservations(['kw-us-1']).map((observation) => observation.id)).toEqual([
+      'obs-us-1-new',
+      'obs-us-1-old',
+    ]);
+    expect(
+      repository.listObservations(['kw-us-1'], 1).map((observation) => observation.id),
+    ).toEqual(['obs-us-1-new']);
+    expect(repository.listObservations(['   '])).toHaveLength(3);
+
+    const trends = repository.listTrends();
+    expect(trends.map((trend) => trend.id)).toEqual([
+      'trend-de-1',
+      'trend-us-1-new',
+      'trend-us-1-old',
+    ]);
+    for (const trend of trends) {
+      expect(TrendObservationSchema.parse(trend)).toEqual(trend);
+    }
+    expect(trends[1]).not.toHaveProperty('evidenceId');
+    expect(repository.listTrends({ keywordIds: ['kw-us-1'] })).toHaveLength(2);
+    expect(repository.listTrends({ keywordIds: ['kw-us-1'], limit: 1 })).toEqual([
+      expect.objectContaining({ id: 'trend-us-1-new' }),
+    ]);
+    expect(repository.listTrends({ keywordIds: ['missing'] })).toEqual([]);
+  });
+
+  it('returns empty collections on an empty database', () => {
+    const repository = new KeywordRepository(handle.db);
+
+    expect(repository.listKeywords()).toEqual([]);
+    expect(repository.countKeywords()).toBe(0);
+    expect(repository.listObservations()).toEqual([]);
+    expect(repository.listTrends()).toEqual([]);
+  });
+});

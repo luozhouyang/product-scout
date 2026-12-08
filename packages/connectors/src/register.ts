@@ -2,6 +2,11 @@ import type { ConnectorRegistry } from '@product-intelligence/connector-sdk';
 
 import type { CollectionGateway } from './collection-gateway.ts';
 import { EtsyConnector, type EtsyConnectorOptions } from './etsy/connector.ts';
+import {
+  Ali1688SourcingConnector,
+  AlibabaSourcingConnector,
+  type SourcingConnectorRuntimeOptions,
+} from './sourcing/connector.ts';
 import { TemuConnector, type TemuConnectorOptions } from './temu/connector.ts';
 
 export interface MarketplaceConnectorRegistrationOptions {
@@ -37,5 +42,24 @@ export function registerMarketplaceConnectors(
 
   registry.registerMarketplace(new EtsyConnector(etsyOptions));
   registry.registerMarketplace(new TemuConnector(temuOptions));
+  return registry;
+}
+
+export type SourcingConnectorRegistrationOptions = SourcingConnectorRuntimeOptions;
+
+/**
+ * Registers the sourcing connectors (Alibaba, 1688) in the shared registry.
+ *
+ * No endpoint is configured by default, so both connectors register and report
+ * their capabilities but answer `unavailable` until the caller supplies an
+ * authorised JSON endpoint. They never scrape the marketplace or invent
+ * suppliers, prices or MOQs.
+ */
+export function registerSourcingConnectors(
+  registry: ConnectorRegistry,
+  options: SourcingConnectorRegistrationOptions = {},
+): ConnectorRegistry {
+  registry.registerSourcing(new AlibabaSourcingConnector({ ...options }));
+  registry.registerSourcing(new Ali1688SourcingConnector({ ...options }));
   return registry;
 }

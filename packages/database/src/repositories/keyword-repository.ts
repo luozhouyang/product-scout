@@ -1,0 +1,137 @@
+import { asc, count, desc, eq, inArray, type SQL } from 'drizzle-orm';
+
+import type {
+  Keyword,
+  KeywordObservation,
+  TrendObservation,
+} from '@product-intelligence/contracts';
+
+import type { DatabaseClient } from '../client.ts';
+import { keywordObservations, keywords, trendObservations } from '../schema/index.ts';
+
+export interface KeywordObservationQuery {
+  /** Restrict observations to these keyword ids when supplied. */
+  keywordIds?: readonly string[] | undefined;
+  limit?: number | undefined;
+}
+
+export interface TrendObservationQuery {
+  /** Restrict trends to these keyword ids when supplied. */
+  keywordIds?: readonly string[] | undefined;
+  limit?: number | undefined;
+}
+
+type KeywordRow = typeof keywords.$inferSelect;
+type KeywordObservationRow = typeof keywordObservations.$inferSelect;
+type TrendObservationRow = typeof trendObservations.$inferSelect;
+
+/**
+ * Read access to the persisted keyword, keyword-observation and trend tables.
+ *
+ * Nothing is derived or defaulted here: a missing `searchVolume`, `trendIndex`,
+ * `marketId` or `evidenceId` stays `undefined` so callers can distinguish an
+ * absent observation from a measured zero.
+ */
+export class KeywordRepository {
+  constructor(private readonly db: DatabaseClient) {}
+
+  listKeywords(marketId?: string): Keyword[] {
+    const condition = marketId === undefined ? undefined : eq(keywords.marketId, marketId);
+    let statement = this.db.select().from(keywords).$dynamic();
+    if (condition !== undefined) {
+      statement = statement.where(condition);
+    }
+    return statement.orderBy(asc(keywords.normalizedTerm), asc(keywords.id)).all().map(toKeyword);
+  }
+
+  countKeywords(marketId?: string): number {
+    const condition = marketId === undefined ? undefined : eq(keywords.marketId, marketId);
+    let statement = this.db.select({ value: count() }).from(keywords).$dynamic();
+    if (condition !== undefined) {
+      statement = statement.where(condition);
+    }
+    const row = statement.get();
+    return Number(row?.value ?? 0);
+  }
+
+  /** Keyword observations, newest `observedAt` first, then id ascending. */
+  listObservations(keywordIds?: readonly string[], limit?: number): KeywordObservation[] {
+    return this.selectObservations(conditionFor(keywordObservations.keywordId, keywordIds), limit);
+  }
+
+  /** Persisted trend points, newest `periodStart` first, then id ascending. */
+  listTrends(query: TrendObservationQuery = {}): TrendObservation[] {
+    let statement = this.db.select().from(trendObservations).$dynamic();
+    const condition = conditionFor(trendObservations.keywordId, query.keywordIds);
+    if (condition !== undefined) {
+      statement = statement.where(condition);
+    }
+    statement = statement.orderBy(desc(trendObservations.periodStart), asc(trendObservations.id));
+    if (query.limit !== undefined) {
+      statement = statement.limit(query.limit);
+    }
+    return statement.all().map(toTrendObservation);
+  }
+
+  private selectObservations(
+    condition: SQL | undefined,
+    limit: number | undefined,
+  ): KeywordObservation[] {
+    let statement = this.db.select().from(keywordObservations).$dynamic();
+    if (condition !== undefined) {
+      statement = statement.where(condition);
+    }
+    statement = statement.orderBy(
+      desc(keywordObservations.observedAt),
+      asc(keywordObservations.id),
+    );
+    if (limit !== undefined) {
+      statement = statement.limit(limit);
+    }
+    return statement.all().map(toKeywordObservation);
+  }
+}
+
+function conditionFor(
+  column: typeof keywordObservations.keywordId | typeof trendObservations.keywordId,
+  keywordIds: readonly string[] | undefined,
+): SQL | undefined {
+  if (keywordIds === undefined) {
+    return undefined;
+  }
+  const ids = [...new Set(keywordIds.filter((id) => id.trim().length > 0))];
+  return ids.length === 0 ? undefined : inArray(column, ids);
+}
+
+function toKeyword(row: KeywordRow): Keyword {
+  return {
+    id: row.id,
+    term: row.term,
+    normalizedTerm: row.normalizedTerm,
+    ...(row.marketId === null ? {} : { marketId: row.marketId }),
+  };
+}
+
+function toKeywordObservation(row: KeywordObservationRow): KeywordObservation {
+  return {
+    id: row.id,
+    keywordId: row.keywordId,
+    observedAt: row.observedAt,
+    ...(row.searchVolume === null ? {} : { searchVolume: row.searchVolume }),
+    ...(row.trendIndex === null ? {} : { trendIndex: row.trendIndex }),
+    sourceId: row.sourceId,
+    ...(row.evidenceId === null ? {} : { evidenceId: row.evidenceId }),
+  };
+}
+
+function toTrendObservation(row: TrendObservationRow): TrendObservation {
+  return {
+    id: row.id,
+    keywordId: row.keywordId,
+    periodStart: row.periodStart,
+    periodEnd: row.periodEnd,
+    value: row.value,
+    sourceId: row.sourceId,
+    ...(row.evidenceId === null ? {} : { evidenceId: row.evidenceId }),
+  };
+}

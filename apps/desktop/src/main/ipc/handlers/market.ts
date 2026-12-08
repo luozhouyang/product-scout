@@ -1,20 +1,24 @@
 import type {
   CompetitionAnalysis,
   CustomerAnalysis,
+  CustomerAnalysisSegment,
   IpcInput,
   IpcOutput,
   Market,
   MarketOverview,
   TrendObservation,
 } from '@product-intelligence/contracts';
+import { analyzeCustomerSegmentsDetailed, extractReviewThemes } from '@product-intelligence/core';
 import { AppError } from '@product-intelligence/shared';
 
 /**
  * `market.*` IPC handlers.
  *
- * Every number comes from listings persisted in the local SQLite database.
- * Keyword observations and reviews are not wired, so keyword counts are 0 and
- * trend/customer analyses are explicitly empty instead of fabricated.
+ * Listing counts and prices come from listings persisted in the local SQLite
+ * database. Keyword counts and trend points come from the persisted keyword
+ * tables. Customer analysis is derived only from persisted reviews: repeated,
+ * evidence-backed themes are the sole input, and an empty review corpus yields
+ * an empty analysis with an explicit warning instead of invented themes.
  *
  * Registration is intentionally not performed here; the router owns it.
  */
@@ -67,9 +71,37 @@ export interface MarketListingSource {
   list: () => MarketListing[];
 }
 
+/** The narrow review surface customer analysis needs. */
+export interface MarketReview {
+  id: string;
+  rating: number;
+  content: string;
+  evidenceId?: string | undefined;
+}
+
+export interface MarketReviewSource {
+  count: () => number;
+  listAll: (limit?: number) => MarketReview[];
+}
+
+/** The narrow keyword/trend surface the market panels need. */
+export interface MarketKeywordSource {
+  countKeywords: (marketId?: string) => number;
+  listTrends: (query: {
+    keywordIds?: readonly string[] | undefined;
+    limit?: number | undefined;
+  }) => TrendObservation[];
+}
+
 export interface MarketIpcDependencies {
   listings: MarketListingSource;
+  /** Optional so older callers still get an honest empty panel. */
+  reviews?: MarketReviewSource | undefined;
+  keywords?: MarketKeywordSource | undefined;
 }
+
+/** Reviews read for one customer analysis; bounded so IPC stays responsive. */
+const CUSTOMER_REVIEW_LIMIT = 500;
 
 const LOCAL_CORPUS_WARNING =
   'Listing and seller counts come from listings persisted in the local database, not platform-wide totals.';
@@ -169,6 +201,50 @@ function listingShareConcentration(counts: number[]): number {
   return Math.min(1, (hhi * 10_000) / 10_000);
 }
 
+/**
+ * Counts keywords tagged with the resolved market. The ISO country code is
+ * tried as a fallback so the `UK` alias still finds keywords tagged `GB`.
+ */
+function countMarketKeywords(source: MarketKeywordSource | undefined, market: Market): number {
+  if (source === undefined) {
+    return 0;
+  }
+  const byId = source.countKeywords(market.id);
+  if (byId > 0 || market.countryCode === market.id) {
+    return byId;
+  }
+  return source.countKeywords(market.countryCode);
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    if (value.length === 0 || seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
+}
+
+function toCustomerAnalysisSegment(segment: { name: string }): CustomerAnalysisSegment {
+  // `share` is deliberately omitted: segment confidence is not a population
+  // share, and no demographic attribute is inferred.
+  return { name: segment.name };
+}
+
+function emptyCustomerAnalysis(warnings: string[]): CustomerAnalysis {
+  return {
+    segments: [],
+    painPoints: [],
+    motivations: [],
+    confidence: 0,
+    warnings,
+  };
+}
+
 export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): MarketIpcHandlers {
   return {
     'market.getOverview': async (input) => {
@@ -193,7 +269,21 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
           `${corpus.listingsWithoutSeller} listing(s) have no seller id and are excluded from sellerCount.`,
         );
       }
-      warnings.push('Keyword search-volume observations are not available; keywordCount is 0.');
+      const keywordCount = countMarketKeywords(dependencies.keywords, market);
+      if (dependencies.keywords === undefined) {
+        warnings.push('Keyword storage is not wired; keywordCount is 0.');
+      } else if (keywordCount === 0) {
+        const totalKeywords = dependencies.keywords.countKeywords();
+        warnings.push(
+          totalKeywords === 0
+            ? 'No keywords are persisted; keywordCount is 0.'
+            : `${totalKeywords} keyword(s) are persisted but none are tagged with market ${market.id}; keywordCount counts only market-tagged keywords.`,
+        );
+      } else {
+        warnings.push(
+          'keywordCount counts persisted keywords tagged with the market, not search-volume observations.',
+        );
+      }
       warnings.push(
         'confidence is the share of persisted listings with a usable price, not a market-level certainty estimate.',
       );
@@ -204,7 +294,7 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
         available,
         listingCount: corpus.listings.length,
         sellerCount: corpus.sellerIds.size,
-        keywordCount: 0,
+        keywordCount,
         ...(mean === undefined ? {} : { averagePrice: mean }),
         confidence:
           corpus.listings.length === 0 ? 0 : corpus.prices.length / corpus.listings.length,
@@ -212,11 +302,16 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       };
       return overview;
     },
-    'market.getTrends': async () => {
-      // No keyword or trend-observation repository is wired. An empty panel is
-      // the honest response; defaulting values would invent market signal.
-      const trends: TrendObservation[] = [];
-      return trends;
+    'market.getTrends': async (input) => {
+      // Trend points are persisted observations. Without a keyword repository
+      // the honest answer is an empty panel; values are never defaulted.
+      if (dependencies.keywords === undefined) {
+        return [];
+      }
+      return dependencies.keywords.listTrends({
+        ...(input.keywordIds === undefined ? {} : { keywordIds: input.keywordIds }),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      });
     },
     'market.getCompetition': async (input) => {
       const market = resolveMarket(input.marketId);
@@ -266,19 +361,94 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       };
       return competition;
     },
-    'market.getCustomer': async () => {
-      // No review repository is wired into the desktop shell. Every field stays
-      // empty; no segment, pain point or motivation is fabricated.
-      const analysis: CustomerAnalysis = {
-        segments: [],
-        painPoints: [],
-        motivations: [],
-        confidence: 0,
-        warnings: [
-          'Review-backed customer analysis is not available: no review repository is wired.',
-        ],
-      };
-      return analysis;
+    'market.getCustomer': async (input) => {
+      const market = resolveMarket(input.marketId);
+      const warnings: string[] = [];
+      const reviews = dependencies.reviews;
+
+      if (reviews === undefined) {
+        return emptyCustomerAnalysis([
+          'Review storage is not wired; review-backed customer analysis is unavailable.',
+        ]);
+      }
+
+      const total = reviews.count();
+      if (total === 0) {
+        return emptyCustomerAnalysis([
+          'No persisted reviews are available; customer segments, pain points and motivations stay empty.',
+        ]);
+      }
+
+      warnings.push(
+        `Reviews are not market-scoped; the analysis covers all persisted reviews, not only ${market.name}.`,
+      );
+
+      const sample = reviews.listAll(CUSTOMER_REVIEW_LIMIT);
+      if (sample.length === 0) {
+        return emptyCustomerAnalysis([
+          'Review storage reported reviews but returned none; customer analysis is unavailable.',
+        ]);
+      }
+      if (sample.length < total) {
+        warnings.push(
+          `Customer analysis used the ${sample.length} newest of ${total} persisted reviews.`,
+        );
+      }
+
+      const grounded = sample.filter(
+        (review): review is MarketReview & { evidenceId: string } =>
+          (review.evidenceId ?? '').trim().length > 0,
+      );
+      if (grounded.length < sample.length) {
+        warnings.push(
+          `${sample.length - grounded.length} review(s) carry no evidence id and cannot ground a theme.`,
+        );
+      }
+
+      const themes = extractReviewThemes(
+        grounded.map((review) => ({
+          content: review.content,
+          rating: review.rating,
+          evidenceId: review.evidenceId,
+        })),
+      );
+
+      if (themes.length === 0 && grounded.length > 0) {
+        warnings.push(
+          'No repeated, evidence-backed review themes were found; customer segments stay empty.',
+        );
+      }
+
+      const analysis = analyzeCustomerSegmentsDetailed({
+        countrySignals: [],
+        reviewThemes: themes,
+        keywordSignals: [],
+        evidenceIds: uniqueStrings(grounded.map((review) => review.evidenceId ?? '')),
+      });
+      warnings.push(...analysis.warnings.map((warning) => warning.message));
+
+      if (input.nicheId !== undefined) {
+        warnings.push(
+          'nicheId is not stored on reviews; the analysis covers all persisted reviews for the market.',
+        );
+      }
+
+      const painPoints = uniqueStrings(analysis.segments.flatMap((segment) => segment.painPoints));
+      const motivations = uniqueStrings(
+        analysis.segments.flatMap((segment) => segment.purchaseMotivations),
+      );
+      const confidence = analysis.segments.reduce(
+        (maximum, segment) => Math.max(maximum, segment.confidence),
+        0,
+      );
+
+      return {
+        segments: analysis.segments.map(toCustomerAnalysisSegment),
+        painPoints,
+        motivations,
+        confidence,
+        warnings: uniqueStrings(warnings),
+      } satisfies CustomerAnalysis;
     },
   };
 }

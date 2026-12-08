@@ -21,7 +21,9 @@ export { ETSY_CAPABILITIES } from './etsy/capabilities.ts';
 export { EtsyConnector, type EtsyConnectorOptions } from './etsy/connector.ts';
 export {
   registerMarketplaceConnectors,
+  registerSourcingConnectors,
   type MarketplaceConnectorRegistrationOptions,
+  type SourcingConnectorRegistrationOptions,
 } from './register.ts';
 export type { MarketplaceConnectorRuntimeOptions } from './marketplace.ts';
 export { TEMU_CAPABILITIES } from './temu/capabilities.ts';

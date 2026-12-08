@@ -225,6 +225,8 @@ async function bootstrap(): Promise<void> {
       }),
       market: createMarketIpcHandlers({
         listings: container.core.repositories.listings,
+        reviews: container.core.repositories.reviews,
+        keywords: container.core.repositories.keywords,
       }),
       profit: createProfitIpcHandlers({
         profitEngine: container.core.profitEngine,

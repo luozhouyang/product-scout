@@ -10,12 +10,14 @@ import {
   CollectionChunkRepository,
   createDatabase,
   EvidenceRepository,
+  KeywordRepository,
   ListingRepository,
   ObservationRepository,
   OpportunityRepository,
   PlatformRepository,
   ProfitRepository,
   ResearchRepository,
+  ReviewRepository,
   SellerRepository,
   type DatabaseHandle,
 } from '@product-intelligence/database';
@@ -93,6 +95,7 @@ export type { CollectionGateway, CollectionGatewayRequest } from '@product-intel
 export type {
   ListingRecord,
   OpportunityScoreRecord,
+  ReviewRecord,
   SellerRecord,
   SellerStats,
 } from '@product-intelligence/database';
@@ -106,8 +109,12 @@ export type {
 export {
   analyzeCompetition,
   analyzeCustomerSegments,
+  analyzeCustomerSegmentsDetailed,
   discoverProductOpportunities,
+  extractReviewThemes,
   validateMarket,
+  type ReviewInput,
+  type ReviewTheme,
 } from '@product-intelligence/intelligence';
 export {
   calculateBreakEvenPrice,
@@ -124,12 +131,14 @@ export {
 export interface CoreRepositories {
   collectionChunks: CollectionChunkRepository;
   evidence: EvidenceRepository;
+  keywords: KeywordRepository;
   listings: ListingRepository;
   observations: ObservationRepository;
   opportunities: OpportunityRepository;
   platforms: PlatformRepository;
   profits: ProfitRepository;
   research: ResearchRepository;
+  reviews: ReviewRepository;
   sellers: SellerRepository;
 }
 
@@ -203,12 +212,14 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
     const repositories: CoreRepositories = {
       collectionChunks: new CollectionChunkRepository(database.db),
       evidence: new EvidenceRepository(database.db),
+      keywords: new KeywordRepository(database.db),
       listings: new ListingRepository(database.db),
       observations: new ObservationRepository(database.db),
       opportunities: new OpportunityRepository(database.db),
       platforms: new PlatformRepository(database.db),
       profits: new ProfitRepository(database.db),
       research: new ResearchRepository(database.db),
+      reviews: new ReviewRepository(database.db),
       sellers: new SellerRepository(database.db),
     };
 
