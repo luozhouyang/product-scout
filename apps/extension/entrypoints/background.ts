@@ -13,6 +13,7 @@ import {
 } from '../messaging/internal';
 import { ChannelClient, type ChannelClientStatus } from '../messaging/channel-client';
 import { OutboundMessenger } from '../messaging/outbound';
+import { shouldAutoReconnect } from '../messaging/reconnect-policy';
 import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
 import { ResultStore } from '../storage/result-store';
@@ -157,7 +158,14 @@ class ExtensionRuntime {
         await this.publish();
       },
       onChannelReconnect: async () => {
-        if (this.channelClient === null || !this.channelClient.connected) {
+        // The alarm may only retry transient disconnects. `unauthorized` and
+        // `pairing` are terminal-ish: retrying would re-request pairing on the
+        // desktop every 30s (stealing focus) or replay a known-bad token. The
+        // user's explicit reconnect action bypasses this gate.
+        if (
+          this.channelClient === null ||
+          (!this.channelClient.connected && shouldAutoReconnect(this.connection.status))
+        ) {
           await this.reconnect();
         }
       },
