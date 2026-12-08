@@ -222,7 +222,7 @@ function parseSupplier(value: JsonValue, context: ParseContext): ParsedSupplier 
     url,
     verificationStatus,
     metadata: {
-      ...(sourceMetadata ?? {}),
+      ...sourceMetadata,
       platform: context.platform,
       retrievedAt: context.retrievedAt,
     },

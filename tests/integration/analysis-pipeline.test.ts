@@ -158,7 +158,7 @@ describe('analysis pipeline', () => {
 
     const competition = analyzeCompetition({
       nicheId: 'niche-botanical-wall-art',
-      listings: fixture.listings.map((listing, index) => ({
+      listings: fixture.listings.map((listing) => ({
         id: listing.id,
         platform: listing.platformId === fixture.platforms.etsy.id ? 'etsy' : 'temu',
         externalId: listing.externalId,
@@ -297,7 +297,7 @@ describe('analysis pipeline', () => {
     const market = validateSeededMarket(fixture);
     const competition = analyzeCompetition({
       nicheId: 'niche-botanical-wall-art',
-      listings: fixture.listings.map((listing, index) => ({
+      listings: fixture.listings.map((listing) => ({
         id: listing.id,
         title: listing.title,
         reviewCount: listing.reviewCount,
@@ -357,7 +357,7 @@ describe('analysis pipeline', () => {
     const market = validateSeededMarket(fixture);
     const competition = analyzeCompetition({
       nicheId: 'niche-botanical-wall-art',
-      listings: fixture.listings.map((listing, index) => ({
+      listings: fixture.listings.map((listing) => ({
         id: listing.id,
         title: listing.title,
         reviewCount: listing.reviewCount,

@@ -338,7 +338,13 @@ export function TrendLineChart({ series }: TrendLineChartProps) {
             content={
               <ChartTooltipContent
                 labelFormatter={(value) =>
-                  formatObservedPeriod(typeof value === 'string' ? value : String(value ?? ''))
+                  formatObservedPeriod(
+                    typeof value === 'string'
+                      ? value
+                      : typeof value === 'number'
+                        ? String(value)
+                        : '',
+                  )
                 }
               />
             }

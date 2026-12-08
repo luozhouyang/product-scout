@@ -114,8 +114,11 @@ function describeActionError(error: unknown, fallback: string): ActionError {
   const rawMessage =
     isIpcClientError(error) || error instanceof Error
       ? error.message
-      : typeof error === 'object' && error !== null && 'message' in error
-        ? String((error as { message?: unknown }).message ?? '')
+      : typeof error === 'object' &&
+          error !== null &&
+          'message' in error &&
+          typeof (error as { message?: unknown }).message === 'string'
+        ? ((error as { message: string }).message ?? '')
         : '';
   const message = redactFailureReason(rawMessage === '' ? undefined : rawMessage) ?? fallback;
 
