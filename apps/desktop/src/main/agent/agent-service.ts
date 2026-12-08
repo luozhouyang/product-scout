@@ -210,6 +210,13 @@ export class AgentService {
   private readonly controllers = new Map<string, AbortController>();
   /** sessionId → the single run allowed to be active for that session. */
   private readonly activeRunBySession = new Map<string, string>();
+  /**
+   * Session ids deleted during this process's lifetime. A run that was active
+   * when its session was deleted may still unwind and try to write its final
+   * status, assistant message, usage or tool rows; every such write is skipped
+   * so a deleted session can never be resurrected with `DEFAULT_GOAL`.
+   */
+  private readonly deletedSessions = new Set<string>();
 
   constructor(options: AgentServiceOptions) {
     const createModel = options.createModel;
@@ -349,8 +356,25 @@ export class AgentService {
     return this.renameSession(input);
   }
 
+  /**
+   * Deletes a session, stopping any run that is still active for it first.
+   *
+   * The tombstone is recorded before the abort so the run cannot write a late
+   * status/message/tool row while it unwinds, and the repository delete stays
+   * idempotent: deleting an already-missing session reports `deleted: false`
+   * instead of throwing.
+   */
   deleteSession(input: AgentSessionIdInput): { deleted: boolean } {
-    return { deleted: this.repository.deleteSession(input.sessionId) };
+    const { sessionId } = input;
+    const activeRunId = this.activeRunBySession.get(sessionId);
+
+    this.deletedSessions.add(sessionId);
+    if (activeRunId !== undefined) {
+      this.controllers.get(activeRunId)?.abort();
+      this.releaseRun(activeRunId, sessionId);
+    }
+
+    return { deleted: this.repository.deleteSession(sessionId) };
   }
 
   /**
@@ -465,6 +489,9 @@ export class AgentService {
       isCancelled: boolean;
     },
   ): void {
+    // The session was deleted while this run was unwinding: persist nothing.
+    if (this.deletedSessions.has(sessionId)) return;
+
     const parts = redactToolErrorParts(responseMessage.parts, this.redactError);
     // Every AI SDK step inserts a `step-start` marker, so a raw part count is
     // not evidence of an answer: `stream-start` + `finish` alone yields one
@@ -518,6 +545,8 @@ export class AgentService {
     metadata: unknown,
     fallbackModelId: string | undefined,
   ): void {
+    if (this.deletedSessions.has(sessionId)) return;
+
     const usage = readUsageMetadata(metadata, fallbackModelId);
     if (Object.keys(usage).length === 0) return;
 
@@ -544,6 +573,7 @@ export class AgentService {
     seededIds: ReadonlySet<string>,
     status: 'cancelled' | 'failed',
   ): void {
+    if (this.deletedSessions.has(sessionId)) return;
     if (known.size === 0) return;
 
     const error =
@@ -578,6 +608,9 @@ export class AgentService {
     seededIds: Set<string>,
     chunk: UIMessageChunk,
   ): void {
+    // A deleted session must not gain tool rows from a run still draining.
+    if (this.deletedSessions.has(sessionId)) return;
+
     switch (chunk.type) {
       case 'tool-input-available': {
         // The run is driving this call now, so it is eligible for the end-of-run
@@ -731,6 +764,9 @@ export class AgentService {
   }
 
   private saveSessionStatus(sessionId: string, status: AgentSessionStatus): void {
+    // Never recreate a deleted session just to record a late terminal status.
+    if (this.deletedSessions.has(sessionId)) return;
+
     const existing = this.repository.getSession(sessionId);
     const timestamp = this.now();
 

@@ -400,7 +400,12 @@ function SessionRow({
       {confirmingDelete ? (
         <div className="flex flex-col gap-2 rounded-md border border-destructive/40 p-2">
           <p className="text-sm text-destructive">
-            {t('research.history.delete.confirmDescription', { name })}
+            {t(
+              session.status === 'active'
+                ? 'research.history.delete.confirmActiveDescription'
+                : 'research.history.delete.confirmDescription',
+              { name },
+            )}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

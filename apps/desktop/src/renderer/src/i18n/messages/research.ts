@@ -38,6 +38,8 @@ export const zh: Record<string, string> = {
   'history.rename.inputLabel': '会话名称',
   'history.delete.aria': '删除 {name}',
   'history.delete.confirmDescription': '这会永久删除“{name}”及其对话，且无法撤销。',
+  'history.delete.confirmActiveDescription':
+    '这会永久删除“{name}”、停止其正在进行的运行，并删除其对话，且无法撤销。',
   'history.rename.success': '研究会话已重命名。',
   'history.delete.success': '研究会话已删除。',
   'history.actionError.title': '无法更新研究会话',
@@ -150,6 +152,8 @@ export const en: Record<string, string> = {
   'history.delete.aria': 'Delete {name}',
   'history.delete.confirmDescription':
     'This permanently deletes “{name}” and its conversation. This cannot be undone.',
+  'history.delete.confirmActiveDescription':
+    'This permanently deletes “{name}”, stops its active run and deletes its conversation. This cannot be undone.',
   'history.rename.success': 'Research session renamed.',
   'history.delete.success': 'Research session deleted.',
   'history.actionError.title': 'Could not update research session',

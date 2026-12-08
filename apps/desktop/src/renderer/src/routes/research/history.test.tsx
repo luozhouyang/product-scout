@@ -267,6 +267,23 @@ describe('ResearchHistoryPage', () => {
     expect(screen.queryByText('Research session deleted.')).not.toBeInTheDocument();
   });
 
+  it('warns that deleting an active session stops its run', async () => {
+    const user = userEvent.setup();
+    const active: AgentSession = { ...SESSION, status: 'active' };
+    mockQueries({ list: { data: [active] }, detail: {} });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Find low-competition niches' }));
+
+    expect(
+      screen.getByText(
+        'This permanently deletes “Find low-competition niches”, stops its active run and deletes its conversation. This cannot be undone.',
+      ),
+    ).toBeInTheDocument();
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
   it('does not delete until the confirmation is accepted', async () => {
     const user = userEvent.setup();
     mockQueries({ list: { data: [SESSION] }, detail: {} });

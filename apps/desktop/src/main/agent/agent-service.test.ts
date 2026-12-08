@@ -119,6 +119,7 @@ function createService(
     createId?: () => string;
     secrets?: readonly string[];
     resolveSecrets?: AgentServiceOptions['resolveSecrets'];
+    streams?: AgentStreamRegistry;
   },
 ): AgentService {
   const { createId = () => 'run-1', ...rest } = overrides;
@@ -1495,6 +1496,74 @@ describe('AgentService session reads', () => {
     // eslint-disable-next-line typescript/unbound-method -- vitest mock
     expect(repository.deleteSession).toHaveBeenCalledWith('s1');
     expect(service.listSessions()).toEqual([]);
+    expect(service.deleteSession({ sessionId: 'missing' })).toEqual({ deleted: false });
+  });
+});
+
+describe('AgentService deleting an active session', () => {
+  it('stops the active run and ignores its late writes', async () => {
+    const repository = createRepository();
+    const streams = new AgentStreamRegistry();
+    // `releaseRun` disposes the buffer once from `deleteSession` and once from
+    // the run's own `finally`, so two calls means the aborted run fully
+    // unwound before the assertions.
+    const dispose = vi.spyOn(streams, 'dispose');
+    const model = stalledToolModel();
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+      streams,
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('running');
+    });
+
+    const sessionSavesAtDelete = vi.mocked(repository.saveSession).mock.calls.length;
+    const messageSavesAtDelete = vi.mocked(repository.saveMessage).mock.calls.length;
+    const toolSavesAtDelete = vi.mocked(repository.saveToolCall).mock.calls.length;
+    const toolHistoryAtDelete = repository.toolCallHistory.length;
+
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+
+    await vi.waitFor(() => {
+      expect(dispose.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // The aborted run must not recreate the deleted session with DEFAULT_GOAL
+    // or persist a terminal status, assistant message, usage or tool row.
+    expect(repository.sessions.has('s1')).toBe(false);
+    expect(vi.mocked(repository.saveSession).mock.calls.length).toBe(sessionSavesAtDelete);
+    expect(vi.mocked(repository.saveMessage).mock.calls.length).toBe(messageSavesAtDelete);
+    expect(vi.mocked(repository.saveToolCall).mock.calls.length).toBe(toolSavesAtDelete);
+    expect(repository.messages.filter((message) => message.sessionId === 's1')).toEqual([]);
+    expect(repository.toolCalls.filter((call) => call.sessionId === 's1')).toEqual([]);
+    expect(
+      repository.toolCallHistory
+        .slice(toolHistoryAtDelete)
+        .filter((call) => call.sessionId === 's1'),
+    ).toEqual([]);
+  });
+
+  it('still deletes a completed session and reports a missing one idempotently', () => {
+    const repository = createRepository();
+    repository.sessions.set('s1', {
+      id: 's1',
+      goal: 'Find niches',
+      status: 'completed',
+      createdAt: NOW,
+      metadata: {},
+    });
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    expect(repository.sessions.has('s1')).toBe(false);
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: false });
     expect(service.deleteSession({ sessionId: 'missing' })).toEqual({ deleted: false });
   });
 });
