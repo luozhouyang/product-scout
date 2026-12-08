@@ -27,6 +27,7 @@ import {
   CurrencySchema,
   IdSchema,
   IsoDateSchema,
+  JsonObjectSchema,
   NonNegativeIntSchema,
   NonNegativeNumberSchema,
   PositiveIntSchema,
@@ -153,6 +154,13 @@ export const DatabaseBackupResultSchema = z.object({
 
 export type DatabaseBackupResult = z.infer<typeof DatabaseBackupResultSchema>;
 
+export const PlatformUpdateInputSchema = z.object({
+  id: IdSchema,
+  displayName: z.string().min(1),
+});
+
+export type PlatformUpdateInput = z.infer<typeof PlatformUpdateInputSchema>;
+
 export const DashboardCountsSchema = z.object({
   platforms: NonNegativeIntSchema,
   listings: NonNegativeIntSchema,
@@ -185,6 +193,13 @@ export const ResearchIdInputSchema = z.object({
 });
 
 export type ResearchIdInput = z.infer<typeof ResearchIdInputSchema>;
+
+export const ResearchUpdateInputSchema = z.object({
+  id: IdSchema,
+  name: z.string().min(1),
+});
+
+export type ResearchUpdateInput = z.infer<typeof ResearchUpdateInputSchema>;
 
 export const ResearchRerunStepInputSchema = z.object({
   taskId: IdSchema,
@@ -327,6 +342,12 @@ export const ProfitSaveScenarioInputSchema = z.object({
 
 export type ProfitSaveScenarioInput = z.infer<typeof ProfitSaveScenarioInputSchema>;
 
+export const ProfitScenarioIdInputSchema = z.object({
+  id: IdSchema,
+});
+
+export type ProfitScenarioIdInput = z.infer<typeof ProfitScenarioIdInputSchema>;
+
 export const SourcingListSuppliersInputSchema = PaginationSchema.extend({
   query: z.string().optional(),
   platform: z.string().min(1).optional(),
@@ -340,6 +361,21 @@ export const SourcingGetQuotesInputSchema = z.object({
 });
 
 export type SourcingGetQuotesInput = z.infer<typeof SourcingGetQuotesInputSchema>;
+
+/** Upsert payload for a supplier; `verificationStatus` stays required so callers pick it. */
+export const SupplierUpsertSchema = SupplierSchema.extend({
+  id: IdSchema.optional(),
+  name: z.string().min(1),
+  metadata: JsonObjectSchema.optional(),
+});
+
+export type SupplierUpsert = z.infer<typeof SupplierUpsertSchema>;
+
+export const SupplierQuoteUpsertSchema = SupplierQuoteSchema.extend({
+  id: IdSchema.optional(),
+});
+
+export type SupplierQuoteUpsert = z.infer<typeof SupplierQuoteUpsertSchema>;
 
 export const ReportsListInputSchema = PaginationSchema.extend({
   taskId: IdSchema.optional(),
@@ -355,6 +391,12 @@ export const ReportsExportInputSchema = z.object({
 });
 
 export type ReportsExportInput = z.infer<typeof ReportsExportInputSchema>;
+
+export const ReportsIdInputSchema = z.object({
+  reportId: IdSchema,
+});
+
+export type ReportsIdInput = z.infer<typeof ReportsIdInputSchema>;
 
 export const AiProviderKindSchema = z.enum(['openai', 'anthropic', 'openai_compatible', 'ollama']);
 
@@ -383,6 +425,12 @@ export const AiProviderUpsertSchema = z.object({
 });
 
 export type AiProviderUpsert = z.infer<typeof AiProviderUpsertSchema>;
+
+export const AiProviderIdInputSchema = z.object({
+  providerId: IdSchema,
+});
+
+export type AiProviderIdInput = z.infer<typeof AiProviderIdInputSchema>;
 
 export const AiTestProviderInputSchema = z.object({
   providerId: IdSchema,
@@ -512,6 +560,10 @@ export const IpcMap = {
     input: z.object({ id: IdSchema, enabled: z.boolean() }),
     output: PlatformSchema,
   },
+  'platforms.update': {
+    input: PlatformUpdateInputSchema,
+    output: PlatformSchema,
+  },
   'dashboard.getSummary': { input: z.undefined(), output: DashboardSummarySchema },
   'evidence.get': {
     input: z.object({ evidenceId: IdSchema }),
@@ -529,6 +581,11 @@ export const IpcMap = {
     output: ResearchTaskStepSchema,
   },
   'research.plan': { input: ResearchPlanInputSchema, output: AgentPlanSchema },
+  'research.update': { input: ResearchUpdateInputSchema, output: ResearchTaskSchema },
+  'research.delete': {
+    input: ResearchIdInputSchema,
+    output: z.object({ deleted: z.boolean() }),
+  },
   'opportunities.list': {
     input: OpportunityListInputSchema,
     output: z.array(OpportunitySchema),
@@ -559,6 +616,14 @@ export const IpcMap = {
     input: ProfitSaveScenarioInputSchema,
     output: ProfitScenarioSchema,
   },
+  'profit.listScenarios': {
+    input: PaginationSchema,
+    output: z.array(ProfitScenarioSchema),
+  },
+  'profit.deleteScenario': {
+    input: ProfitScenarioIdInputSchema,
+    output: z.object({ deleted: z.boolean() }),
+  },
   'sourcing.listSuppliers': {
     input: SourcingListSuppliersInputSchema,
     output: z.array(SupplierSchema),
@@ -567,10 +632,32 @@ export const IpcMap = {
     input: SourcingGetQuotesInputSchema,
     output: z.array(SupplierQuoteSchema),
   },
+  'sourcing.saveSupplier': { input: SupplierUpsertSchema, output: SupplierSchema },
+  'sourcing.deleteSupplier': {
+    input: z.object({ id: IdSchema }),
+    output: z.object({ deleted: z.boolean() }),
+  },
+  'sourcing.saveQuote': { input: SupplierQuoteUpsertSchema, output: SupplierQuoteSchema },
+  'sourcing.deleteQuote': {
+    input: z.object({ id: IdSchema }),
+    output: z.object({ deleted: z.boolean() }),
+  },
   'reports.list': { input: ReportsListInputSchema, output: z.array(ResearchReportSchema) },
   'reports.export': { input: ReportsExportInputSchema, output: ResearchReportSchema },
+  'reports.delete': {
+    input: ReportsIdInputSchema,
+    output: z.object({ deleted: z.boolean() }),
+  },
+  'reports.open': {
+    input: ReportsIdInputSchema,
+    output: z.object({ opened: z.boolean() }),
+  },
   'ai.listProviders': { input: z.undefined(), output: z.array(AiProviderSchema) },
   'ai.saveProvider': { input: AiProviderUpsertSchema, output: AiProviderSchema },
+  'ai.deleteProvider': {
+    input: AiProviderIdInputSchema,
+    output: z.object({ deleted: z.boolean() }),
+  },
   'ai.testProvider': { input: AiTestProviderInputSchema, output: AiTestProviderResultSchema },
   'ai.chat': { input: AiChatInputSchema, output: AiChatResultSchema },
   'skills.list': { input: z.undefined(), output: z.array(SkillSchema) },
