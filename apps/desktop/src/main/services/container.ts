@@ -15,12 +15,14 @@ import { AppError } from '@product-intelligence/shared';
 import type { Logger } from 'pino';
 
 import { createAppPaths, type AppPaths } from '../app-paths';
+import { PairingManager } from '../channel/pairing.ts';
+import { startChannelServer, type ChannelServer } from '../channel/server.ts';
+import { ChannelStateStore } from '../channel/state-store.ts';
 import { ExtensionGateway } from '../native-messaging/gateway';
 import {
   installNativeHostFromResources,
   type NativeHostInstallation,
 } from '../native-messaging/host-installer';
-import { startNativeMessagingServer, type NativeMessagingServer } from '../native-messaging/server';
 import type { ExecFn, NativeHostBrowser } from '../native-messaging/wire';
 import {
   createNativeHostConfig,
@@ -32,9 +34,9 @@ import {
  * Desktop composition root.
  *
  * Owns the resources whose lifetime is the application process: the SQLite
- * handle (through the core container), the native messaging socket server and
- * the extension gateway. The IPC router is intentionally not imported here;
- * Task 1.2 registers handlers against this container.
+ * handle (through the core container), the browser channel WebSocket server
+ * and the extension gateway. The IPC router is intentionally not imported
+ * here; Task 1.2 registers handlers against this container.
  */
 
 export interface DesktopContainerOptions {
@@ -49,12 +51,19 @@ export interface DesktopContainerOptions {
   resourcesPath?: string;
   logger?: Logger;
   now?: () => Date;
+  /** Fixed production port; tests pass 0 for an ephemeral port. */
+  channelPort?: number;
+  appVersion?: string;
+  /** Injected in tests; otherwise created from `<userData>/channel/state.json`. */
+  pairing?: PairingManager;
+  /** Notifies the main process so it can forward `extension.statusChanged`. */
+  onStatusChanged?: () => void;
   /**
    * Internal bridge used by `createDesktopContainer`: the gateway is created
    * before the server so the core transport can reference it. Not part of the
    * public shutdown contract.
    */
-  onServerChanged?: (server: NativeMessagingServer | undefined) => void;
+  onServerChanged?: (server: ChannelServer | undefined) => void;
 }
 
 export interface InstallNativeHostOptions {
@@ -70,7 +79,11 @@ export interface InstallNativeHostOptions {
 export interface ExtensionConnectionStatus {
   connected: boolean;
   connectionCount: number;
-  socketPath?: string;
+  port: number;
+  auth: 'paired' | 'unpaired';
+  extensionId?: string;
+  extensionVersion?: string;
+  lastSeenAt?: string;
 }
 
 export class DesktopContainer {
@@ -78,14 +91,16 @@ export class DesktopContainer {
   readonly core: CoreContainer;
   readonly gateway: ExtensionGateway;
   readonly databasePath: string;
+  readonly pairing: PairingManager;
 
   private readonly logger: Logger | undefined;
   private readonly resourcesPath: string | undefined;
-  private readonly onServerChanged:
-    | ((server: NativeMessagingServer | undefined) => void)
-    | undefined;
+  private readonly onServerChanged: ((server: ChannelServer | undefined) => void) | undefined;
+  private readonly channelPort: number;
+  private readonly appVersion: string;
+  private readonly onStatusChanged: (() => void) | undefined;
   private readonly unsubscribeGateway: () => void;
-  private server: NativeMessagingServer | undefined;
+  private server: ChannelServer | undefined;
   /** Survives config-file removal so a reinstall keeps the running server token. */
   private nativeHostConfig: NativeHostConfig | undefined;
   private startPromise: Promise<void> | undefined;
@@ -106,6 +121,14 @@ export class DesktopContainer {
     this.logger = options.logger;
     this.resourcesPath = options.resourcesPath;
     this.onServerChanged = options.onServerChanged;
+    this.channelPort = options.channelPort ?? 47831;
+    this.appVersion = options.appVersion ?? '0.0.0';
+    this.onStatusChanged = options.onStatusChanged;
+    this.pairing =
+      options.pairing ??
+      new PairingManager({
+        store: new ChannelStateStore(join(appPaths.userData, 'channel', 'state.json')),
+      });
     this.unsubscribeGateway = gateway.onEvent((event) => {
       if (event.type === 'task.completed') {
         this.core.collectionService.handleCompleted(event.taskId);
@@ -119,16 +142,29 @@ export class DesktopContainer {
     return this.core.events;
   }
 
-  get socketPath(): string | undefined {
-    return this.server?.socketPath;
+  get channelStatus() {
+    return (
+      this.server?.getStatus() ?? {
+        connected: false,
+        pending: this.pairing.pendingRequest !== undefined,
+        port: this.channelPort,
+      }
+    );
   }
 
   get extensionStatus(): ExtensionConnectionStatus {
-    const count = this.server?.connectionCount ?? 0;
+    const status = this.channelStatus;
+    const pairing = this.pairing.status();
     return {
-      connected: count > 0,
-      connectionCount: count,
-      ...(this.server === undefined ? {} : { socketPath: this.server.socketPath }),
+      connected: status.connected,
+      connectionCount: status.connected ? 1 : 0,
+      port: status.port,
+      auth: pairing.auth,
+      ...(pairing.extensionId === undefined ? {} : { extensionId: pairing.extensionId }),
+      ...(pairing.extensionVersion === undefined
+        ? {}
+        : { extensionVersion: pairing.extensionVersion }),
+      ...(pairing.lastSeenAt === undefined ? {} : { lastSeenAt: pairing.lastSeenAt }),
     };
   }
 
@@ -140,7 +176,7 @@ export class DesktopContainer {
     return this.loadOrCreateNativeHostConfig();
   }
 
-  /** Starts the native messaging socket server. Idempotent. */
+  /** Starts the browser channel server. Idempotent. */
   start(): Promise<void> {
     if (this.startPromise === undefined) {
       this.startPromise = this.startServer().catch((error: unknown) => {
@@ -156,23 +192,27 @@ export class DesktopContainer {
       return;
     }
 
-    const config = await this.loadOrCreateNativeHostConfig();
-    const server = await startNativeMessagingServer({
-      socketPath: config.socketPath,
-      token: config.token,
+    await this.pairing.load();
+    const server = await startChannelServer({
+      pairing: this.pairing,
+      port: this.channelPort,
+      appVersion: this.appVersion,
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
         this.awaitingReconnect = true;
         this.gateway.handleDisconnect();
       },
+      onStatusChanged: () => {
+        this.onStatusChanged?.();
+      },
       onError: (error) => {
-        this.logger?.error({ err: error }, 'native messaging server error');
+        this.logger?.error({ err: error }, 'browser channel error');
       },
     });
 
     this.server = server;
     this.onServerChanged?.(server);
-    this.logger?.info({ socketPath: config.socketPath }, 'native messaging server listening');
+    this.logger?.info({ port: server.port }, 'browser channel listening');
 
     const recovered = this.core.collectionService.recoverInterruptedTasks();
     if (recovered.length > 0) {
@@ -303,7 +343,7 @@ export class DesktopContainer {
       try {
         await server.close();
       } catch (error) {
-        this.logger?.warn({ err: error }, 'failed to close native messaging server');
+        this.logger?.warn({ err: error }, 'failed to close browser channel');
       }
     }
 
@@ -372,7 +412,7 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
   // The gateway is created before the server because the core transport and the
   // gateway's own send path must exist during container construction. The
   // holder lets the server be attached later without exposing mutable state.
-  const holder: { server: NativeMessagingServer | undefined } = { server: undefined };
+  const holder: { server: ChannelServer | undefined } = { server: undefined };
 
   const gateway = new ExtensionGateway({
     send: (envelope) => {

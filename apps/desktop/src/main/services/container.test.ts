@@ -1,5 +1,3 @@
-import { rm } from 'node:fs/promises';
-
 import type { CoreContainer } from '@product-intelligence/core/container';
 import { EventBus } from '@product-intelligence/core';
 import type { CollectResultPayload, MessageEnvelope } from '@product-intelligence/contracts';
@@ -46,7 +44,7 @@ interface Harness {
   order: string[];
 }
 
-function createHarness(): Harness {
+function createHarness(options: { channelPort?: number; appVersion?: string } = {}): Harness {
   const order: string[] = [];
   const events = new EventBus();
   const collection: CollectionStub = {
@@ -75,7 +73,7 @@ function createHarness(): Harness {
     acceptTimeoutMs: 1_000,
     now: () => new Date(NOW),
   });
-  const container = new DesktopContainer(APP_PATHS, core, gateway);
+  const container = new DesktopContainer(APP_PATHS, core, gateway, options);
   return { container, gateway, collection, order };
 }
 
@@ -221,12 +219,19 @@ describe('DesktopContainer', () => {
     expect(harness.order).toEqual(['idle', 'close']);
   });
 
-  it('caches the native host token even if the config file is removed', async () => {
-    const first = await harness.container.getNativeHostConfig();
-    await rm(harness.container.appPaths.nativeHostConfig, { force: true });
-    const second = await harness.container.getNativeHostConfig();
-
-    expect(second.token).toBe(first.token);
-    expect(second.socketPath).toBe(first.socketPath);
+  it('starts the channel server on an ephemeral port and reports unpaired status', async () => {
+    const local = createHarness({ channelPort: 0, appVersion: '0.1.0' });
+    await local.container.start();
+    try {
+      const response = await fetch(`http://127.0.0.1:${local.container.channelStatus.port}/health`);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        service: 'product-intelligence',
+        auth: 'unpaired',
+      });
+      expect(local.container.extensionStatus).toMatchObject({ connected: false, auth: 'unpaired' });
+    } finally {
+      await local.container.stop();
+    }
   });
 });

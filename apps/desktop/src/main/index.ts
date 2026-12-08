@@ -103,6 +103,7 @@ async function bootstrap(): Promise<void> {
       appPaths,
       logger,
       migrationsFolder,
+      appVersion: app.getVersion(),
       ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
     });
   } catch (error) {
