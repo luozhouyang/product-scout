@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ResearchReport } from '@product-intelligence/contracts';
+import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider, translate, type Locale } from '../../i18n';
 import {
   ReportHistory,
   formatEvidenceCount,
@@ -30,23 +32,37 @@ const PDF_REPORT: ResearchReport = {
   evidenceIds: ['e4'],
 };
 
+const enT = (key: string, params?: Record<string, string | number>): string =>
+  translate('en', key, params);
+
+function renderHistory(
+  props: ComponentProps<typeof ReportHistory>,
+  locale: Locale = 'zh-CN',
+) {
+  return render(
+    <I18nProvider initialLocale={locale}>
+      <ReportHistory {...props} />
+    </I18nProvider>,
+  );
+}
+
 describe('ReportHistory', () => {
   it('lists format, generation time, opportunities and evidence counts', () => {
-    render(<ReportHistory reports={[MARKDOWN_REPORT, PDF_REPORT]} />);
+    renderHistory({ reports: [MARKDOWN_REPORT, PDF_REPORT] });
 
-    const list = screen.getByRole('list', { name: 'Reports' });
+    const list = screen.getByRole('list', { name: '报告' });
     expect(within(list).getByText('Markdown')).toBeInTheDocument();
     expect(within(list).getByText('PDF')).toBeInTheDocument();
     expect(screen.getByText(formatGeneratedAt(MARKDOWN_REPORT.generatedAt))).toBeInTheDocument();
     expect(screen.getByText('opp-1, opp-2')).toBeInTheDocument();
-    expect(screen.getByText('3 evidence items')).toBeInTheDocument();
-    expect(screen.getByText('1 evidence item')).toBeInTheDocument();
+    expect(screen.getByText('3 条证据')).toBeInTheDocument();
+    expect(screen.getByText('1 条证据')).toBeInTheDocument();
     expect(screen.getByText('/reports/report-1.md')).toBeInTheDocument();
   });
 
   it('filters reports by stored format', async () => {
     const user = userEvent.setup();
-    render(<ReportHistory reports={[MARKDOWN_REPORT, PDF_REPORT]} />);
+    renderHistory({ reports: [MARKDOWN_REPORT, PDF_REPORT] });
 
     await user.click(screen.getByRole('button', { name: 'PDF' }));
 
@@ -56,62 +72,129 @@ describe('ReportHistory', () => {
     expect(screen.queryByText('opp-1, opp-2')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'CSV' }));
-    expect(screen.getByText('No reports in this format')).toBeInTheDocument();
+    expect(screen.getByText('该格式暂无报告')).toBeInTheDocument();
   });
 
   it('calls the export callback with the selected report', async () => {
     const user = userEvent.setup();
     const onExport = vi.fn();
-    render(<ReportHistory reports={[MARKDOWN_REPORT]} onExport={onExport} />);
+    renderHistory({ reports: [MARKDOWN_REPORT], onExport });
 
-    await user.click(screen.getByRole('button', { name: 'Export Markdown' }));
+    await user.click(screen.getByRole('button', { name: '导出 Markdown' }));
 
     expect(onExport).toHaveBeenCalledWith(MARKDOWN_REPORT);
   });
 
   it('disables and labels only the exporting row', () => {
-    render(
-      <ReportHistory
-        reports={[MARKDOWN_REPORT, PDF_REPORT]}
-        pendingReportIds={new Set(['report-1'])}
-        onExport={vi.fn()}
-      />,
-    );
+    renderHistory({
+      reports: [MARKDOWN_REPORT, PDF_REPORT],
+      pendingReportIds: new Set(['report-1']),
+      onExport: vi.fn(),
+    });
 
-    expect(screen.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Export PDF' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '正在导出…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '导出 PDF' })).toBeEnabled();
   });
 
   it('requires an explicit confirmation before deleting', async () => {
     const user = userEvent.setup();
     const onDelete = vi.fn();
-    render(<ReportHistory reports={[MARKDOWN_REPORT]} onDelete={onDelete} />);
+    renderHistory({ reports: [MARKDOWN_REPORT], onDelete });
 
-    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: '删除' }));
     expect(onDelete).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    await user.click(screen.getByRole('button', { name: '确认删除' }));
     expect(onDelete).toHaveBeenCalledWith(MARKDOWN_REPORT);
   });
 
+  it('cancels a pending delete confirmation', async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    renderHistory({ reports: [MARKDOWN_REPORT], onDelete });
+
+    await user.click(screen.getByRole('button', { name: '删除' }));
+    await user.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('button', { name: '确认删除' })).not.toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it('calls the open callback with the selected report', async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    renderHistory({ reports: [MARKDOWN_REPORT], onOpen });
+
+    await user.click(screen.getByRole('button', { name: '打开' }));
+
+    expect(onOpen).toHaveBeenCalledWith(MARKDOWN_REPORT);
+  });
+
+  it('keeps delete and open pending state per row', () => {
+    renderHistory({
+      reports: [MARKDOWN_REPORT, PDF_REPORT],
+      deletingReportIds: new Set(['report-1']),
+      openingReportIds: new Set(['report-2']),
+      onDelete: vi.fn(),
+      onOpen: vi.fn(),
+    });
+
+    const rows = screen.getAllByRole('listitem');
+    expect(within(rows[0]).getByRole('button', { name: '正在删除…' })).toBeDisabled();
+    expect(within(rows[0]).getByRole('button', { name: '打开' })).toBeDisabled();
+    expect(within(rows[1]).getByRole('button', { name: '正在打开…' })).toBeDisabled();
+    expect(within(rows[1]).getByRole('button', { name: '删除' })).toBeDisabled();
+  });
+
   it('shows loading, empty and error states honestly', () => {
-    const { rerender } = render(<ReportHistory reports={[]} isLoading />);
-    expect(screen.getByText('Loading reports…')).toBeInTheDocument();
+    const { rerender } = renderHistory({ reports: [], isLoading: true });
+    expect(screen.getByText('正在加载报告…')).toBeInTheDocument();
 
-    rerender(<ReportHistory reports={[]} />);
-    expect(screen.getByText('No reports yet')).toBeInTheDocument();
+    rerender(
+      <I18nProvider initialLocale="zh-CN">
+        <ReportHistory reports={[]} />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('暂无报告')).toBeInTheDocument();
 
-    rerender(<ReportHistory reports={[]} error="The reports database is offline." />);
-    expect(screen.getByText('Reports unavailable')).toBeInTheDocument();
+    rerender(
+      <I18nProvider initialLocale="zh-CN">
+        <ReportHistory reports={[]} error="The reports database is offline." />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('报告不可用')).toBeInTheDocument();
     expect(screen.getByText('The reports database is offline.')).toBeInTheDocument();
+  });
+
+  it('renders labels and empty copy in English', () => {
+    renderHistory(
+      {
+        reports: [MARKDOWN_REPORT, PDF_REPORT],
+        onExport: vi.fn(),
+        onDelete: vi.fn(),
+        onOpen: vi.fn(),
+      },
+      'en',
+    );
+
+    expect(screen.getByRole('group', { name: 'Filter reports by format' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Reports' })).toBeInTheDocument();
+    expect(screen.getAllByText('Task')).toHaveLength(2);
+    expect(screen.getAllByText('Opportunities')).toHaveLength(2);
+    expect(screen.getAllByText('Evidence')).toHaveLength(2);
+    expect(screen.getByText('3 evidence items')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export Markdown' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(2);
   });
 
   it('formats labels without inventing data', () => {
     expect(reportFormatLabel('markdown')).toBe('Markdown');
     expect(reportFormatLabel('xlsx')).toBe('XLSX');
-    expect(formatEvidenceCount(0)).toBe('0 evidence items');
-    expect(formatEvidenceCount(1)).toBe('1 evidence item');
-    expect(formatEvidenceCount(3)).toBe('3 evidence items');
+    expect(formatEvidenceCount(0, enT)).toBe('0 evidence items');
+    expect(formatEvidenceCount(1, enT)).toBe('1 evidence item');
+    expect(formatEvidenceCount(3, enT)).toBe('3 evidence items');
     expect(formatGeneratedAt('not-a-date')).toBe('not-a-date');
   });
 });

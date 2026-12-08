@@ -4,6 +4,7 @@ import { Button } from '@product-intelligence/ui/components/button';
 import { useState } from 'react';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT, type TranslateFunction } from '../../i18n';
 
 const FORMATS: readonly ReportFormat[] = ['markdown', 'pdf', 'csv', 'xlsx'];
 
@@ -23,12 +24,12 @@ export function formatGeneratedAt(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-export function formatEvidenceCount(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? 'evidence item' : 'evidence items'}`;
+export function formatEvidenceCount(count: number, t: TranslateFunction): string {
+  return t(count === 1 ? 'reports.evidence.one' : 'reports.evidence.items', { count });
 }
 
-function opportunitiesLabel(ids: readonly string[]): string {
-  return ids.length === 0 ? 'None' : ids.join(', ');
+function opportunitiesLabel(ids: readonly string[], t: TranslateFunction): string {
+  return ids.length === 0 ? t('reports.row.none') : ids.join(', ');
 }
 
 export interface ReportHistoryProps {
@@ -38,36 +39,68 @@ export interface ReportHistoryProps {
   error?: string | null | undefined;
   /** Report ids currently being re-exported; only those rows are disabled. */
   pendingReportIds?: ReadonlySet<string> | undefined;
+  /** Report ids currently being deleted; only those rows are disabled. */
+  deletingReportIds?: ReadonlySet<string> | undefined;
+  /** Report ids currently being opened; only those rows are disabled. */
+  openingReportIds?: ReadonlySet<string> | undefined;
   /** Re-export an existing report in its stored format. */
   onExport?: ((report: ResearchReport) => void) | undefined;
   /** Delete an existing report after an explicit confirmation. */
   onDelete?: ((report: ResearchReport) => void) | undefined;
+  /** Open an existing report with the system default application. */
+  onOpen?: ((report: ResearchReport) => void) | undefined;
 }
 
 function DeleteButton({
   report,
+  isDeleting,
+  isBusy,
   onDelete,
 }: {
   report: ResearchReport;
+  isDeleting: boolean;
+  isBusy: boolean;
   onDelete: (report: ResearchReport) => void;
 }) {
+  const t = useT();
   const [confirming, setConfirming] = useState(false);
+
+  if (isDeleting) {
+    return (
+      <Button variant="destructive" size="sm" disabled>
+        {t('reports.delete.pending')}
+      </Button>
+    );
+  }
 
   if (!confirming) {
     return (
-      <Button variant="destructive" size="sm" onClick={() => setConfirming(true)}>
-        Delete
+      <Button variant="destructive" size="sm" disabled={isBusy} onClick={() => setConfirming(true)}>
+        {t('reports.delete.button')}
       </Button>
     );
   }
 
   return (
     <span className="flex items-center gap-2">
-      <Button variant="destructive" size="sm" onClick={() => onDelete(report)}>
-        Confirm delete
+      <Button
+        variant="destructive"
+        size="sm"
+        onClick={() => {
+          setConfirming(false);
+          onDelete(report);
+        }}
+      >
+        {t('reports.delete.confirm')}
       </Button>
-      <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
-        Cancel
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          setConfirming(false);
+        }}
+      >
+        {t('reports.delete.cancel')}
       </Button>
     </span>
   );
@@ -75,17 +108,26 @@ function DeleteButton({
 
 function ReportRow({
   report,
-  isPending,
+  isExporting,
+  isDeleting,
+  isOpening,
   onExport,
   onDelete,
+  onOpen,
 }: {
   report: ResearchReport;
-  isPending: boolean;
+  isExporting: boolean;
+  isDeleting: boolean;
+  isOpening: boolean;
   onExport?: ((report: ResearchReport) => void) | undefined;
   onDelete?: ((report: ResearchReport) => void) | undefined;
+  onOpen?: ((report: ResearchReport) => void) | undefined;
 }) {
+  const t = useT();
+  const isBusy = isExporting || isDeleting || isOpening;
+
   return (
-    <li className="flex flex-col gap-3 rounded-lg border border-border p-3" aria-busy={isPending}>
+    <li className="flex flex-col gap-3 rounded-lg border border-border p-3" aria-busy={isBusy}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">{reportFormatLabel(report.format)}</Badge>
         <span className="text-xs text-muted-foreground">
@@ -96,16 +138,16 @@ function ReportRow({
 
       <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Task</dt>
+          <dt className="text-xs text-muted-foreground">{t('reports.row.task')}</dt>
           <dd className="truncate font-mono text-sm">{report.taskId}</dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Opportunities</dt>
-          <dd className="truncate text-sm">{opportunitiesLabel(report.opportunityIds)}</dd>
+          <dt className="text-xs text-muted-foreground">{t('reports.row.opportunities')}</dt>
+          <dd className="truncate text-sm">{opportunitiesLabel(report.opportunityIds, t)}</dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Evidence</dt>
-          <dd className="text-sm">{formatEvidenceCount(report.evidenceIds.length)}</dd>
+          <dt className="text-xs text-muted-foreground">{t('reports.row.evidence')}</dt>
+          <dd className="text-sm">{formatEvidenceCount(report.evidenceIds.length, t)}</dd>
         </div>
       </dl>
 
@@ -113,19 +155,28 @@ function ReportRow({
         {report.filePath}
       </code>
 
-      {onExport === undefined && onDelete === undefined ? null : (
+      {onExport === undefined && onDelete === undefined && onOpen === undefined ? null : (
         <div className="flex flex-wrap items-center gap-2">
-          {onExport === undefined ? null : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isPending}
-              onClick={() => onExport(report)}
-            >
-              {isPending ? 'Exporting…' : `Export ${reportFormatLabel(report.format)}`}
+          {onOpen === undefined ? null : (
+            <Button variant="outline" size="sm" disabled={isBusy} onClick={() => onOpen(report)}>
+              {isOpening ? t('reports.open.pending') : t('reports.open.button')}
             </Button>
           )}
-          {onDelete === undefined ? null : <DeleteButton report={report} onDelete={onDelete} />}
+          {onExport === undefined ? null : (
+            <Button variant="outline" size="sm" disabled={isBusy} onClick={() => onExport(report)}>
+              {isExporting
+                ? t('reports.export.pending')
+                : t('reports.export.button', { format: reportFormatLabel(report.format) })}
+            </Button>
+          )}
+          {onDelete === undefined ? null : (
+            <DeleteButton
+              report={report}
+              isDeleting={isDeleting}
+              isBusy={isBusy}
+              onDelete={onDelete}
+            />
+          )}
         </div>
       )}
     </li>
@@ -144,26 +195,29 @@ export function ReportHistory({
   isLoading,
   error,
   pendingReportIds,
+  deletingReportIds,
+  openingReportIds,
   onExport,
   onDelete,
+  onOpen,
 }: ReportHistoryProps) {
+  const t = useT();
   const [formatFilter, setFormatFilter] = useState<ReportFormat | 'all'>('all');
   const pending = pendingReportIds ?? new Set<string>();
+  const deleting = deletingReportIds ?? new Set<string>();
+  const opening = openingReportIds ?? new Set<string>();
 
   if (isLoading === true) {
-    return <EmptyState title="Loading reports…" />;
+    return <EmptyState title={t('reports.loading')} />;
   }
 
   if (error !== undefined && error !== null) {
-    return <EmptyState title="Reports unavailable" description={error} />;
+    return <EmptyState title={t('reports.unavailable')} description={error} />;
   }
 
   if (reports.length === 0) {
     return (
-      <EmptyState
-        title="No reports yet"
-        description="Generated reports appear here with their format, evidence and file path."
-      />
+      <EmptyState title={t('reports.empty.title')} description={t('reports.empty.description')} />
     );
   }
 
@@ -173,14 +227,14 @@ export function ReportHistory({
 
   return (
     <div className="flex flex-col gap-4">
-      <div role="group" aria-label="Filter reports by format" className="flex flex-wrap gap-2">
+      <div role="group" aria-label={t('reports.filter.label')} className="flex flex-wrap gap-2">
         <Button
           variant={formatFilter === 'all' ? 'secondary' : 'outline'}
           size="sm"
           aria-pressed={formatFilter === 'all'}
           onClick={() => setFormatFilter('all')}
         >
-          All
+          {t('reports.filter.all')}
         </Button>
         {FORMATS.map((format) => (
           <Button
@@ -197,22 +251,27 @@ export function ReportHistory({
 
       {visibleReports.length === 0 ? (
         <EmptyState
-          title="No reports in this format"
+          title={t('reports.filter.empty.title')}
           description={
             emptyFormat === undefined
-              ? 'No reports have been generated yet.'
-              : `No ${reportFormatLabel(emptyFormat)} report has been generated yet.`
+              ? t('reports.filter.empty.description')
+              : t('reports.filter.empty.descriptionFormat', {
+                  format: reportFormatLabel(emptyFormat),
+                })
           }
         />
       ) : (
-        <ul className="flex flex-col gap-2" aria-label="Reports">
+        <ul className="flex flex-col gap-2" aria-label={t('reports.list.label')}>
           {visibleReports.map((report) => (
             <ReportRow
               key={report.id}
               report={report}
-              isPending={pending.has(report.id)}
+              isExporting={pending.has(report.id)}
+              isDeleting={deleting.has(report.id)}
+              isOpening={opening.has(report.id)}
               onExport={onExport}
               onDelete={onDelete}
+              onOpen={onOpen}
             />
           ))}
         </ul>
