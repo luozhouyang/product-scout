@@ -10,6 +10,8 @@ import { Button } from '@product-intelligence/ui/components/button';
 import type { IpcEventPayload } from '@product-intelligence/contracts';
 import { useEffect, useState } from 'react';
 
+import { invokeIpc } from '../../lib/ipc';
+
 type PairingRequest = IpcEventPayload<'extension.pairingRequest'>;
 
 export function PairingApprovalDialog() {
@@ -24,13 +26,33 @@ export function PairingApprovalDialog() {
     [],
   );
 
+  // The pending request is cancelled after the 60s pairing timeout (or by a
+  // revoke/deny happening elsewhere). A status event is the signal to re-read
+  // the status and dismiss a dialog whose request is no longer pending.
+  useEffect(
+    () =>
+      window.productIntelligence.on('extension.statusChanged', () => {
+        void invokeIpc('extension.getStatus', undefined)
+          .then((status) => {
+            if (status.auth !== 'pending') {
+              setRequest(undefined);
+            }
+          })
+          .catch(() => {
+            // A failed status read leaves the dialog as-is; the user can still
+            // respond and the next event retries.
+          });
+      }),
+    [],
+  );
+
   const respond = async (approve: boolean): Promise<void> => {
     if (request === undefined) {
       return;
     }
     setPending(true);
     try {
-      await window.productIntelligence.invoke('extension.respondPairing', {
+      await invokeIpc('extension.respondPairing', {
         requestId: request.requestId,
         approve,
       });

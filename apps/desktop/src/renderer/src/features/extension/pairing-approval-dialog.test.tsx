@@ -9,14 +9,14 @@ const { onMock, invokeMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
 }));
 
-let capturedListener: ((payload: unknown) => void) | undefined;
+const listeners = new Map<string, (payload: unknown) => void>();
 
 beforeEach(() => {
   onMock.mockReset();
   invokeMock.mockReset();
-  capturedListener = undefined;
-  onMock.mockImplementation((_event: string, listener: (payload: unknown) => void) => {
-    capturedListener = listener;
+  listeners.clear();
+  onMock.mockImplementation((event: string, listener: (payload: unknown) => void) => {
+    listeners.set(event, listener);
     return vi.fn();
   });
   invokeMock.mockResolvedValue({ ok: true });
@@ -35,16 +35,16 @@ const REQUEST = {
   requestedAt: '2026-12-08T00:00:00.000Z',
 };
 
-function emit(payload: unknown): void {
+function emit(event: string, payload: unknown): void {
   act(() => {
-    capturedListener?.(payload);
+    listeners.get(event)?.(payload);
   });
 }
 
 describe('PairingApprovalDialog', () => {
   it('approves the pairing request with its id', async () => {
     render(<PairingApprovalDialog />);
-    emit(REQUEST);
+    emit('extension.pairingRequest', REQUEST);
 
     expect(await screen.findByText(EXTENSION_ID)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }));
@@ -59,7 +59,7 @@ describe('PairingApprovalDialog', () => {
 
   it('denies the pairing request with its id', async () => {
     render(<PairingApprovalDialog />);
-    emit(REQUEST);
+    emit('extension.pairingRequest', REQUEST);
 
     await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
 
@@ -69,5 +69,28 @@ describe('PairingApprovalDialog', () => {
         approve: false,
       }),
     );
+  });
+
+  it('dismisses the dialog when the status is no longer pending', async () => {
+    render(<PairingApprovalDialog />);
+    emit('extension.pairingRequest', REQUEST);
+    expect(await screen.findByText(EXTENSION_ID)).toBeInTheDocument();
+
+    invokeMock.mockResolvedValue({ installed: false, connected: false, auth: 'unpaired' });
+    emit('extension.statusChanged', { installed: false, connected: false, auth: 'unpaired' });
+
+    await waitFor(() => expect(screen.queryByText(EXTENSION_ID)).not.toBeInTheDocument());
+  });
+
+  it('keeps the dialog while the status is still pending', async () => {
+    render(<PairingApprovalDialog />);
+    emit('extension.pairingRequest', REQUEST);
+    expect(await screen.findByText(EXTENSION_ID)).toBeInTheDocument();
+
+    invokeMock.mockResolvedValue({ installed: false, connected: true, auth: 'pending' });
+    emit('extension.statusChanged', { installed: false, connected: true, auth: 'pending' });
+
+    await Promise.resolve();
+    expect(screen.getByText(EXTENSION_ID)).toBeInTheDocument();
   });
 });
