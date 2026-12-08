@@ -17,6 +17,7 @@ import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
 import type { AgentChatIpcHandlers } from './handlers/agent-chat';
 import type { AiProvidersIpcHandlers } from './handlers/ai-providers';
+import type { DataSourcesIpcHandlers } from './handlers/data-sources';
 import type { EvidenceIpcHandlers } from './handlers/evidence';
 import type { MarketIpcHandlers } from './handlers/market';
 import type { OpportunitiesIpcHandlers } from './handlers/opportunities';
@@ -154,6 +155,8 @@ export interface IpcServices {
   agentChat?: AgentChatIpcHandlers;
   /** AI provider settings handlers (`ai.listProviders/saveProvider/testProvider`). */
   ai?: AiProvidersIpcHandlers;
+  /** Data source settings handlers (`dataSources.list/save/delete`). */
+  dataSources?: DataSourcesIpcHandlers;
 }
 
 export interface IpcSenderPolicy {
@@ -356,6 +359,17 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['platforms.update'] = fromMap('platforms.update', (input) =>
     updatePlatform(services.platforms, input),
   );
+
+  if (services.dataSources !== undefined) {
+    const dataSources = services.dataSources;
+    handlers['dataSources.list'] = fromMap('dataSources.list', () => dataSources.listDataSources());
+    handlers['dataSources.save'] = fromMap('dataSources.save', (input) =>
+      dataSources.saveDataSource(input),
+    );
+    handlers['dataSources.delete'] = fromMap('dataSources.delete', (input) =>
+      dataSources.deleteDataSource(input),
+    );
+  }
 
   handlers['dashboard.getSummary'] = fromMap('dashboard.getSummary', () =>
     getDashboardSummary(services.dashboard),

@@ -4,6 +4,7 @@ import {
   IpcMap,
   PlatformSchema,
   type AgentSession,
+  type DataSource,
   type AppInfo,
   type Evidence,
   type IpcChannel,
@@ -15,6 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';
 import { createEvidenceIpcHandlers } from './handlers/evidence';
+import { createDataSourcesIpcHandlers, type DataSourceStoreInput } from './handlers/data-sources';
 import { createMarketIpcHandlers } from './handlers/market';
 import { createOpportunitiesIpcHandlers } from './handlers/opportunities';
 import { createProfitIpcHandlers } from './handlers/profit';
@@ -469,6 +471,43 @@ describe('createIpcRouter', () => {
       router.invoke('ai.deleteProvider', FILE_EVENT, { providerId: 'p1' }),
     ).resolves.toEqual({ deleted: true });
     expect(deleteProvider).toHaveBeenCalledWith({ providerId: 'p1' });
+  });
+
+  it('wires the data source channels', async () => {
+    const source: DataSource = {
+      id: 'source-1',
+      name: 'Etsy collector',
+      sourceType: 'marketplace',
+      enabled: true,
+      config: { endpoint: 'https://api.example.com' },
+    };
+    const store = {
+      listDataSources: vi.fn(() => [source]),
+      upsertDataSource: vi.fn((input: DataSourceStoreInput): DataSource => ({
+        id: input.id,
+        name: input.name,
+        sourceType: input.sourceType,
+        enabled: input.enabled ?? source.enabled,
+        config: input.config ?? source.config,
+      })),
+      deleteDataSource: vi.fn(() => true),
+    };
+    const router = trustedRouter({
+      dataSources: createDataSourcesIpcHandlers({ dataSources: store }),
+    });
+
+    await expect(router.invoke('dataSources.list', FILE_EVENT, undefined)).resolves.toEqual([
+      source,
+    ]);
+    await expect(
+      router.invoke('dataSources.save', FILE_EVENT, {
+        name: 'New source',
+        sourceType: 'schedule',
+      }),
+    ).resolves.toMatchObject({ name: 'New source', sourceType: 'schedule' });
+    await expect(
+      router.invoke('dataSources.delete', FILE_EVENT, { id: 'source-1' }),
+    ).resolves.toEqual({ deleted: true });
   });
 
   it('wires the evidence, opportunity, market, profit and sourcing channels', async () => {

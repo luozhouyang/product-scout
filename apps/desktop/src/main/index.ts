@@ -17,6 +17,7 @@ import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
+import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
 import { createEvidenceIpcHandlers } from './ipc/handlers/evidence';
 import { createMarketIpcHandlers } from './ipc/handlers/market';
 import { createOpportunitiesIpcHandlers } from './ipc/handlers/opportunities';
@@ -155,6 +156,9 @@ async function bootstrap(): Promise<void> {
     secretStore,
     providerService: aiProviderService,
   });
+  const dataSourceHandlers = createDataSourcesIpcHandlers({
+    dataSources: container.core.repositories.platforms,
+  });
 
   // The research agent talks to the same tool registry that the stdio MCP
   // server exposes. Building it from the core container keeps every tool on an
@@ -277,6 +281,7 @@ async function bootstrap(): Promise<void> {
       },
       agentChat: createAgentChatIpcHandlers(agentService),
       ai: aiHandlers,
+      dataSources: dataSourceHandlers,
     },
     {
       allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin],

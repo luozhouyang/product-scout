@@ -5,6 +5,7 @@ import {
   CollectTaskPayloadSchema,
   CollectionEventSchema,
   CustomerSegmentSchema,
+  DataSourceSchema,
   EvidenceSchema,
   IpcMap,
   MessageEnvelopeSchema,
@@ -322,6 +323,51 @@ describe('contracts', () => {
     expect(() => IpcMap['platforms.update'].input.parse({ id: 'etsy', displayName: '' })).toThrow();
     expect(() => IpcMap['platforms.update'].input.parse({ displayName: 'Etsy US' })).toThrow();
     expect(IpcMap['platforms.update'].output).toBe(PlatformSchema);
+  });
+
+  it('exposes the data source crud channels', () => {
+    expect(Object.hasOwn(IpcMap, 'dataSources.list')).toBe(true);
+    expect(Object.hasOwn(IpcMap, 'dataSources.save')).toBe(true);
+    expect(Object.hasOwn(IpcMap, 'dataSources.delete')).toBe(true);
+
+    expect(IpcMap['dataSources.list'].input.parse(undefined)).toBeUndefined();
+    expect(() => IpcMap['dataSources.list'].input.parse({})).toThrow();
+
+    const source = {
+      id: 'source-1',
+      name: 'Etsy collector',
+      sourceType: 'marketplace',
+      enabled: true,
+      config: { endpoint: 'https://api.example.com' },
+    };
+    expect(IpcMap['dataSources.list'].output.parse([source])).toEqual([source]);
+    expect(DataSourceSchema.parse(source)).toEqual(source);
+    expect(IpcMap['dataSources.save'].input.parse(source)).toEqual(source);
+    expect(
+      IpcMap['dataSources.save'].input.parse({
+        name: 'New source',
+        sourceType: 'schedule',
+      }),
+    ).toEqual({ name: 'New source', sourceType: 'schedule' });
+    expect(() => IpcMap['dataSources.save'].input.parse({ name: '', sourceType: 'schedule' })).toThrow();
+    expect(() => IpcMap['dataSources.save'].input.parse({ name: 'Source' })).toThrow();
+    expect(() =>
+      IpcMap['dataSources.save'].input.parse({
+        name: 'Source',
+        sourceType: 'schedule',
+        config: ['not', 'an', 'object'],
+      }),
+    ).toThrow();
+    expect(IpcMap['dataSources.save'].output.parse(source)).toEqual(source);
+
+    expect(IpcMap['dataSources.delete'].input.parse({ id: 'source-1' })).toEqual({
+      id: 'source-1',
+    });
+    expect(() => IpcMap['dataSources.delete'].input.parse({})).toThrow();
+    expect(() => IpcMap['dataSources.delete'].input.parse({ id: '' })).toThrow();
+    expect(IpcMap['dataSources.delete'].output.parse({ deleted: false })).toEqual({
+      deleted: false,
+    });
   });
 
   it('exposes the profit scenario list and delete channels', () => {

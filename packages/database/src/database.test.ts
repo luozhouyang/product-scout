@@ -448,6 +448,56 @@ describe('database', () => {
     expect(platforms.findById('etsy')?.enabled).toBe(true);
   });
 
+  it('lists, updates and deletes data sources without clearing omitted fields', () => {
+    const platforms = new PlatformRepository(handle.db);
+    platforms.upsertDataSource({
+      id: 'source-b',
+      name: 'Beta',
+      sourceType: 'marketplace',
+      config: { endpoint: 'https://beta.example.com' },
+    });
+    platforms.upsertDataSource({
+      id: 'source-a',
+      name: 'Alpha',
+      sourceType: 'schedule',
+      enabled: false,
+      config: { cron: '0 0 * * *' },
+    });
+    platforms.upsertDataSource({
+      id: 'source-c',
+      name: 'Alpha',
+      sourceType: 'marketplace',
+    });
+
+    expect(platforms.listDataSources().map((source) => source.id)).toEqual([
+      'source-a',
+      'source-c',
+      'source-b',
+    ]);
+
+    // Omitted enabled/config keep their stored values on update.
+    platforms.upsertDataSource({
+      id: 'source-a',
+      name: 'Alpha renamed',
+      sourceType: 'schedule',
+    });
+    expect(platforms.findDataSourceById('source-a')).toEqual({
+      id: 'source-a',
+      name: 'Alpha renamed',
+      sourceType: 'schedule',
+      enabled: false,
+      config: { cron: '0 0 * * *' },
+    });
+
+    expect(platforms.deleteDataSource('source-a')).toBe(true);
+    expect(platforms.findDataSourceById('source-a')).toBeUndefined();
+    expect(platforms.deleteDataSource('source-a')).toBe(false);
+    expect(platforms.listDataSources().map((source) => source.id)).toEqual([
+      'source-c',
+      'source-b',
+    ]);
+  });
+
   it('appends opportunity score history and reads latest per dimension', () => {
     const opportunities = new OpportunityRepository(handle.db);
     opportunities.upsert({

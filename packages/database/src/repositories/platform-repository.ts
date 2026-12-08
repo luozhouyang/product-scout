@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 
 import type {
   ConnectorConfig,
@@ -103,13 +103,17 @@ export class PlatformRepository {
     const updateSet: {
       name: string;
       sourceType: string;
-      configJson: string;
+      configJson?: string;
       enabled?: boolean;
     } = {
       name: input.name,
       sourceType: input.sourceType,
-      configJson: stringifyJson(input.config ?? {}),
     };
+    // Omitted fields keep the stored value on update; the insert defaults
+    // below only apply to a brand-new row.
+    if (input.config !== undefined) {
+      updateSet.configJson = stringifyJson(input.config);
+    }
     if (input.enabled !== undefined) {
       updateSet.enabled = input.enabled;
     }
@@ -137,6 +141,21 @@ export class PlatformRepository {
   findDataSourceById(id: string): DataSource | undefined {
     const row = this.db.select().from(dataSources).where(eq(dataSources.id, id)).get();
     return row ? toDataSource(row) : undefined;
+  }
+
+  /** All data sources, ordered deterministically by name and then id. */
+  listDataSources(): DataSource[] {
+    return this.db
+      .select()
+      .from(dataSources)
+      .orderBy(asc(dataSources.name), asc(dataSources.id))
+      .all()
+      .map(toDataSource);
+  }
+
+  /** Deletes a data source; returns false when the id is unknown. */
+  deleteDataSource(id: string): boolean {
+    return this.db.delete(dataSources).where(eq(dataSources.id, id)).run().changes > 0;
   }
 
   upsertConnectorConfig(input: UpsertConnectorConfigInput): ConnectorConfig {

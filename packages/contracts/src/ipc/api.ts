@@ -8,7 +8,7 @@ import {
   OpportunitySchema,
   OpportunityScoreSchema,
 } from '../domain/opportunity.ts';
-import { PlatformSchema } from '../domain/platform.ts';
+import { DataSourceSchema, PlatformSchema } from '../domain/platform.ts';
 import {
   ProfitCalculationInputSchema,
   ProfitCalculationResultSchema,
@@ -160,6 +160,15 @@ export const PlatformUpdateInputSchema = z.object({
 });
 
 export type PlatformUpdateInput = z.infer<typeof PlatformUpdateInputSchema>;
+
+/** Upsert payload for a data source; new rows may omit the id, enabled and config. */
+export const DataSourceUpsertSchema = DataSourceSchema.extend({
+  id: IdSchema.optional(),
+  enabled: z.boolean().optional(),
+  config: JsonObjectSchema.optional(),
+});
+
+export type DataSourceUpsert = z.infer<typeof DataSourceUpsertSchema>;
 
 export const DashboardCountsSchema = z.object({
   platforms: NonNegativeIntSchema,
@@ -570,6 +579,12 @@ export const IpcMap = {
   'platforms.update': {
     input: PlatformUpdateInputSchema,
     output: PlatformSchema,
+  },
+  'dataSources.list': { input: z.undefined(), output: z.array(DataSourceSchema) },
+  'dataSources.save': { input: DataSourceUpsertSchema, output: DataSourceSchema },
+  'dataSources.delete': {
+    input: z.object({ id: IdSchema }),
+    output: z.object({ deleted: z.boolean() }),
   },
   'dashboard.getSummary': { input: z.undefined(), output: DashboardSummarySchema },
   'evidence.get': {
