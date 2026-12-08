@@ -141,4 +141,21 @@ describe('skills IPC handlers', () => {
       shadowedBy: `global:agents:${name}`,
     });
   });
+  it('reports and updates the scan configuration', async () => {
+    const discover = discoverWith({
+      [ROOTS[0]!.path]: [{ meta: { name: 'my-skill', description: 'Mine' }, content: '# mine' }],
+    });
+    const { handlers } = createHandlers(discover);
+
+    await expect(handlers.getSettings()).resolves.toEqual({ scanGlobal: true, roots: [] });
+
+    await handlers.setScanGlobal({ enabled: false });
+    expect((await handlers.getSettings()).scanGlobal).toBe(false);
+    // Disk scanning off keeps built-ins and drops the global skill.
+    expect((await handlers.list()).map((skill) => skill.source)).not.toContain('global');
+
+    await handlers.setScanGlobal({ enabled: true });
+    await handlers.setRoots({ roots: ['/another/root'] });
+    expect((await handlers.getSettings()).roots).toEqual(['/another/root']);
+  });
 });

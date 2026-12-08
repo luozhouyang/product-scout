@@ -70,6 +70,12 @@ export interface ResolvedAgentModel {
 export interface AgentRunContext {
   sessionId: string;
   skillOverrides: { include: string[]; exclude: string[] };
+  /**
+   * Filled in by `createAgent` with the provenance of every external tool it
+   * exposes, so the service can persist `(serverId, originalName)` next to the
+   * namespaced name. Empty when no external tools are present.
+   */
+  toolOrigins: Map<string, { serverId: string; originalName: string }>;
 }
 
 export interface AgentServiceOptions {
@@ -111,6 +117,9 @@ export interface AgentServiceOptions {
   maxSteps?: number;
   maxTokens?: number;
 }
+
+/** Provenance of the external tools exposed in one run, by namespaced name. */
+type ToolOrigins = ReadonlyMap<string, { serverId: string; originalName: string }>;
 
 interface KnownToolCall {
   tool: string;
@@ -460,6 +469,7 @@ export class AgentService {
     // earlier runs and must not be rewritten as cancelled/failed here.
     const seeded = seedKnownToolCalls(input.messages);
     const knownToolCalls = seeded.known;
+    const toolOrigins = new Map<string, { serverId: string; originalName: string }>();
     try {
       const { model, modelId } = await this.resolveModel();
       const agent = await this.createAgent(model, {
@@ -468,18 +478,27 @@ export class AgentService {
           include: [...(input.skillNames ?? [])],
           exclude: [...(input.disabledSkillNames ?? [])],
         },
+        toolOrigins,
       });
 
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: toUiMessages(input.messages),
         onError: this.redactRunError,
         onEnd: ({ responseMessage, outcome, isAborted, isCancelled }) => {
-          this.finishRun(sessionId, responseMessage, outcome, knownToolCalls, seeded.seededIds, {
-            signal,
-            modelId,
-            isAborted,
-            isCancelled: isCancelled === true,
-          });
+          this.finishRun(
+            sessionId,
+            responseMessage,
+            outcome,
+            knownToolCalls,
+            seeded.seededIds,
+            {
+              signal,
+              modelId,
+              isAborted,
+              isCancelled: isCancelled === true,
+            },
+            toolOrigins,
+          );
         },
         execute: async ({ writer }) => {
           const inner = await createAgentUIStream({
@@ -512,12 +531,18 @@ export class AgentService {
         // renderer (and the repository below) ever sees.
         const safeChunk = redactToolErrorChunk(chunk, this.redactError);
         this.streams.push(runId, safeChunk);
-        this.recordToolCall(sessionId, knownToolCalls, seeded.seededIds, safeChunk);
+        this.recordToolCall(sessionId, knownToolCalls, seeded.seededIds, safeChunk, toolOrigins);
       }
     } catch (error) {
       this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
       const status = signal.aborted ? 'cancelled' : 'failed';
-      this.settleRemainingToolCalls(sessionId, knownToolCalls, seeded.seededIds, status);
+      this.settleRemainingToolCalls(
+        sessionId,
+        knownToolCalls,
+        seeded.seededIds,
+        status,
+        toolOrigins,
+      );
       this.saveSessionStatus(sessionId, status);
     } finally {
       this.releaseRun(runId, sessionId);
@@ -536,6 +561,7 @@ export class AgentService {
       isAborted: boolean;
       isCancelled: boolean;
     },
+    toolOrigins: ToolOrigins,
   ): void {
     // The session was deleted while this run was unwinding: persist nothing.
     if (this.deletedSessions.has(sessionId)) return;
@@ -577,7 +603,13 @@ export class AgentService {
     // A run that did not complete must not leave tool rows running; a run that
     // is waiting for approval keeps its tool calls pending on purpose.
     if (sessionStatus === 'cancelled' || sessionStatus === 'failed') {
-      this.settleRemainingToolCalls(sessionId, knownToolCalls, seededIds, sessionStatus);
+      this.settleRemainingToolCalls(
+        sessionId,
+        knownToolCalls,
+        seededIds,
+        sessionStatus,
+        toolOrigins,
+      );
     }
     this.saveSessionStatus(sessionId, sessionStatus);
     this.persistUsageMetadata(sessionId, responseMessage.metadata, flags.modelId);
@@ -620,6 +652,7 @@ export class AgentService {
     known: Map<string, KnownToolCall>,
     seededIds: ReadonlySet<string>,
     status: 'cancelled' | 'failed',
+    toolOrigins: ToolOrigins,
   ): void {
     if (this.deletedSessions.has(sessionId)) return;
     if (known.size === 0) return;
@@ -636,6 +669,7 @@ export class AgentService {
         id,
         sessionId,
         tool: call.tool,
+        ...this.originFor(toolOrigins, call.tool),
         input: call.input,
         status,
         completedAt,
@@ -647,6 +681,21 @@ export class AgentService {
   }
 
   /**
+   * Provenance to store next to a tool name. Empty for built-in tools, which
+   * have no external server; the spread keeps the stored row shaped the same
+   * either way.
+   */
+  private originFor(
+    toolOrigins: ToolOrigins,
+    toolName: string,
+  ): { serverId?: string; originalTool?: string } {
+    const origin = toolOrigins.get(toolName);
+    return origin === undefined
+      ? {}
+      : { serverId: origin.serverId, originalTool: origin.originalName };
+  }
+
+  /**
    * Persists tool lifecycle events from UI chunks. Evidence ids are unknown at
    * this layer and default to `[]`; a later task links them.
    */
@@ -655,6 +704,7 @@ export class AgentService {
     known: Map<string, KnownToolCall>,
     seededIds: Set<string>,
     chunk: UIMessageChunk,
+    toolOrigins: ToolOrigins,
   ): void {
     // A deleted session must not gain tool rows from a run still draining.
     if (this.deletedSessions.has(sessionId)) return;
@@ -669,6 +719,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: chunk.toolName,
+          ...this.originFor(toolOrigins, chunk.toolName),
           input: chunk.input,
           status: 'running',
           startedAt: this.now(),
@@ -684,6 +735,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: chunk.toolName,
+          ...this.originFor(toolOrigins, chunk.toolName),
           input: chunk.input,
           status: 'failed',
           startedAt: this.now(),
@@ -703,6 +755,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: call?.tool ?? UNKNOWN_TOOL,
+          ...this.originFor(toolOrigins, call?.tool ?? UNKNOWN_TOOL),
           input: call?.input ?? chunk.inputSchemaInput ?? null,
           status: 'pending',
           evidenceIds: [],
@@ -719,6 +772,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: call?.tool ?? UNKNOWN_TOOL,
+          ...this.originFor(toolOrigins, call?.tool ?? UNKNOWN_TOOL),
           input: call?.input ?? null,
           output: chunk.output,
           status: 'succeeded',
@@ -735,6 +789,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: call?.tool ?? UNKNOWN_TOOL,
+          ...this.originFor(toolOrigins, call?.tool ?? UNKNOWN_TOOL),
           input: call?.input ?? null,
           status: 'failed',
           completedAt: this.now(),
@@ -751,6 +806,7 @@ export class AgentService {
           id: chunk.toolCallId,
           sessionId,
           tool: call?.tool ?? UNKNOWN_TOOL,
+          ...this.originFor(toolOrigins, call?.tool ?? UNKNOWN_TOOL),
           input: call?.input ?? null,
           status: 'cancelled',
           completedAt: this.now(),

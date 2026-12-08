@@ -19,6 +19,16 @@ export interface SkillsIpcHandlers {
   refresh(): Promise<Skill[]>;
   get(input: { id: string }): Promise<Skill>;
   setEnabled(input: { id: string; enabled: boolean }): Promise<void>;
+  /** Reads the scan configuration (`scanGlobal`, custom roots). */
+  getSettings(): Promise<SkillScanSettings>;
+  setScanGlobal(input: { enabled: boolean }): Promise<void>;
+  setRoots(input: { roots: string[] }): Promise<void>;
+}
+
+/** The subset of `skill-settings.json` the settings page may edit. */
+export interface SkillScanSettings {
+  scanGlobal: boolean;
+  roots: string[];
 }
 
 export interface SkillsIpcDependencies {
@@ -44,7 +54,7 @@ function toSkill(entry: SkillEntry): Skill {
 }
 
 export function createSkillsIpcHandlers(dependencies: SkillsIpcDependencies): SkillsIpcHandlers {
-  const { catalog } = dependencies;
+  const { catalog, settings } = dependencies;
 
   const refresh = async (): Promise<Skill[]> => {
     const entries = await catalog.scan();
@@ -75,6 +85,22 @@ export function createSkillsIpcHandlers(dependencies: SkillsIpcDependencies): Sk
         throw new AppError('INVALID_INPUT', `Skill "${input.id}" does not exist`);
       }
       await catalog.setEnabled(input.id, input.enabled);
+    },
+
+    async getSettings(): Promise<SkillScanSettings> {
+      const current = await settings.getSettings();
+      return { scanGlobal: current.scanGlobal, roots: [...current.roots] };
+    },
+
+    async setScanGlobal(input: { enabled: boolean }): Promise<void> {
+      await settings.setScanGlobal(input.enabled);
+      // Reflect the change immediately instead of serving the stale snapshot.
+      await catalog.scan();
+    },
+
+    async setRoots(input: { roots: string[] }): Promise<void> {
+      await settings.setRoots(input.roots);
+      await catalog.scan();
     },
   };
 }

@@ -215,7 +215,6 @@ async function bootstrap(): Promise<void> {
   });
   const skillCatalog = new SkillCatalog({ settings: skillSettings });
   const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
-  const externalRateLimiter = new RateLimiter({ requestsPerMinute: 40 });
   shutdownMcp = () => {
     void mcpManager.closeAll().catch(() => undefined);
     void closeSharedGuardedFetch().catch(() => undefined);
@@ -267,12 +266,20 @@ async function bootstrap(): Promise<void> {
       // invalidated server, bounded by its own connectTimeoutMs.
       await mcpManager.connectAll(servers, await readAllMcpSecrets());
 
+      // One bucket per server, sized by that server's own `requestsPerMinute`.
+      // Rebuilt per run so a settings change applies without a restart.
       const external = await buildExternalTools({
         servers,
         manager: mcpManager,
-        rateLimiter: externalRateLimiter,
+        rateLimiterFor: (server) =>
+          new RateLimiter({ requestsPerMinute: server.requestsPerMinute }),
       });
 
+      // The startup preload races the first chat turn. Scanning is cheap and
+      // idempotent, so guarantee a populated catalog before building the prompt.
+      if (skillCatalog.list().length === 0) {
+        await skillCatalog.scan();
+      }
       const skills = skillCatalog.candidates(context.skillOverrides);
       const skillPrompt = buildSkillCatalogPrompt(skills);
 
@@ -291,13 +298,25 @@ async function bootstrap(): Promise<void> {
         .filter((part) => part.length > 0)
         .join('\n\n');
 
+      // Record external-tool provenance for the persisted tool-call rows.
+      for (const [name, origin] of external.mapping) {
+        context.toolOrigins.set(name, {
+          serverId: origin.serverId,
+          originalName: origin.originalName,
+        });
+      }
+
       return createResearchAgent({
         model,
-        tools: guardToolSet({
+        // `researchTools` are already fenced by `guardToolSet`; fence only the
+        // added tools, or their output would be JSON-escaped twice.
+        tools: {
           ...researchTools,
-          ...external.tools,
-          load_skill: createLoadSkillTool({ skills }),
-        }),
+          ...guardToolSet({
+            ...external.tools,
+            load_skill: createLoadSkillTool({ skills }),
+          }),
+        },
         instructions,
         toolApproval: { ...toolApproval, ...external.approval },
       });

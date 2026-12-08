@@ -6,7 +6,14 @@ import { BUILTIN_SKILLS } from '@product-intelligence/agent-runtime';
 import { loadSkills } from 'load-skills';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { SkillCatalog, defaultSkillRoots, skillIdFor, type SkillRoot } from './skill-catalog.ts';
+import {
+  SKILL_BODY_WARN_CHARS,
+  SkillCatalog,
+  customRootId,
+  defaultSkillRoots,
+  skillIdFor,
+  type SkillRoot,
+} from './skill-catalog.ts';
 import { SkillSettingsStore } from './skill-settings-store.ts';
 
 let directory: string;
@@ -233,5 +240,33 @@ describe('SkillCatalog', () => {
 
     expect(catalog.list().find((entry) => entry.id === 'global:agents:live')?.enabled).toBe(true);
     expect((await settings.getSettings()).skills['global:agents:live']).toEqual({ enabled: true });
+  });
+  it('derives a custom root id from the path, not its position', async () => {
+    // Reordering the configured roots must not re-point an existing toggle.
+    const paths = ['/opt/first/skills', '/opt/second/skills'];
+    const ids = paths.map(customRootId);
+
+    expect(ids).toEqual([customRootId(paths[0]!), customRootId(paths[1]!)]);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toMatch(/^custom-[0-9a-f]{8}$/);
+    // A Windows path with a colon cannot break id parsing.
+    expect(customRootId('C:\\Users\\a\\skills')).toMatch(/^custom-[0-9a-f]{8}$/);
+  });
+
+  it('warns about an oversized skill body without refusing to load it', async () => {
+    const huge = 'x'.repeat(SKILL_BODY_WARN_CHARS + 1);
+    const catalog = createCatalog({
+      [ROOTS[0]!.path]: [
+        { meta: { name: 'huge', description: 'big' }, content: huge },
+        globalSkill('small'),
+      ],
+    });
+
+    const entries = await catalog.scan();
+
+    expect(entries.find((entry) => entry.name === 'huge')?.warnings).toEqual([
+      expect.stringContaining('context'),
+    ]);
+    expect(entries.find((entry) => entry.name === 'small')?.warnings).toEqual([]);
   });
 });

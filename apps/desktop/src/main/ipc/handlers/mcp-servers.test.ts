@@ -76,7 +76,10 @@ function createConnection(
   };
 }
 
-function setup(catalog: Array<{ serverId: string; toolNames: string[] }> = []): {
+function setup(
+  catalog: Array<{ serverId: string; toolNames: string[] }> = [],
+  assertUrlSafe: (url: string) => Promise<void> = async () => undefined,
+): {
   handlers: ReturnType<typeof createMcpServersIpcHandlers>;
   settings: ReturnType<typeof createMemorySettings>;
   secrets: ReturnType<typeof createMemorySecrets>;
@@ -90,6 +93,8 @@ function setup(catalog: Array<{ serverId: string; toolNames: string[] }> = []): 
     secretStore: secrets,
     connection,
     createId: () => 'generated-id',
+    // Tests never resolve DNS; the real save-time SSRF check is covered below.
+    assertUrlSafe,
   });
   return { handlers, settings, secrets, connection };
 }
@@ -299,5 +304,26 @@ describe('mcp IPC handlers', () => {
     });
 
     await expect(handlers.testServer({ id: 'ss' })).resolves.toMatchObject({ ok: true });
+  });
+  it('rejects an unsafe endpoint at save time without echoing the URL', async () => {
+    const { handlers, settings } = setup([], async (url) => {
+      if (url.includes('internal')) {
+        throw Object.assign(new Error('blocked'), { code: 'hostname_unsafe' });
+      }
+    });
+
+    await expect(
+      handlers.saveServer({
+        name: 'Internal',
+        transport: 'http',
+        url: 'https://internal.example.com/mcp',
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: expect.not.stringContaining('internal.example.com'),
+    });
+
+    // Nothing was persisted for the rejected server.
+    expect(settings.rows.size).toBe(0);
   });
 });

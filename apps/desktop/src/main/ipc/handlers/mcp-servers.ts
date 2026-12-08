@@ -1,4 +1,5 @@
 import {
+  assertMcpUrlIsSafe,
   namespaceToolName,
   parseImportDocument,
   resolveToolPolicy,
@@ -59,6 +60,11 @@ export interface McpConnectionPort {
   getLastError(serverId: string): string | undefined;
   invalidate(serverId: string): void;
   getToolCatalog(): Array<{ serverId: string; toolNames: string[] }>;
+  /** Optional metadata used by `mcp.listTools`; absent only in minimal fakes. */
+  getToolDefinition?(
+    serverId: string,
+    toolName: string,
+  ): { description?: string; annotations?: { readOnlyHint?: boolean } } | undefined;
 }
 
 export interface McpServersIpcDependencies {
@@ -72,6 +78,11 @@ export interface McpServersIpcDependencies {
   resolveSecrets?: ((server: McpServerConfig) => Promise<Record<string, string>>) | undefined;
   /** Defaults to `crypto.randomUUID`; used when a new server has no id. */
   createId?: (() => string) | undefined;
+  /**
+   * Save-time SSRF pre-flight (spec §5.8). Defaults to the real
+   * `assertMcpUrlIsSafe`; inject a no-op in tests so they never hit DNS.
+   */
+  assertUrlSafe?: ((url: string) => Promise<void>) | undefined;
 }
 
 export interface McpServersIpcHandlers {
@@ -116,6 +127,7 @@ export function createMcpServersIpcHandlers(
   const { store, secretStore, connection } = dependencies;
   const createId = dependencies.createId ?? newId;
   const resolveSecrets = dependencies.resolveSecrets ?? readStoredSecrets;
+  const assertUrlSafe = dependencies.assertUrlSafe ?? assertMcpUrlIsSafe;
 
   async function readStoredSecrets(server: McpServerConfig): Promise<Record<string, string>> {
     const values: Record<string, string> = {};
@@ -163,10 +175,36 @@ export function createMcpServersIpcHandlers(
     });
   }
 
+  /**
+   * Pre-flight SSRF check for a configured endpoint (spec §5.8).
+   *
+   * Rejects a private/loopback/unresolvable host at save time with an opaque
+   * message, instead of letting the first connect fail much later. A DNS lookup
+   * failure is reported as such: `guarded-fetch` cannot distinguish "offline"
+   * from "blocked", and refusing the save would strand an offline user.
+   */
+  async function assertEndpointSafe(url: string): Promise<void> {
+    try {
+      await assertUrlSafe(url);
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      throw new AppError(
+        'INVALID_INPUT',
+        typeof code === 'string'
+          ? `MCP endpoint was rejected (${code}); check the URL`
+          : 'MCP endpoint was rejected; check the URL',
+      );
+    }
+  }
+
   async function saveServer(input: McpServerUpsert): Promise<McpServerSummary> {
     const id = input.id ?? createId();
     const existing = await store.get(id);
     const secretHeaders = mergedSecretHeaders(existing, input);
+
+    if (input.url !== undefined) {
+      await assertEndpointSafe(input.url);
+    }
 
     const saved = await store.save({
       ...input,
@@ -215,6 +253,7 @@ export function createMcpServersIpcHandlers(
 
       const imported: string[] = [];
       for (const server of payload.servers) {
+        await assertEndpointSafe(server.url);
         await store.save(server);
         await writeSecrets(server.id, payload.secrets[server.id]);
         connection.invalidate(server.id);
@@ -248,13 +287,18 @@ export function createMcpServersIpcHandlers(
           continue;
         }
         for (const toolName of entry.toolNames) {
+          const definition = connection.getToolDefinition?.(server.id, toolName);
+          const readOnlyHint = definition?.annotations?.readOnlyHint;
           tools.push({
             name: namespaceToolName(server.id, toolName),
             originalName: toolName,
             serverId: server.id,
-            description: '',
+            description: definition?.description ?? '',
             approval: resolveToolPolicy(server, toolName),
             exposed: isToolExposed(server, toolName),
+            // Display-only: the server is untrusted and the hint must never
+            // change the approval decision.
+            ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
           });
         }
       }

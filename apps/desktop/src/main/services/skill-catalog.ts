@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,6 +31,9 @@ export interface SkillRoot {
   id: string;
   path: string;
 }
+
+/** Body size (characters) above which the catalog gets expensive (§6.5). */
+export const SKILL_BODY_WARN_CHARS = 20_000;
 
 export interface SkillEntry {
   id: string;
@@ -79,9 +83,33 @@ export function defaultSkillRoots(home: string = homedir()): SkillRoot[] {
   ];
 }
 
+/**
+ * A custom root's stable id.
+ *
+ * Derived from the path, not its index: reordering or removing one root must
+ * not silently re-point another root's id and orphan its toggles. A Windows
+ * path contains a colon, so a plain `custom:<path>` would break id parsing;
+ * the hash avoids that as well.
+ */
+export function customRootId(path: string): string {
+  const digest = createHash('sha1').update(path).digest('hex').slice(0, 8);
+  return `custom-${digest}`;
+}
+
 /** Builds the stable id persisted in `skill-settings.json`. */
 export function skillIdFor(source: 'builtin' | 'global', rootId: string, name: string): string {
   return source === 'builtin' ? `builtin:${name}` : `global:${rootId}:${name}`;
+}
+
+/**
+ * The §6.5 warning: the skill still loads, but the user is told the catalog is
+ * getting expensive. Empty for a normal-sized body.
+ */
+function oversizedBodyWarning(content: unknown): string[] {
+  const size = typeof content === 'string' ? content.length : 0;
+  return size > SKILL_BODY_WARN_CHARS
+    ? [`skill body is ${Math.round(size / 1000)}k characters; loading it uses a lot of context`]
+    : [];
 }
 
 function cloneEntry(entry: SkillEntry): SkillEntry {
@@ -198,7 +226,7 @@ export class SkillCatalog {
     const known = new Set(this.#roots.map((root) => root.path));
     const custom = settings.roots
       .filter((path) => !known.has(path))
-      .map((path, index) => ({ id: `custom:${index}`, path }));
+      .map((path) => ({ id: customRootId(path), path }));
     return [...this.#roots, ...custom];
   }
 
@@ -228,7 +256,7 @@ export class SkillCatalog {
         // Global skills are opt-in: only an explicit `enabled: true` turns them on.
         enabled: settings.skills[id]?.enabled === true,
         ...(typeof skill.skillPath === 'string' ? { path: skill.skillPath } : {}),
-        warnings: [],
+        warnings: oversizedBodyWarning(skill.content),
       });
     }
 

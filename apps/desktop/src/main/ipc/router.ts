@@ -559,6 +559,15 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
       await skills.setEnabled(input);
       return undefined;
     });
+    handlers['skills.getSettings'] = fromMap('skills.getSettings', () => skills.getSettings());
+    handlers['skills.setScanGlobal'] = fromMap('skills.setScanGlobal', async (input) => {
+      await skills.setScanGlobal(input);
+      return undefined;
+    });
+    handlers['skills.setRoots'] = fromMap('skills.setRoots', async (input) => {
+      await skills.setRoots(input);
+      return undefined;
+    });
   }
 
   if (services.ai !== undefined) {

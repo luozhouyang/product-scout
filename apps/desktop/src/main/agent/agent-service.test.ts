@@ -518,6 +518,37 @@ describe('AgentService streaming', () => {
     );
   });
 
+  it('persists the MCP server and original name for an external tool call', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([toolCallChunks(), textChunks('done')]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value, context) => {
+        context.toolOrigins.set('lookup', {
+          serverId: 'sellersprite',
+          originalName: 'get_listing',
+        });
+        return agentFor(value as MockLanguageModelV4, lookupTool);
+      },
+    });
+
+    await service.startChat(startInput(), recordingSender());
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]).toMatchObject({
+        tool: 'lookup',
+        serverId: 'sellersprite',
+        originalTool: 'get_listing',
+        status: 'succeeded',
+      });
+    });
+    // Provenance must survive the earlier `running` write, not only the final one.
+    expect(repository.toolCallHistory[0]).toMatchObject({
+      serverId: 'sellersprite',
+      originalTool: 'get_listing',
+    });
+  });
+
   it('persists a failed tool call and redacts its error text', async () => {
     const repository = createRepository();
     const model = sequenceModel([toolCallChunks(), textChunks('done')]);
