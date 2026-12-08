@@ -1,7 +1,10 @@
 import type { SupplierQuote } from '@product-intelligence/contracts';
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import {
   QUOTE_STALE_AFTER_DAYS,
   SupplierQuoteTable,
@@ -42,9 +45,13 @@ const UNVERIFIED_QUOTE: SupplierQuote = {
   minimumOrderQuantity: 50,
 };
 
+function renderTable(ui: ReactElement, locale: 'zh-CN' | 'en' = 'en'): ReturnType<typeof render> {
+  return render(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
+
 describe('SupplierQuoteTable', () => {
   it('renders quote price, currency, MOQ, lead time, source and verification date', () => {
-    render(<SupplierQuoteTable quotes={[CURRENT_QUOTE]} now={NOW} />);
+    renderTable(<SupplierQuoteTable quotes={[CURRENT_QUOTE]} now={NOW} />);
 
     const table = screen.getByRole('table', { name: 'Supplier quotes' });
     expect(within(table).getByText('USD 4.25')).toBeInTheDocument();
@@ -58,8 +65,18 @@ describe('SupplierQuoteTable', () => {
     expect(within(table).queryByText('Stale')).not.toBeInTheDocument();
   });
 
+  it('renders translated headers and badges in Chinese', () => {
+    renderTable(<SupplierQuoteTable quotes={[CURRENT_QUOTE, STALE_QUOTE]} now={NOW} />, 'zh-CN');
+
+    const table = screen.getByRole('table', { name: '供应商报价' });
+    expect(within(table).getByText('单价')).toBeInTheDocument();
+    expect(within(table).getByText('交货周期')).toBeInTheDocument();
+    expect(within(table).getByText('最新')).toBeInTheDocument();
+    expect(within(table).getByText('已过期')).toBeInTheDocument();
+  });
+
   it('flags stale and unverified quotes', () => {
-    render(<SupplierQuoteTable quotes={[STALE_QUOTE, UNVERIFIED_QUOTE]} now={NOW} />);
+    renderTable(<SupplierQuoteTable quotes={[STALE_QUOTE, UNVERIFIED_QUOTE]} now={NOW} />);
 
     const table = screen.getByRole('table', { name: 'Supplier quotes' });
     expect(within(table).getAllByText('Stale')).toHaveLength(2);
@@ -68,15 +85,40 @@ describe('SupplierQuoteTable', () => {
   });
 
   it('shows loading, empty and error states honestly', () => {
-    const { rerender } = render(<SupplierQuoteTable quotes={[]} isLoading />);
+    const { rerender } = renderTable(<SupplierQuoteTable quotes={[]} isLoading />);
     expect(screen.getByText('Loading quotes…')).toBeInTheDocument();
 
-    rerender(<SupplierQuoteTable quotes={[]} />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <SupplierQuoteTable quotes={[]} />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No supplier quotes')).toBeInTheDocument();
 
-    rerender(<SupplierQuoteTable quotes={[]} error="Quote service is offline." />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <SupplierQuoteTable quotes={[]} error="Quote service is offline." />
+      </I18nProvider>,
+    );
     expect(screen.getByText('Quotes unavailable')).toBeInTheDocument();
     expect(screen.getByText('Quote service is offline.')).toBeInTheDocument();
+  });
+
+  it('edits a quote and requires confirmation before deleting it', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    renderTable(
+      <SupplierQuoteTable quotes={[CURRENT_QUOTE]} now={NOW} onEdit={onEdit} onDelete={onDelete} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Edit quote for supplier-1' }));
+    expect(onEdit).toHaveBeenCalledWith(CURRENT_QUOTE);
+
+    await user.click(screen.getByRole('button', { name: 'Delete quote for supplier-1' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(onDelete).toHaveBeenCalledWith(CURRENT_QUOTE);
   });
 
   it('exposes deterministic staleness and formatting helpers', () => {
@@ -85,7 +127,7 @@ describe('SupplierQuoteTable', () => {
     expect(isQuoteStale(STALE_QUOTE, NOW)).toBe(true);
     expect(isQuoteStale(UNVERIFIED_QUOTE, NOW)).toBe(true);
     expect(formatQuotePrice(CURRENT_QUOTE)).toBe('USD 4.25');
-    expect(formatQuoteVerifiedAt(undefined)).toBe('Not verified');
+    expect(formatQuoteVerifiedAt(undefined)).toBeUndefined();
     expect(formatQuoteVerifiedAt('2026-12-01T00:00:00.000Z')).toBe('2026-12-01');
     expect(formatQuoteVerifiedAt('not-a-date')).toBe('not-a-date');
   });

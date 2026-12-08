@@ -1,21 +1,60 @@
+import type {
+  Supplier,
+  SupplierQuote,
+  SupplierQuoteUpsert,
+  SupplierUpsert,
+} from '@product-intelligence/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
 import { Button } from '@product-intelligence/ui/components/button';
-import { CircleAlert } from 'lucide-react';
+import { CircleAlert, CircleCheck } from 'lucide-react';
+import { useState } from 'react';
 
 import { PageHeader } from '../components/page-header';
 import { PageShell } from '../components/page-shell';
 import { redactFailureReason } from '../components/task-diagnostics';
+import { QuoteForm } from '../features/sourcing/quote-form';
+import { SupplierForm } from '../features/sourcing/supplier-form';
 import { SupplierList } from '../features/sourcing/supplier-list';
 import { SupplierQuoteTable } from '../features/sourcing/supplier-quote-table';
 import { useIpcQuery } from '../hooks/use-ipc-query';
+import { useT } from '../i18n';
+import { invokeIpc, isIpcClientError } from '../lib/ipc';
+
+type SupplierFormMode = { kind: 'create' } | { kind: 'edit'; supplierId: string };
+type QuoteFormMode = { kind: 'create' } | { kind: 'edit'; quoteId: string };
+
+type NoticeKind = 'supplierSaved' | 'supplierDeleted' | 'quoteSaved' | 'quoteDeleted';
+
+interface Notice {
+  kind: NoticeKind;
+  params: Record<string, string>;
+}
+
+interface ActionError {
+  code?: string;
+  message: string;
+}
+
+type Translator = ReturnType<typeof useT>;
 
 function errorCode(error: Error | null | undefined): string | undefined {
   const code = (error as { code?: unknown } | null | undefined)?.code;
   return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
-function errorMessage(error: Error | null | undefined): string {
-  return redactFailureReason(error?.message) ?? 'The sourcing data could not be loaded.';
+function toActionError(error: unknown, t: Translator, fallbackKey: string): ActionError {
+  const rawMessage =
+    isIpcClientError(error) || error instanceof Error ? error.message : t(fallbackKey);
+  const message = redactFailureReason(rawMessage) ?? t(fallbackKey);
+
+  if (isIpcClientError(error)) {
+    return { code: error.code, message };
+  }
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return {
+    ...(typeof code === 'string' && code.length > 0 ? { code } : {}),
+    message,
+  };
 }
 
 /**
@@ -24,32 +63,163 @@ function errorMessage(error: Error | null | undefined): string {
  * Suppliers come from `sourcing.listSuppliers` and quotes from
  * `sourcing.getQuotes`; the page never fabricates a supplier or quote. Both
  * channels fail independently, so the first error is surfaced with its code
- * and a retry that refetches both queries.
+ * and a retry that refetches both queries. Suppliers and quotes are created,
+ * edited and deleted through their CRUD channels, and every mutation refetches
+ * the affected list so the page always reflects stored data.
  */
 export function SourcingPage() {
+  const t = useT();
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | undefined>(undefined);
   const suppliersQuery = useIpcQuery('sourcing.listSuppliers', { limit: 100 });
-  const quotesQuery = useIpcQuery('sourcing.getQuotes', {});
+  const quotesQuery = useIpcQuery(
+    'sourcing.getQuotes',
+    selectedSupplierId === undefined ? {} : { supplierId: selectedSupplierId },
+  );
+
+  const [supplierFormMode, setSupplierFormMode] = useState<SupplierFormMode | undefined>(undefined);
+  const [quoteFormMode, setQuoteFormMode] = useState<QuoteFormMode | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const [deletingSupplierId, setDeletingSupplierId] = useState<string | undefined>(undefined);
+  const [deletingQuoteId, setDeletingQuoteId] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [actionError, setActionError] = useState<ActionError | undefined>(undefined);
+
+  const suppliers = suppliersQuery.data ?? [];
+  const quotes = quotesQuery.data ?? [];
   const error = suppliersQuery.error ?? quotesQuery.error;
   const unavailable = error !== null && error !== undefined;
   const code = errorCode(error);
+  const errorText =
+    error === null || error === undefined
+      ? t('sourcing.load.errorFallback')
+      : (redactFailureReason(error.message) ?? t('sourcing.load.errorFallback'));
+
+  const selectedSupplier =
+    selectedSupplierId === undefined
+      ? undefined
+      : suppliers.find((supplier) => supplier.id === selectedSupplierId);
+
+  const editingSupplier =
+    supplierFormMode?.kind === 'edit'
+      ? suppliers.find((supplier) => supplier.id === supplierFormMode.supplierId)
+      : undefined;
+  const editingQuote =
+    quoteFormMode?.kind === 'edit'
+      ? quotes.find((quote) => quote.id === quoteFormMode.quoteId)
+      : undefined;
+
+  const refetchSuppliers = async (): Promise<void> => {
+    try {
+      await suppliersQuery.refetch();
+    } catch {
+      // The mutation already succeeded; the query reports its own list errors.
+    }
+  };
+
+  const refetchQuotes = async (): Promise<void> => {
+    try {
+      await quotesQuery.refetch();
+    } catch {
+      // The mutation already succeeded; the query reports its own list errors.
+    }
+  };
+
+  const handleSaveSupplier = async (input: SupplierUpsert): Promise<void> => {
+    setSaving(true);
+    setNotice(undefined);
+    setActionError(undefined);
+    try {
+      const saved = await invokeIpc('sourcing.saveSupplier', input);
+      setSupplierFormMode(undefined);
+      setNotice({ kind: 'supplierSaved', params: { name: saved.name } });
+      await refetchSuppliers();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveQuote = async (input: SupplierQuoteUpsert): Promise<void> => {
+    setSaving(true);
+    setNotice(undefined);
+    setActionError(undefined);
+    try {
+      await invokeIpc('sourcing.saveQuote', input);
+      setQuoteFormMode(undefined);
+      setNotice({ kind: 'quoteSaved', params: {} });
+      await refetchQuotes();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteSupplier = (supplier: Supplier): void => {
+    setDeletingSupplierId(supplier.id);
+    setActionError(undefined);
+    setNotice(undefined);
+    void (async () => {
+      try {
+        await invokeIpc('sourcing.deleteSupplier', { id: supplier.id });
+        if (selectedSupplierId === supplier.id) {
+          setSelectedSupplierId(undefined);
+        }
+        setNotice({ kind: 'supplierDeleted', params: { name: supplier.name } });
+        await refetchSuppliers();
+        await refetchQuotes();
+      } catch (caught) {
+        setActionError(toActionError(caught, t, 'sourcing.error.deleteSupplier'));
+      } finally {
+        setDeletingSupplierId(undefined);
+      }
+    })();
+  };
+
+  const handleDeleteQuote = (quote: SupplierQuote): void => {
+    setDeletingQuoteId(quote.id);
+    setActionError(undefined);
+    setNotice(undefined);
+    void (async () => {
+      try {
+        await invokeIpc('sourcing.deleteQuote', { id: quote.id });
+        setNotice({ kind: 'quoteDeleted', params: {} });
+        await refetchQuotes();
+      } catch (caught) {
+        setActionError(toActionError(caught, t, 'sourcing.error.deleteQuote'));
+      } finally {
+        setDeletingQuoteId(undefined);
+      }
+    })();
+  };
 
   return (
     <PageShell>
-      <PageHeader
-        title="Sourcing"
-        description="Track suppliers, quotes and lead times for shortlisted products."
-      />
+      <PageHeader title={t('sourcing.title')} description={t('sourcing.description')} />
+
+      {notice === undefined ? null : (
+        <Alert>
+          <CircleCheck />
+          <AlertTitle>{t(`sourcing.notice.${notice.kind}Title`)}</AlertTitle>
+          <AlertDescription>{t(`sourcing.notice.${notice.kind}`, notice.params)}</AlertDescription>
+        </Alert>
+      )}
+
+      {actionError === undefined ? null : (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertTitle>{actionError.code ?? t('sourcing.error.actionTitle')}</AlertTitle>
+          <AlertDescription>{actionError.message}</AlertDescription>
+        </Alert>
+      )}
 
       {unavailable ? (
         <Alert variant="destructive">
           <CircleAlert />
           <AlertTitle>
             {code === 'NOT_IMPLEMENTED'
-              ? 'Sourcing is not available yet'
-              : 'Could not load sourcing data'}
+              ? t('sourcing.load.notImplementedTitle')
+              : t('sourcing.load.errorTitle')}
           </AlertTitle>
           <AlertDescription>
-            <p>{errorMessage(error)}</p>
+            <p>{errorText}</p>
             <Button
               variant="outline"
               size="sm"
@@ -59,29 +229,129 @@ export function SourcingPage() {
                 void quotesQuery.refetch();
               }}
             >
-              Retry
+              {t('sourcing.actions.retry')}
             </Button>
           </AlertDescription>
         </Alert>
       ) : (
         <>
           <section aria-labelledby="sourcing-suppliers-heading" className="flex flex-col gap-3">
-            <h2 id="sourcing-suppliers-heading" className="text-lg font-semibold">
-              Suppliers
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="sourcing-suppliers-heading" className="text-lg font-semibold">
+                {t('sourcing.section.suppliers')}
+              </h2>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setNotice(undefined);
+                  setActionError(undefined);
+                  setSupplierFormMode({ kind: 'create' });
+                }}
+              >
+                {t('sourcing.actions.addSupplier')}
+              </Button>
+            </div>
+
+            {supplierFormMode === undefined ||
+            (supplierFormMode.kind === 'edit' && editingSupplier === undefined) ? null : (
+              <SupplierForm
+                key={
+                  supplierFormMode.kind === 'edit' ? supplierFormMode.supplierId : 'new-supplier'
+                }
+                {...(editingSupplier === undefined ? {} : { supplier: editingSupplier })}
+                submitting={saving}
+                onSave={handleSaveSupplier}
+                onCancel={() => setSupplierFormMode(undefined)}
+              />
+            )}
+
             <SupplierList
-              suppliers={suppliersQuery.data ?? []}
+              suppliers={suppliers}
               isLoading={suppliersQuery.isLoading && suppliersQuery.data === undefined}
+              deletingSupplierId={deletingSupplierId}
+              onEdit={(supplier) => {
+                setNotice(undefined);
+                setActionError(undefined);
+                setSupplierFormMode({ kind: 'edit', supplierId: supplier.id });
+              }}
+              onDelete={handleDeleteSupplier}
             />
           </section>
 
           <section aria-labelledby="sourcing-quotes-heading" className="flex flex-col gap-3">
-            <h2 id="sourcing-quotes-heading" className="text-lg font-semibold">
-              Quotes
-            </h2>
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <h2 id="sourcing-quotes-heading" className="text-lg font-semibold">
+                {t('sourcing.section.quotes')}
+              </h2>
+              <div className="flex flex-wrap items-end gap-2">
+                {suppliers.length === 0 ? null : (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="sourcing-supplier-filter"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t('sourcing.quote.form.filterLabel')}
+                    </label>
+                    <select
+                      id="sourcing-supplier-filter"
+                      value={selectedSupplierId ?? ''}
+                      className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSelectedSupplierId(value === '' ? undefined : value);
+                        setQuoteFormMode(undefined);
+                      }}
+                    >
+                      <option value="">{t('sourcing.quote.form.allSuppliers')}</option>
+                      {suppliers.map((supplier) => (
+                        <option key={supplier.id} value={supplier.id}>
+                          {supplier.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <Button
+                  size="sm"
+                  disabled={selectedSupplier === undefined || saving}
+                  onClick={() => {
+                    setNotice(undefined);
+                    setActionError(undefined);
+                    setQuoteFormMode({ kind: 'create' });
+                  }}
+                >
+                  {t('sourcing.actions.addQuote')}
+                </Button>
+              </div>
+            </div>
+
+            {selectedSupplier === undefined ? (
+              <p className="text-sm text-muted-foreground">{t('sourcing.quote.form.addHint')}</p>
+            ) : null}
+
+            {quoteFormMode === undefined ||
+            (quoteFormMode.kind === 'edit' && editingQuote === undefined) ? null : (
+              <QuoteForm
+                key={quoteFormMode.kind === 'edit' ? quoteFormMode.quoteId : 'new-quote'}
+                suppliers={suppliers}
+                {...(editingQuote === undefined ? {} : { quote: editingQuote })}
+                initialSupplierId={selectedSupplierId}
+                submitting={saving}
+                onSave={handleSaveQuote}
+                onCancel={() => setQuoteFormMode(undefined)}
+              />
+            )}
+
             <SupplierQuoteTable
-              quotes={quotesQuery.data ?? []}
+              quotes={quotes}
               isLoading={quotesQuery.isLoading && quotesQuery.data === undefined}
+              deletingQuoteId={deletingQuoteId}
+              onEdit={(quote) => {
+                setNotice(undefined);
+                setActionError(undefined);
+                setQuoteFormMode({ kind: 'edit', quoteId: quote.id });
+              }}
+              onDelete={handleDeleteQuote}
             />
           </section>
         </>
