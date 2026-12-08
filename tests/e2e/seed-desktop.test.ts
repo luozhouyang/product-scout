@@ -147,16 +147,13 @@ describe('seedDesktopUserData', () => {
     ).toEqual({ term: 'botanische wandkunst', market_id: 'DE' });
     expect(
       handle.sqlite
-        .prepare(
-          'SELECT COUNT(*) AS count FROM trend_observations WHERE keyword_id = ?',
-        )
+        .prepare('SELECT COUNT(*) AS count FROM trend_observations WHERE keyword_id = ?')
         .get(seed.ids.keywordDe),
     ).toEqual({ count: 2 });
     expect(
-      handle.sqlite.prepare('SELECT COUNT(*) AS count FROM keywords WHERE id IN (?, ?)').get(
-        seed.ids.keyword,
-        seed.ids.keywordDe,
-      ),
+      handle.sqlite
+        .prepare('SELECT COUNT(*) AS count FROM keywords WHERE id IN (?, ?)')
+        .get(seed.ids.keyword, seed.ids.keywordDe),
     ).toEqual({ count: 2 });
 
     expect(
