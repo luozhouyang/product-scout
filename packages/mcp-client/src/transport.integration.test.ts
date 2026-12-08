@@ -95,7 +95,7 @@ describe('MCP integration over InMemoryTransport', () => {
     const built = await buildExternalTools({
       servers: [config],
       manager,
-      rateLimiter: new RateLimiter({ requestsPerMinute: 0 }),
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
     });
 
     expect(Object.keys(built.tools).sort()).toEqual([
@@ -132,7 +132,7 @@ describe('MCP integration over InMemoryTransport', () => {
     const built = await buildExternalTools({
       servers: [config],
       manager,
-      rateLimiter: new RateLimiter({ requestsPerMinute: 0 }),
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
     });
 
     expect(built.approval['mcp__fixture__get_asin_detail']).toBeUndefined();

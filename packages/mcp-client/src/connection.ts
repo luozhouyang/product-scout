@@ -1,6 +1,7 @@
 import type { McpServerConfig, McpTestResult } from '@product-intelligence/contracts';
 import type { ToolSet } from 'ai';
 
+import { toMcpAppError } from './errors.ts';
 import { secretKeyFor } from './secrets.ts';
 
 /**
@@ -99,6 +100,15 @@ function errorMessage(error: unknown): string {
   return normalized.slice(0, MAX_ERROR_LENGTH);
 }
 
+/** Identifies a timeout without relying on the message text. */
+class TimeoutError extends Error {
+  readonly code = 'ETIMEDOUT';
+  constructor(message: string) {
+    super(message);
+    this.name = 'TimeoutError';
+  }
+}
+
 /** A transport error can echo request headers; never let a stored value escape. */
 function redactValues(message: string, values: readonly string[]): string {
   let result = message;
@@ -109,7 +119,7 @@ function redactValues(message: string, values: readonly string[]): string {
   return result;
 }
 
-function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label = 'MCP call'): Promise<T> {
   if (timeoutMs <= 0) {
     return promise;
   }
@@ -117,7 +127,10 @@ function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`connect timed out after ${timeoutMs}ms`)),
+      // A real error object carries its own `name: 'TimeoutError'`, so
+      // `classifyMcpFailure` maps it to MCP_TIMEOUT instead of guessing from
+      // the message.
+      () => reject(new TimeoutError(`${label} timed out after ${timeoutMs}ms`)),
       timeoutMs,
     );
     timer.unref?.();
@@ -341,8 +354,16 @@ export class McpConnectionManager {
       }
     } catch (error) {
       this.connections.delete(server.id);
+      // Keep the stable code so the UI can distinguish timeout/auth from a
+      // generic failure; the server's own text is redacted, never trusted.
+      let classified: string;
+      try {
+        classified = toMcpAppError(error).code;
+      } catch {
+        classified = 'MCP_SERVER_UNAVAILABLE';
+      }
       this.failures.set(server.id, {
-        message: redactValues(errorMessage(error), resolved.secretValues),
+        message: `${classified}: ${redactValues(errorMessage(error), resolved.secretValues)}`,
         failedAt: this.now(),
       });
       if (handle !== undefined) {

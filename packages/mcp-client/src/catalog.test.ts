@@ -81,7 +81,7 @@ function options(manager: McpConnectionManager, config: McpServerConfig, globalB
   return {
     servers: [config],
     manager,
-    rateLimiter: new RateLimiter({ requestsPerMinute: 0 }),
+    rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
     ...(globalBudget === undefined ? {} : { globalBudget }),
   };
 }
@@ -177,9 +177,11 @@ describe('buildExternalTools', () => {
     const { manager, config } = await connected(['asin_detail'], { maxCallsPerRun: 5 }, (name) => {
       calls.push(name);
     });
-    const rateLimiter = new RateLimiter({ requestsPerMinute: 1 });
-
-    const result = await buildExternalTools({ servers: [config], manager, rateLimiter });
+    const result = await buildExternalTools({
+      servers: [config],
+      manager,
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 1 }),
+    });
     const execute = result.tools['mcp__ss__asin_detail']?.execute;
     if (execute === undefined) throw new Error('tool missing');
 
@@ -271,11 +273,48 @@ describe('buildExternalTools', () => {
     const result = await buildExternalTools({
       servers,
       manager,
-      rateLimiter: new RateLimiter({ requestsPerMinute: 0 }),
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
       globalBudget: 3,
     });
 
     expect(Object.keys(result.tools)).toHaveLength(3);
     expect(result.excluded.filter((entry) => entry.reason === 'budget')).toHaveLength(1);
+  });
+  it('bounds a single tool call with the server toolTimeoutMs', async () => {
+    const manager = new McpConnectionManager({
+      createClient: async () =>
+        ({
+          listTools: async () => ({
+            tools: [
+              {
+                name: 'slow_tool',
+                description: 'slow',
+                inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+              },
+            ],
+          }),
+          tools: async () => ({
+            slow_tool: tool({
+              description: 'slow',
+              inputSchema: z.object({}),
+              execute: async () => new Promise((resolve) => setTimeout(resolve, 5_000)),
+            }),
+          }),
+          callTool: vi.fn(),
+          close: async () => undefined,
+        }) as McpClientHandle,
+    });
+    const config = server({ maxExposedTools: 1, toolTimeoutMs: 10 });
+    await manager.connectAll([config], {});
+
+    const result = await buildExternalTools({
+      servers: [config],
+      manager,
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
+    });
+    const execute = result.tools['mcp__ss__slow_tool']?.execute;
+    if (execute === undefined) throw new Error('tool missing');
+
+    await expect(execute({}, EXECUTE_OPTIONS)).rejects.toMatchObject({ code: 'MCP_TIMEOUT' });
   });
 });

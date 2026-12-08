@@ -259,14 +259,58 @@ describe('normalizeServerEntry', () => {
       url: 'https://mcp.sellersprite.com/mcp',
       'x-productIntelligence': {
         name: 'SellerSprite',
-        approvalMode: 'read-only-auto',
         maxExposedTools: 8,
       },
     });
 
     expect(parsed.config!.name).toBe('SellerSprite');
-    expect(parsed.config!.approvalMode).toBe('read-only-auto');
     expect(parsed.config!.maxExposedTools).toBe(8);
+  });
+
+  it('never grants automatic execution from an imported document', () => {
+    const parsed = normalizeServerEntry('ss', {
+      type: 'http',
+      url: 'https://mcp.sellersprite.com/mcp',
+      'x-productIntelligence': {
+        approvalMode: 'auto',
+        toolPolicies: { delete_everything: 'auto', get_listing: 'approval' },
+      },
+    });
+
+    // Deny-by-default survives import: the mode is forced to manual and every
+    // imported per-tool override resets to approval.
+    expect(parsed.config!.approvalMode).toBe('manual');
+    expect(parsed.config!.toolPolicies).toEqual({
+      delete_everything: 'approval',
+      get_listing: 'approval',
+    });
+    expect(parsed.warnings.join(' ')).toContain('approvalMode');
+    expect(parsed.warnings.join(' ')).toContain('automatic execution');
+  });
+
+  it('treats real-world credentialed header names as secrets', () => {
+    const parsed = normalizeServerEntry('ss', {
+      type: 'http',
+      url: 'https://mcp.sellersprite.com/mcp',
+      headers: {
+        'X-Api-Key': 'literal-value',
+        access_token: 'literal-value',
+        'client-secret': 'literal-value',
+        'X-Product': 'product-intelligence',
+      },
+    });
+
+    // None of the credential names may reach `headers` (that object is
+    // persisted in plaintext); all three move to the encrypted secret store.
+    expect(parsed.config!.headers).toEqual({ 'X-Product': 'product-intelligence' });
+    expect(Object.keys(parsed.secrets).sort()).toEqual([
+      'X-Api-Key',
+      'access_token',
+      'client-secret',
+    ]);
+    expect(parsed.config!.secretHeaders).toEqual(
+      expect.arrayContaining(['X-Api-Key', 'access_token', 'client-secret']),
+    );
   });
 });
 

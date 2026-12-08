@@ -15,7 +15,21 @@ export const DEFAULT_MCP_SERVER_CONFIG = {
   requestsPerMinute: 40,
 } as const;
 
-const SENSITIVE_HEADER_PATTERN = /^(secret-key|authorization|x-api-key|token|api-key)$/i;
+/**
+ * Header/query names whose values are secrets.
+ *
+ * Substring matching, not an exact set: real-world servers use `access_token`,
+ * `api_key`, `X-Api-Key`, `Authorization`, `secret-key`, `client_secret`,
+ * `x-auth-token`, ... An exact list silently persisted those in plaintext.
+ * The cost is a false positive on harmless names like `key-type`; keeping a
+ * value in the encrypted store is the safe direction to err in.
+ */
+const SENSITIVE_NAME_PATTERN =
+  /(secret|token|api[-_]?key|auth|credential|passw|signature|session|bearer)/i;
+
+function isSensitiveName(name: string): boolean {
+  return SENSITIVE_NAME_PATTERN.test(name);
+}
 
 export interface RawMcpServerEntry {
   type?: string;
@@ -139,9 +153,7 @@ function splitUrlSecrets(
 
   // Snapshot the keys: deleting from searchParams while iterating its iterator
   // skips entries, which would leave later secrets in the persisted url.
-  const sensitiveKeys = [...parsed.searchParams.keys()].filter((key) =>
-    SENSITIVE_HEADER_PATTERN.test(key),
-  );
+  const sensitiveKeys = [...parsed.searchParams.keys()].filter((key) => isSensitiveName(key));
 
   for (const key of sensitiveKeys) {
     const value = parsed.searchParams.get(key);
@@ -240,7 +252,7 @@ export function normalizeServerEntry(
     const text = typeof value === 'string' ? value : String(value);
     const resolved = resolvePlaceholder(text, env);
 
-    if (!SENSITIVE_HEADER_PATTERN.test(name)) {
+    if (!isSensitiveName(name)) {
       headers[name] = text;
       continue;
     }
@@ -258,11 +270,32 @@ export function normalizeServerEntry(
   const product = isPlainObject(entry['x-productIntelligence'])
     ? entry['x-productIntelligence']
     : {};
+
+  // Import must never be able to grant automatic execution. A pasted
+  // `mcpServers` document is untrusted input: whatever it says about
+  // `approvalMode`/`toolPolicies`, the server starts in `manual` and every tool
+  // override resets to `approval`. The user opts in later, in the UI, after
+  // reviewing the classification list.
+  const importedPolicies = isPlainObject(product['toolPolicies'])
+    ? Object.entries(product['toolPolicies'])
+    : [];
+  const importedAutoPolicies = importedPolicies
+    .filter(([, policy]) => policy === 'auto')
+    .map(([toolName]) => toolName);
+
+  if (typeof product['approvalMode'] === 'string' && product['approvalMode'] !== 'manual') {
+    warnings.push(
+      `approvalMode "${product['approvalMode']}" was ignored on import; the server starts in manual mode`,
+    );
+  }
+  if (importedAutoPolicies.length > 0) {
+    warnings.push(
+      `automatic execution for ${importedAutoPolicies.length} tool(s) was ignored on import; opt in from the settings page`,
+    );
+  }
+
   const candidate = {
     ...DEFAULT_MCP_SERVER_CONFIG,
-    ...(typeof product['approvalMode'] === 'string'
-      ? { approvalMode: product['approvalMode'] }
-      : {}),
     ...(typeof product['maxExposedTools'] === 'number'
       ? { maxExposedTools: product['maxExposedTools'] }
       : {}),
@@ -288,10 +321,8 @@ export function normalizeServerEntry(
     secretHeaders: [...secretHeaders],
     toolAllowlist: Array.isArray(product['toolAllowlist']) ? product['toolAllowlist'] : [],
     toolDenylist: Array.isArray(product['toolDenylist']) ? product['toolDenylist'] : [],
-    toolPolicies:
-      typeof product['toolPolicies'] === 'object' && product['toolPolicies'] !== null
-        ? (product['toolPolicies'] as Record<string, 'auto' | 'approval'>)
-        : {},
+    toolPolicies: Object.fromEntries(importedPolicies.map(([toolName]) => [toolName, 'approval'])),
+    approvalMode: 'manual' as const,
   };
 
   const parsed = McpServerConfigSchema.safeParse(candidate);
@@ -373,7 +404,7 @@ export function toExportDocument(servers: readonly McpServerConfig[]): ExportDoc
     const secretHeaders = new Set(server.secretHeaders);
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(server.headers)) {
-      if (!secretHeaders.has(name) && !SENSITIVE_HEADER_PATTERN.test(name)) {
+      if (!secretHeaders.has(name) && !isSensitiveName(name)) {
         headers[name] = value;
       }
     }

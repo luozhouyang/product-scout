@@ -4,6 +4,16 @@ import { jsonSchema, tool as aiTool } from 'ai';
 import type { ToolSet } from 'ai';
 
 import { approvalMapFor, resolveToolPolicy } from './approval.ts';
+import { toMcpAppError } from './errors.ts';
+
+/** A timed-out call carries its code, so classification never reads the text. */
+class TimeoutError extends Error {
+  readonly code = 'ETIMEDOUT';
+  constructor(message: string) {
+    super(message);
+    this.name = 'TimeoutError';
+  }
+}
 import type { McpConnectionManager, McpToolDefinition } from './connection.ts';
 import { planExposure, type ExcludedEntry } from './exposure.ts';
 import { toServerSlug, ToolNameRegistry, type ToolNameMapping } from './naming.ts';
@@ -28,7 +38,11 @@ export interface ExternalToolBuildResult {
 export interface BuildExternalToolsOptions {
   servers: readonly McpServerConfig[];
   manager: McpConnectionManager;
-  rateLimiter: RateLimiter;
+  /**
+   * Builds the limiter for one server. Called once per server per build, so a
+   * server's `requestsPerMinute` is honored instead of a global 40/min.
+   */
+  rateLimiterFor: (server: McpServerConfig) => RateLimiter;
   /** Overridable for tests. Defaults to the spec's 40-tool cap. */
   globalBudget?: number;
 }
@@ -54,7 +68,7 @@ type ExecuteOptions = { toolCallId?: string; abortSignal?: AbortSignal; messages
 export async function buildExternalTools(
   options: BuildExternalToolsOptions,
 ): Promise<ExternalToolBuildResult> {
-  const { servers, manager, rateLimiter } = options;
+  const { servers, manager } = options;
   const plan = planExposure(servers, manager.getToolCatalog(), options.globalBudget);
   const byId = new Map(servers.map((server) => [server.id, server]));
 
@@ -70,8 +84,9 @@ export async function buildExternalTools(
     if (toolSet !== undefined) toolSets.set(serverId, toolSet);
   }
 
-  // One budget counter per server, reset for every build (= every render/run).
+  // One budget counter and one limiter per server, reset for every build.
   const callsUsed = new Map<string, number>();
+  const limiters = new Map<string, RateLimiter>();
 
   for (const entry of plan.entries) {
     const server = byId.get(entry.serverId);
@@ -121,9 +136,39 @@ export async function buildExternalTools(
         );
       }
 
-      await rateLimiter.acquire(server.id);
+      let limiter = limiters.get(server.id);
+      if (limiter === undefined) {
+        limiter = options.rateLimiterFor(server);
+        limiters.set(server.id, limiter);
+      }
+      await limiter.acquire(server.id);
 
-      return source.execute?.(input as never, executeOptions as never);
+      // `toolTimeoutMs` bounds ONE call (spec §5.3). The AI SDK aborts the
+      // whole stream, so a hung paid endpoint also cannot stall the run.
+      const timeoutMs = server.toolTimeoutMs;
+      try {
+        if (timeoutMs > 0) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new TimeoutError(`tool call timed out after ${timeoutMs}ms`)),
+              timeoutMs,
+            );
+            timer.unref?.();
+          });
+          try {
+            return await Promise.race([
+              Promise.resolve(source.execute?.(input as never, executeOptions as never)),
+              timeout,
+            ]);
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        }
+        return await source.execute?.(input as never, executeOptions as never);
+      } catch (error) {
+        throw toMcpAppError(error, { serverId: server.id, tool: entry.originalName });
+      }
     };
 
     tools[name] = aiTool({

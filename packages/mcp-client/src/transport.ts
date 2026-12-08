@@ -2,7 +2,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { createMCPClient } from '@ai-sdk/mcp';
 import { jsonSchema, tool as aiTool } from 'ai';
 import type { ToolSet } from 'ai';
-import { createGuardedFetch } from 'guarded-fetch';
+import { assertUrlIsSafeToFetch, createGuardedFetch } from 'guarded-fetch';
 
 import type { McpClientHandle, McpListToolsResult, McpToolDefinition } from './connection.ts';
 
@@ -94,6 +94,19 @@ export async function closeSharedGuardedFetch(): Promise<void> {
   await current?.close();
 }
 
+/**
+ * Pre-flight check for a user-configured endpoint, without a request.
+ *
+ * `McpServerConfigSchema` already enforces `https:` at parse time; this adds
+ * the SSRF/DNS check at save time so a private-address endpoint is rejected
+ * when the user adds it, not only when the first connect fails.
+ *
+ * @throws GuardedFetchError when the endpoint is unreachable or unsafe.
+ */
+export async function assertMcpUrlIsSafe(url: string): Promise<void> {
+  await assertUrlIsSafeToFetch(url, { httpsOnly: true });
+}
+
 export interface AiSdkMcpClientInput {
   config: { id: string; transport: 'http' | 'sse'; url: string };
   headers: Record<string, string>;
@@ -107,6 +120,10 @@ export interface AiSdkMcpClientInput {
  * paid API from being retried silently.
  */
 export async function createAiSdkMcpClient(input: AiSdkMcpClientInput): Promise<McpClientHandle> {
+  // Re-checked per connect (not only at save): a hand-edited config file must
+  // not be able to point the transport at an unsafe host.
+  await assertMcpUrlIsSafe(input.config.url);
+
   const client = await createMCPClient({
     transport: {
       type: input.config.transport,

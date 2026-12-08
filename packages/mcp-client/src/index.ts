@@ -58,3 +58,5 @@ export {
   createHandleFromMcpClient,
   type AiSdkMcpClientInput,
 } from './transport.ts';
+export { assertMcpUrlIsSafe } from './transport.ts';
+export { classifyMcpFailure, toMcpAppError, type McpErrorCode, type McpFailure } from './errors.ts';
