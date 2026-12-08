@@ -2,12 +2,17 @@ import type {
   ExtensionStatus,
   InstallNativeHostInput,
   InstallNativeHostResult,
+  RespondPairingInput,
+  RespondPairingResult,
+  RevokePairingResult,
   SetExtensionIdInput,
   SetExtensionIdResult,
   UninstallNativeHostInput,
   UninstallNativeHostResult,
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
+
+import type { ChannelService } from '../../channel/service.ts';
 
 /**
  * Browser extension status and native-host lifecycle.
@@ -64,4 +69,32 @@ export async function setExtensionId(
     throw new AppError('NOT_IMPLEMENTED', 'Extension ID configuration is not available yet');
   }
   return service.setExtensionId(input);
+}
+
+export async function getChannelStatus(
+  service: ChannelService | undefined,
+): Promise<ExtensionStatus> {
+  if (service === undefined) {
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
+  }
+  return service.getStatus();
+}
+
+export async function revokePairing(
+  service: ChannelService | undefined,
+): Promise<RevokePairingResult> {
+  if (service === undefined) {
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
+  }
+  return service.revokePairing();
+}
+
+export async function respondToPairing(
+  service: ChannelService | undefined,
+  input: RespondPairingInput,
+): Promise<RespondPairingResult> {
+  if (service === undefined) {
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
+  }
+  return service.respondToPairing(input);
 }

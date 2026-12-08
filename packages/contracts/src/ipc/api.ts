@@ -86,6 +86,10 @@ export const ExtensionStatusSchema = z.object({
   extensionVersion: z.string().optional(),
   nativeHostVersion: z.string().optional(),
   lastSeenAt: IsoDateSchema.optional(),
+  /** Loopback WebSocket port the browser channel listens on. */
+  port: z.number().int().positive().optional(),
+  /** Pairing/authorization state of the browser channel. */
+  auth: z.enum(['unpaired', 'paired', 'pending']).optional(),
 });
 
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
@@ -130,6 +134,18 @@ export const SetExtensionIdResultSchema = z.object({
 });
 
 export type SetExtensionIdResult = z.infer<typeof SetExtensionIdResultSchema>;
+
+export const RevokePairingResultSchema = z.object({ revoked: z.boolean() });
+export type RevokePairingResult = z.infer<typeof RevokePairingResultSchema>;
+
+export const RespondPairingInputSchema = z.object({
+  requestId: z.string().min(1),
+  approve: z.boolean(),
+});
+export type RespondPairingInput = z.infer<typeof RespondPairingInputSchema>;
+
+export const RespondPairingResultSchema = z.object({ ok: z.boolean() });
+export type RespondPairingResult = z.infer<typeof RespondPairingResultSchema>;
 
 export const DatabaseInfoSchema = z.object({
   path: z.string().min(1),
@@ -569,6 +585,11 @@ export const IpcMap = {
     input: SetExtensionIdInputSchema,
     output: SetExtensionIdResultSchema,
   },
+  'extension.revokePairing': { input: z.undefined(), output: RevokePairingResultSchema },
+  'extension.respondPairing': {
+    input: RespondPairingInputSchema,
+    output: RespondPairingResultSchema,
+  },
   'database.getInfo': { input: z.undefined(), output: DatabaseInfoSchema },
   'database.backup': { input: DatabaseBackupInputSchema, output: DatabaseBackupResultSchema },
   'platforms.list': { input: z.undefined(), output: z.array(PlatformSchema) },
@@ -727,6 +748,8 @@ export const M1_IPC_CHANNELS = [
   'extension.installNativeHost',
   'extension.uninstallNativeHost',
   'extension.setExtensionId',
+  'extension.revokePairing',
+  'extension.respondPairing',
   'database.getInfo',
   'database.backup',
   'platforms.list',

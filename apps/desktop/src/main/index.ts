@@ -11,10 +11,12 @@ import {
 } from '@product-intelligence/agent-runtime';
 import { AgentRepository } from '@product-intelligence/database';
 import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
+import type { IpcEventChannel } from '@product-intelligence/contracts';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
+import { createDesktopChannelService } from './channel/service';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
@@ -130,14 +132,6 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  try {
-    await container.start();
-  } catch (error) {
-    // A busy/stale socket must not make the whole application unusable; the
-    // settings screen can retry the connection later.
-    logger.error({ err: error }, 'native messaging server failed to start');
-  }
-
   // AI provider metadata and encrypted API keys live beside the database under
   // the app's user-data directory. Provider settings are non-secret JSON; keys
   // go through Electron `safeStorage` and are never logged or returned by IPC.
@@ -210,6 +204,15 @@ async function bootstrap(): Promise<void> {
     resolveSecrets: () => aiProviderService.listConfiguredSecrets(),
   });
 
+  // The browser channel service exposes pairing status and revocation to the
+  // renderer over the extension.* IPC channels. Its `status` reads the live
+  // container each call, so the port and pending state stay current.
+  const channel = createDesktopChannelService({
+    pairing: container.pairing,
+    port: container.channelStatus.port,
+    status: () => container.channelStatus,
+  });
+
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED
   // error, so the renderer never hits Electron's opaque missing-handler fault.
   registerIpcHandlers(
@@ -224,6 +227,7 @@ async function bootstrap(): Promise<void> {
           userDataPath: appPaths.userData,
         }),
       },
+      channel,
       research: createResearchIpcHandlers(container.core.researchService, {
         reportsDir: appPaths.reports,
       }),
@@ -300,8 +304,54 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const mainWindow = createMainWindow();
+  // The main window must exist before a pairing request can be surfaced, so it
+  // is created (and recreated/focused on demand) before the channel starts.
+  let mainWindow = createMainWindow();
   await loadMainWindow(mainWindow, devServerUrl);
+
+  function revealMainWindow(): void {
+    if (mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+      void loadMainWindow(mainWindow, devServerUrl);
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  }
+
+  const sendToRenderers = (channelName: IpcEventChannel, payload: unknown): void => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(channelName, payload);
+      }
+    }
+  };
+
+  // Pairing events are forwarded directly (not via container.events) because
+  // they also reveal/focus the window and re-read the channel status.
+  container.pairing.on('pairingRequest', (request) => {
+    revealMainWindow();
+    sendToRenderers('extension.pairingRequest', request);
+  });
+
+  container.pairing.on('statusChanged', () => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (window !== undefined && !window.isDestroyed()) {
+      void channel.getStatus().then((status) => {
+        window.webContents.send('extension.statusChanged', status);
+      });
+    }
+  });
+
+  try {
+    await container.start();
+  } catch (error) {
+    // A busy/stale socket must not make the whole application unusable; the
+    // settings screen can retry the connection later.
+    logger.error({ err: error }, 'native messaging server failed to start');
+  }
 }
 
 app

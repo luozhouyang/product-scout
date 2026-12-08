@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 import { ResearchTaskSchema, TaskStatusSchema } from '../domain/research.ts';
-import { IdSchema } from '../schemas/primitives.ts';
-import { AgentStreamEventSchema } from './api.ts';
+import { IdSchema, IsoDateSchema } from '../schemas/primitives.ts';
+import { AgentStreamEventSchema, ExtensionStatusSchema } from './api.ts';
 
 export const ResearchTaskProgressEventSchema = z.object({
   taskId: IdSchema,
@@ -14,10 +14,21 @@ export const ResearchTaskProgressEventSchema = z.object({
 
 export type ResearchTaskProgressEvent = z.infer<typeof ResearchTaskProgressEventSchema>;
 
+export const ExtensionPairingRequestSchema = z.object({
+  requestId: z.string().min(1),
+  extensionId: z.string().regex(/^[a-p]{32}$/u),
+  extensionVersion: z.string().min(1),
+  requestedAt: IsoDateSchema,
+});
+
+export type ExtensionPairingRequest = z.infer<typeof ExtensionPairingRequestSchema>;
+
 export const IpcEventMap = {
   'research.task.updated': ResearchTaskSchema,
   'research.task.progress': ResearchTaskProgressEventSchema,
   'agent.stream': AgentStreamEventSchema,
+  'extension.pairingRequest': ExtensionPairingRequestSchema,
+  'extension.statusChanged': ExtensionStatusSchema,
 } as const;
 
 export type IpcEventMap = typeof IpcEventMap;

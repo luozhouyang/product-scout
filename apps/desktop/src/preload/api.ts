@@ -9,6 +9,7 @@ import type {
   IpcInput,
   IpcOutput,
   InstallNativeHostInput,
+  RespondPairingInput,
   SetExtensionIdInput,
   UninstallNativeHostInput,
 } from '@product-intelligence/contracts';
@@ -33,6 +34,8 @@ export interface ProductIntelligenceApi {
   /** Typed extension/native-host helpers; `invoke` remains the generic path. */
   extension: {
     getStatus: () => Promise<IpcOutput<'extension.getStatus'>>;
+    revokePairing: () => Promise<IpcOutput<'extension.revokePairing'>>;
+    respondPairing: (input: RespondPairingInput) => Promise<IpcOutput<'extension.respondPairing'>>;
     installNativeHost: (
       input: InstallNativeHostInput,
     ) => Promise<IpcOutput<'extension.installNativeHost'>>;
@@ -80,6 +83,8 @@ export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi 
     },
     extension: {
       getStatus: () => invoke('extension.getStatus', undefined),
+      revokePairing: () => invoke('extension.revokePairing', undefined),
+      respondPairing: (input) => invoke('extension.respondPairing', input),
       installNativeHost: (input) => invoke('extension.installNativeHost', input),
       uninstallNativeHost: (input) => invoke('extension.uninstallNativeHost', input),
       setExtensionId: (input) => invoke('extension.setExtensionId', input),

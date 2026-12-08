@@ -23,6 +23,8 @@ describe('preload api surface', () => {
     expect(Object.keys(api.extension).sort()).toEqual([
       'getStatus',
       'installNativeHost',
+      'respondPairing',
+      'revokePairing',
       'setExtensionId',
       'uninstallNativeHost',
     ]);
