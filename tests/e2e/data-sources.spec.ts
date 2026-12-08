@@ -183,7 +183,7 @@ test('creates, edits and deletes a data source', async () => {
     // Add a source through the form, including a JSON config payload.
     await page.getByRole('button', { name: 'Add source', exact: true }).click();
     await page.locator('#data-source-name').fill(NEW_SOURCE_NAME);
-    await page.locator('#data-source-source-type').fill(SOURCE_TYPE);
+    await page.locator('#data-source-source-type').selectOption(SOURCE_TYPE);
     await page.locator('#data-source-config').fill(CONFIG_JSON);
     await page.getByRole('button', { name: 'Save source', exact: true }).click();
 
