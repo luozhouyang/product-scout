@@ -208,6 +208,7 @@ test('seeded reports, opportunity and market pages render persisted data', async
       timeout: 30_000,
     });
     await expect(reportList).toHaveCount(0);
+    expect(existsSync(seed.reportPath)).toBe(false);
 
     // Discovery: the seeded opportunity opens the six-tab detail panel and its
     // overview reports persisted score/coverage rather than a placeholder.

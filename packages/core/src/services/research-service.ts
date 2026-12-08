@@ -5,7 +5,7 @@ import type {
   ResearchTaskStep,
 } from '@product-intelligence/contracts';
 import type { ResearchRepository } from '@product-intelligence/database';
-import type { TaskStore } from '@product-intelligence/task-engine';
+import { isTerminalTaskStatus, type TaskStore } from '@product-intelligence/task-engine';
 
 import type { CollectionService } from './collection-service.ts';
 
@@ -13,6 +13,13 @@ export interface ResearchServiceOptions {
   tasks: TaskStore;
   research: ResearchRepository;
   collection: CollectionService;
+}
+
+export interface ResearchDeleteResult {
+  /** `false` when the task was already gone. */
+  deleted: boolean;
+  /** Report files owned by the task, captured before the rows were removed. */
+  reportFilePaths: string[];
 }
 
 /**
@@ -77,10 +84,25 @@ export class ResearchService {
 
   /**
    * Deletes a task and cascades its steps and report records atomically.
-   * Returns `false` when the task was already gone.
+   *
+   * A non-terminal task is cancelled first so an in-flight collection cannot
+   * continue writing rows after the delete. Report file paths are captured
+   * before the rows disappear; the caller owns those files and can remove
+   * them safely. Returns `{ deleted: false }` when the task was already gone.
    */
-  delete(taskId: string): boolean {
-    return this.repository.deleteTask(taskId);
+  async delete(taskId: string): Promise<ResearchDeleteResult> {
+    const task = this.tasks.getTask(taskId);
+    if (task === undefined) {
+      return { deleted: false, reportFilePaths: [] };
+    }
+
+    if (!isTerminalTaskStatus(task.status)) {
+      await this.collection.cancel(taskId);
+    }
+
+    const reportFilePaths = this.repository.listReports(taskId).map((report) => report.filePath);
+    const deleted = this.repository.deleteTask(taskId);
+    return { deleted, reportFilePaths: deleted ? reportFilePaths : [] };
   }
 
   status(taskId: string): ResearchTask | undefined {

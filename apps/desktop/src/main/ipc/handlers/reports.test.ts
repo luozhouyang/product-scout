@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -293,6 +293,34 @@ describe('reports.delete IPC handler', () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
+
+  it('does not follow a symlink out of the reports directory', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'reports-outside-'));
+    const secret = join(outside, 'secret.md');
+    const link = join(directory, 'report-link.md');
+    await writeFile(secret, 'keep me', 'utf8');
+    await symlink(secret, link);
+    const record: ResearchReport = { ...report, filePath: link };
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => record,
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+      }),
+    );
+
+    try {
+      await expect(handlers['reports.delete']({ reportId: 'report-1' })).resolves.toEqual({
+        deleted: true,
+      });
+      await expect(readFile(secret, 'utf8')).resolves.toBe('keep me');
+      await expect(readFile(link, 'utf8')).resolves.toBe('keep me');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('reports.open IPC handler', () => {
@@ -320,6 +348,7 @@ describe('reports.open IPC handler', () => {
 
   it('reports opened false when the platform refuses to launch the file', async () => {
     const filePath = join(directory, 'open-me.md');
+    await writeFile(filePath, '# report', 'utf8');
     const record: ResearchReport = { ...report, filePath };
     const handlers = createReportsIpcHandlers(
       dependencies({
@@ -373,5 +402,34 @@ describe('reports.open IPC handler', () => {
       context: { reason: 'unsafe_path' },
     } satisfies Partial<AppError>);
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it('rejects a symlink that escapes the reports directory', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'reports-open-outside-'));
+    const secret = join(outside, 'secret.md');
+    const link = join(directory, 'open-link.md');
+    await writeFile(secret, 'secret', 'utf8');
+    await symlink(secret, link);
+    const openPath = vi.fn(async () => '');
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => ({ ...report, filePath: link }),
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+        openPath,
+      }),
+    );
+
+    try {
+      await expect(handlers['reports.open']({ reportId: 'report-1' })).rejects.toMatchObject({
+        code: 'INVALID_INPUT',
+        context: { reason: 'unsafe_path' },
+      } satisfies Partial<AppError>);
+      expect(openPath).not.toHaveBeenCalled();
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });

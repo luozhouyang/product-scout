@@ -223,7 +223,9 @@ async function bootstrap(): Promise<void> {
           userDataPath: appPaths.userData,
         }),
       },
-      research: createResearchIpcHandlers(container.core.researchService),
+      research: createResearchIpcHandlers(container.core.researchService, {
+        reportsDir: appPaths.reports,
+      }),
       evidence: createEvidenceIpcHandlers({
         evidence: container.core.repositories.evidence,
       }),

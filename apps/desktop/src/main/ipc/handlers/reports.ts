@@ -1,6 +1,3 @@
-import { rm } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
-
 import type {
   Evidence,
   IpcInput,
@@ -11,6 +8,7 @@ import type {
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 
+import { deleteReportFile, openReportFile, ReportFileError } from '../../services/report-file.ts';
 import {
   ReportService,
   ReportServiceError,
@@ -191,30 +189,12 @@ function loadSources(
   return { opportunities, evidence };
 }
 
-function isInside(base: string, candidate: string): boolean {
-  const normalizedBase = base.endsWith(sep) ? base : `${base}${sep}`;
-  return candidate === base || candidate.startsWith(normalizedBase);
-}
-
-/**
- * Resolves a report's file path and refuses anything outside `reportsDir`.
- * The `reports.dir` layout is the only place exports are ever written, so a
- * record pointing elsewhere is treated as invalid input, not opened or deleted.
- */
-function reportFilePathInside(reportsDir: string, filePath: string): string | undefined {
-  const root = resolve(reportsDir);
-  const candidate = resolve(filePath);
-  return isInside(root, candidate) ? candidate : undefined;
-}
-
-function requireReportFile(reportsDir: string, filePath: string): string {
-  const inside = reportFilePathInside(reportsDir, filePath);
-  if (inside === undefined) {
-    throw new AppError('INVALID_INPUT', 'report file is outside the reports directory', {
-      context: { reason: 'unsafe_path' },
-    });
-  }
-  return inside;
+/** Maps an unsafe/missing report file to the IPC error the renderer expects. */
+function asReportFileAppError(error: ReportFileError): AppError {
+  return new AppError('INVALID_INPUT', error.message, {
+    cause: error,
+    context: { reason: error.reason },
+  });
 }
 
 function asAppError(error: unknown): AppError {
@@ -289,15 +269,14 @@ export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): 
         return { deleted: false };
       }
 
-      // Only files that resolve inside the reports directory are removed. A
-      // record pointing elsewhere still loses its row, but its file is never
-      // touched, so a corrupted path cannot delete arbitrary user files.
-      const filePath = reportFilePathInside(dependencies.appPaths.reports, report.filePath);
-      if (filePath !== undefined) {
-        await rm(filePath, { force: true });
+      // Remove the row first; the file is only touched once the row is gone.
+      // An unsafe or symlinked path is silently left alone so a corrupted
+      // record can never delete arbitrary user files.
+      const deleted = dependencies.research.deleteReport(input.reportId);
+      if (deleted) {
+        await deleteReportFile(dependencies.appPaths.reports, report.filePath);
       }
-
-      return { deleted: dependencies.research.deleteReport(input.reportId) };
+      return { deleted };
     },
     'reports.open': async (input) => {
       const report = dependencies.research.findReport(input.reportId);
@@ -310,10 +289,20 @@ export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): 
         throw new AppError('NOT_IMPLEMENTED', 'Opening reports is not available yet');
       }
 
-      const filePath = requireReportFile(dependencies.appPaths.reports, report.filePath);
-      // Electron's `shell.openPath` resolves to '' on success, otherwise a
-      // human-readable error; only a successful launch reports `opened: true`.
-      return { opened: (await dependencies.openPath(filePath)) === '' };
+      try {
+        return {
+          opened: await openReportFile(
+            dependencies.appPaths.reports,
+            report.filePath,
+            dependencies.openPath,
+          ),
+        };
+      } catch (error) {
+        if (error instanceof ReportFileError) {
+          throw asReportFileAppError(error);
+        }
+        throw error;
+      }
     },
   };
 }

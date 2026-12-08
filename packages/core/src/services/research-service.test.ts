@@ -21,9 +21,13 @@ function createService(
     getTask?: TaskStore['getTask'];
     updateTask?: TaskStore['updateTask'];
     deleteTask?: ResearchRepository['deleteTask'];
+    listReports?: ResearchRepository['listReports'];
+    cancel?: CollectionService['cancel'];
+    calls?: string[];
   } = {},
 ) {
   let current: ResearchTask | undefined = TASK;
+  const calls = overrides.calls ?? [];
   const getTask = vi.fn(
     overrides.getTask ?? ((id: string) => (current?.id === id ? current : undefined)),
   );
@@ -38,6 +42,7 @@ function createService(
   const deleteTask = vi.fn(
     overrides.deleteTask ??
       ((id: string) => {
+        calls.push('deleteTask');
         const existed = current?.id === id;
         if (existed) {
           current = undefined;
@@ -45,14 +50,40 @@ function createService(
         return existed;
       }),
   );
+  const listReports = vi.fn(
+    overrides.listReports ??
+      ((id: string) => {
+        calls.push('listReports');
+        return id === 'task-1'
+          ? [
+              {
+                id: 'report-1',
+                taskId: 'task-1',
+                opportunityIds: [],
+                format: 'markdown' as const,
+                filePath: '/reports/report-1.md',
+                generatedAt: '2026-12-07T00:00:00.000Z',
+                evidenceIds: [],
+              },
+            ]
+          : [];
+      }),
+  );
+  const cancel = vi.fn(
+    overrides.cancel ??
+      (async (id: string) => {
+        calls.push('cancel');
+        return { ...TASK, id, status: 'cancelled' as const };
+      }),
+  );
 
   const service = new ResearchService({
     tasks: { getTask, updateTask } as unknown as TaskStore,
-    research: { deleteTask } as unknown as ResearchRepository,
-    collection: {} as unknown as CollectionService,
+    research: { deleteTask, listReports } as unknown as ResearchRepository,
+    collection: { cancel } as unknown as CollectionService,
   });
 
-  return { service, getTask, updateTask, deleteTask };
+  return { service, getTask, updateTask, deleteTask, listReports, cancel, calls };
 }
 
 describe('ResearchService crud', () => {
@@ -71,10 +102,42 @@ describe('ResearchService crud', () => {
     expect(updateTask).not.toHaveBeenCalled();
   });
 
-  it('deletes a task through the repository', () => {
-    const { service, deleteTask } = createService();
+  it('cancels a non-terminal task before deleting its rows and reports', async () => {
+    const { service, deleteTask, listReports, cancel, calls } = createService();
 
-    expect(service.delete('task-1')).toBe(true);
+    await expect(service.delete('task-1')).resolves.toEqual({
+      deleted: true,
+      reportFilePaths: ['/reports/report-1.md'],
+    });
+    expect(cancel).toHaveBeenCalledWith('task-1');
+    expect(listReports).toHaveBeenCalledWith('task-1');
     expect(deleteTask).toHaveBeenCalledWith('task-1');
+    // Cancellation and report capture must happen before the rows disappear.
+    expect(calls).toEqual(['cancel', 'listReports', 'deleteTask']);
+  });
+
+  it('does not cancel an already terminal task', async () => {
+    const completed: ResearchTask = { ...TASK, status: 'completed' };
+    const { service, cancel, deleteTask } = createService({
+      getTask: (id) => (id === completed.id ? completed : undefined),
+    });
+
+    await expect(service.delete('task-1')).resolves.toMatchObject({ deleted: true });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(deleteTask).toHaveBeenCalledWith('task-1');
+  });
+
+  it('is idempotent for a missing task', async () => {
+    const { service, cancel, listReports, deleteTask } = createService({
+      getTask: () => undefined,
+    });
+
+    await expect(service.delete('missing')).resolves.toEqual({
+      deleted: false,
+      reportFilePaths: [],
+    });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(listReports).not.toHaveBeenCalled();
+    expect(deleteTask).not.toHaveBeenCalled();
   });
 });

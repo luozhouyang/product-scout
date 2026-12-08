@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { ResearchService } from '@product-intelligence/core';
 import type { ResearchTask } from '@product-intelligence/contracts';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RESEARCH_IPC_CHANNELS, createResearchIpcHandlers } from './research';
 
@@ -14,13 +18,23 @@ const TASK: ResearchTask = {
   createdAt: '2026-12-07T00:00:00.000Z',
 };
 
+let reportsDir: string;
+
+beforeEach(async () => {
+  reportsDir = await mkdtemp(join(tmpdir(), 'research-ipc-reports-'));
+});
+
+afterEach(async () => {
+  await rm(reportsDir, { recursive: true, force: true });
+});
+
 function fakeService(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     create: vi.fn(),
     list: vi.fn(() => [TASK]),
     get: vi.fn(() => TASK),
     update: vi.fn(() => ({ ...TASK, name: 'renamed' })),
-    delete: vi.fn(() => true),
+    delete: vi.fn(async () => ({ deleted: true, reportFilePaths: [] })),
     start: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),
@@ -28,6 +42,10 @@ function fakeService(overrides: Partial<Record<string, unknown>> = {}) {
     rerunStep: vi.fn(),
     ...overrides,
   };
+}
+
+function handlersFor(service: ReturnType<typeof fakeService>) {
+  return createResearchIpcHandlers(service as unknown as ResearchService, { reportsDir });
 }
 
 describe('research IPC handlers', () => {
@@ -48,7 +66,7 @@ describe('research IPC handlers', () => {
 
   it('renames a task and returns the updated row', async () => {
     const service = fakeService();
-    const handlers = createResearchIpcHandlers(service as unknown as ResearchService);
+    const handlers = handlersFor(service);
 
     await expect(
       handlers['research.update']({ id: 'task-1', name: 'renamed' }),
@@ -58,7 +76,7 @@ describe('research IPC handlers', () => {
 
   it('rejects a missing task when renaming', async () => {
     const service = fakeService({ update: vi.fn(() => undefined) });
-    const handlers = createResearchIpcHandlers(service as unknown as ResearchService);
+    const handlers = handlersFor(service);
 
     await expect(
       handlers['research.update']({ id: 'missing', name: 'renamed' }),
@@ -68,17 +86,53 @@ describe('research IPC handlers', () => {
     });
   });
 
+  it('deletes a task and removes only report files inside the reports root', async () => {
+    const filePath = join(reportsDir, 'report-1.md');
+    await writeFile(filePath, '# report', 'utf8');
+    const service = fakeService({
+      delete: vi.fn(async () => ({ deleted: true, reportFilePaths: [filePath] })),
+    });
+    const handlers = handlersFor(service);
+
+    await expect(handlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
+      deleted: true,
+    });
+    expect(service.delete).toHaveBeenCalledWith('task-1');
+    await expect(readFile(filePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('never removes a report file outside the reports root', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'research-ipc-outside-'));
+    const filePath = join(outside, 'secret.md');
+    await writeFile(filePath, 'keep me', 'utf8');
+    const service = fakeService({
+      delete: vi.fn(async () => ({ deleted: true, reportFilePaths: [filePath] })),
+    });
+    const handlers = handlersFor(service);
+
+    try {
+      await expect(handlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
+        deleted: true,
+      });
+      await expect(readFile(filePath, 'utf8')).resolves.toBe('keep me');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it('deletes a task idempotently through the service', async () => {
     const service = fakeService();
-    const handlers = createResearchIpcHandlers(service as unknown as ResearchService);
+    const handlers = handlersFor(service);
 
     await expect(handlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
       deleted: true,
     });
     expect(service.delete).toHaveBeenCalledWith('task-1');
 
-    const missing = fakeService({ delete: vi.fn(() => false) });
-    const missingHandlers = createResearchIpcHandlers(missing as unknown as ResearchService);
+    const missing = fakeService({
+      delete: vi.fn(async () => ({ deleted: false, reportFilePaths: [] })),
+    });
+    const missingHandlers = handlersFor(missing);
     await expect(missingHandlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
       deleted: false,
     });
