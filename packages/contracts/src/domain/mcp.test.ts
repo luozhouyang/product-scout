@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { McpServerConfigSchema, McpServerUpsertSchema, McpToolSchema } from './mcp.ts';
+import {
+  McpServerConfigSchema,
+  McpServerSummarySchema,
+  McpServerUpsertSchema,
+  McpToolSchema,
+} from './mcp.ts';
 
 describe('mcp contracts', () => {
   it('accepts a complete server config with defaults applied', () => {
@@ -49,14 +54,37 @@ describe('mcp contracts', () => {
     ).toThrow();
   });
 
-  it('accepts write-only secrets on upsert and omits them from the summary', () => {
+  it('accepts a partial upsert carrying only secrets and preserves them', () => {
     const upsert = McpServerUpsertSchema.parse({
-      name: 'SellerSprite',
-      transport: 'http',
-      url: 'https://mcp.sellersprite.com/mcp',
       secrets: { 'secret-key': 'abc' },
     });
     expect(upsert.secrets).toEqual({ 'secret-key': 'abc' });
+  });
+
+  it('does not carry secrets on the summary', () => {
+    const parsed = McpServerSummarySchema.parse({
+      id: 'sellersprite',
+      name: 'SellerSprite',
+      transport: 'http',
+      url: 'https://mcp.sellersprite.com/mcp',
+      secrets: { k: 'v' },
+    });
+    expect('secrets' in parsed).toBe(false);
+  });
+
+  it('accepts an enable/disable partial upsert with only id and enabled', () => {
+    expect(() => McpServerUpsertSchema.parse({ id: 'ss', enabled: false })).not.toThrow();
+  });
+
+  it('accepts an uppercase-scheme https url', () => {
+    expect(() => McpServerUpsertSchema.parse({ url: 'HTTPS://example.com' })).not.toThrow();
+  });
+
+  it('rejects an https url with embedded credentials', () => {
+    expect(() =>
+      McpServerUpsertSchema.parse({ url: 'https://user:secret@example.com/mcp' }),
+    ).toThrow();
+    expect(() => McpServerUpsertSchema.parse({ url: 'https://token@example.com/mcp' })).toThrow();
   });
 
   it('describes a tool with its namespaced and original name', () => {

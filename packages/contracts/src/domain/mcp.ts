@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { IdSchema, NonNegativeIntSchema, UrlSchema } from '../schemas/primitives.ts';
+import { IdSchema, NonNegativeIntSchema } from '../schemas/primitives.ts';
 
 export const McpTransportSchema = z.enum(['http', 'sse']);
 export type McpTransport = z.infer<typeof McpTransportSchema>;
@@ -11,9 +11,36 @@ export type McpApprovalMode = z.infer<typeof McpApprovalModeSchema>;
 export const ExternalToolPolicySchema = z.enum(['auto', 'approval']);
 export type ExternalToolPolicy = z.infer<typeof ExternalToolPolicySchema>;
 
-const HttpsUrlSchema = UrlSchema.refine((value) => value.startsWith('https://'), {
-  message: 'MCP endpoints must use https',
-});
+/**
+ * `z.string().url()` is regex-based and can accept inputs `new URL()` rejects,
+ * so parse defensively and let the refinements fail cleanly instead of throwing.
+ */
+function parseUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Accepts only `https:` URLs, matched case-insensitively, and rejects URLs with
+ * embedded credentials (`https://user:pass@host`) so secrets never ride in the
+ * endpoint string.
+ */
+const HttpsUrlSchema = z
+  .string()
+  .url()
+  .refine((value) => parseUrl(value)?.protocol === 'https:', {
+    message: 'MCP endpoints must use https',
+  })
+  .refine(
+    (value) => {
+      const parsed = parseUrl(value);
+      return parsed !== null && parsed.username === '' && parsed.password === '';
+    },
+    { message: 'MCP endpoints must not embed credentials' },
+  );
 
 export const McpServerConfigSchema = z.object({
   id: IdSchema,
@@ -36,11 +63,14 @@ export const McpServerConfigSchema = z.object({
 
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 
+/**
+ * Partial upsert: the settings store enforces required fields on create and
+ * merges on update, so `name`, `transport` and `url` are optional here. `url`
+ * is still validated as https whenever it is present.
+ */
 export const McpServerUpsertSchema = McpServerConfigSchema.partial()
   .extend({
-    name: z.string().min(1),
-    transport: McpTransportSchema,
-    url: HttpsUrlSchema,
+    url: HttpsUrlSchema.optional(),
   })
   .extend({
     /** Write-only; values are stored in SecretStore and never echoed back. */
@@ -49,6 +79,10 @@ export const McpServerUpsertSchema = McpServerConfigSchema.partial()
 
 export type McpServerUpsert = z.infer<typeof McpServerUpsertSchema>;
 
+/**
+ * Safe-to-serialize view of a server. `headers` must already be secret-free and
+ * `lastError` must already be redacted before this crosses IPC.
+ */
 export const McpServerSummarySchema = McpServerConfigSchema.extend({
   hasSecret: z.record(z.string(), z.boolean()).default({}),
   toolCount: NonNegativeIntSchema.default(0),
