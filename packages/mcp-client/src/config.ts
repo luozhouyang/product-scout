@@ -41,7 +41,20 @@ export interface McpImportPayload {
   skipped: Array<{ id: string; reason: string }>;
 }
 
-const ENV_PLACEHOLDER = /^\$\{([A-Z0-9_]+)\}$/;
+const ENV_PLACEHOLDER = /^\$\{([A-Za-z0-9_]+)\}$/;
+
+/** Resolves a `${NAME}` placeholder, or returns undefined when it is one and cannot be resolved. */
+function resolvePlaceholder(
+  text: string,
+  env: Record<string, string | undefined>,
+): { isPlaceholder: boolean; value: string | undefined } {
+  const placeholder = ENV_PLACEHOLDER.exec(text);
+  if (placeholder === null) {
+    return { isPlaceholder: false, value: text };
+  }
+
+  return { isPlaceholder: true, value: env[placeholder[1] ?? ''] };
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -62,7 +75,24 @@ function headersOf(entry: Record<string, unknown>): Record<string, unknown> {
   return result;
 }
 
-function resolveTransport(raw: string | undefined): McpTransport | undefined {
+/** Describes an arbitrary untrusted value for a warning message without throwing. */
+function describeValue(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function resolveTransport(raw: unknown): McpTransport | undefined {
+  if (raw !== undefined && typeof raw !== 'string') {
+    return undefined;
+  }
+
   switch ((raw ?? 'http').toLowerCase()) {
     case 'http':
     case 'streamablehttp':
@@ -80,30 +110,52 @@ function withScheme(url: string): string {
 }
 
 /** Extracts `?secret-key=` style credentials and returns them separately. */
-function splitUrlSecrets(url: string): { url: string; secrets: Record<string, string> } {
+function splitUrlSecrets(
+  url: string,
+  env: Record<string, string | undefined>,
+): {
+  url: string;
+  secrets: Record<string, string>;
+  needsSecret: string[];
+  hasCredentials: boolean;
+} {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return { url, secrets: {} };
+    return { url, secrets: {}, needsSecret: [], hasCredentials: false };
   }
 
+  const hasCredentials = parsed.username !== '' || parsed.password !== '';
   const secrets: Record<string, string> = {};
+  const needsSecret: string[] = [];
+
   for (const key of parsed.searchParams.keys()) {
     if (!SENSITIVE_HEADER_PATTERN.test(key)) {
       continue;
     }
     const value = parsed.searchParams.get(key);
-    if (value !== null && value.length > 0) {
-      secrets[key] = value;
-      parsed.searchParams.delete(key);
+    if (value === null || value.length === 0) {
+      continue;
     }
+
+    const resolved = resolvePlaceholder(value, env);
+    if (resolved.isPlaceholder && (resolved.value === undefined || resolved.value === '')) {
+      needsSecret.push(key);
+      parsed.searchParams.delete(key);
+      continue;
+    }
+
+    secrets[key] = resolved.value ?? value;
+    parsed.searchParams.delete(key);
   }
 
   const search = parsed.searchParams.toString();
   return {
     url: `${parsed.origin}${parsed.pathname}${search.length === 0 ? '' : `?${search}`}`,
     secrets,
+    needsSecret,
+    hasCredentials,
   };
 }
 
@@ -121,14 +173,14 @@ export function normalizeServerEntry(
     return { config: undefined, secrets, needsSecret, warnings };
   }
 
-  if (typeof entry.command === 'string') {
+  if (entry.command !== undefined) {
     warnings.push('stdio servers are not supported; only remote http/sse servers can be added');
     return { config: undefined, secrets, needsSecret, warnings };
   }
 
   const transport = resolveTransport(entry.type);
   if (transport === undefined) {
-    warnings.push(`unsupported transport "${String(entry.type)}"; use http or sse`);
+    warnings.push(`unsupported transport "${describeValue(entry.type)}"; use http or sse`);
     return { config: undefined, secrets, needsSecret, warnings };
   }
 
@@ -138,35 +190,48 @@ export function normalizeServerEntry(
   }
 
   const rawUrl = withScheme(entry.url.trim());
-  if (!rawUrl.startsWith('https://')) {
+  let isHttps = false;
+  try {
+    isHttps = new URL(rawUrl).protocol === 'https:';
+  } catch {
+    isHttps = false;
+  }
+  if (!isHttps) {
     warnings.push('MCP endpoints must use https');
     return { config: undefined, secrets, needsSecret, warnings };
   }
 
-  const split = splitUrlSecrets(rawUrl);
+  const env = options.env ?? process.env;
+  const split = splitUrlSecrets(rawUrl, env);
   Object.assign(secrets, split.secrets);
+  for (const header of split.needsSecret) {
+    needsSecret.push({ serverId: slug, header });
+  }
+  if (split.hasCredentials) {
+    warnings.push(
+      'credentials embedded in the url are not supported; supply them as a secret header instead',
+    );
+  }
 
   const headers: Record<string, string> = {};
-  const secretHeaders = new Set<string>(Object.keys(split.secrets));
+  const secretHeaders = new Set<string>([...Object.keys(split.secrets), ...split.needsSecret]);
 
   for (const [name, value] of Object.entries(headersOf(entry))) {
     const text = typeof value === 'string' ? value : String(value);
-    const placeholder = ENV_PLACEHOLDER.exec(text);
-    const resolved =
-      placeholder === null ? text : (options.env ?? process.env)[placeholder[1] ?? ''];
+    const resolved = resolvePlaceholder(text, env);
 
     if (!SENSITIVE_HEADER_PATTERN.test(name)) {
       headers[name] = text;
       continue;
     }
 
-    if (placeholder !== null && (resolved === undefined || resolved === '')) {
+    if (resolved.isPlaceholder && (resolved.value === undefined || resolved.value === '')) {
       needsSecret.push({ serverId: slug, header: name });
       secretHeaders.add(name);
       continue;
     }
 
-    secrets[name] = resolved ?? text;
+    secrets[name] = resolved.value ?? text;
     secretHeaders.add(name);
   }
 
@@ -180,6 +245,18 @@ export function normalizeServerEntry(
       : {}),
     ...(typeof product['maxExposedTools'] === 'number'
       ? { maxExposedTools: product['maxExposedTools'] }
+      : {}),
+    ...(typeof product['connectTimeoutMs'] === 'number'
+      ? { connectTimeoutMs: product['connectTimeoutMs'] }
+      : {}),
+    ...(typeof product['toolTimeoutMs'] === 'number'
+      ? { toolTimeoutMs: product['toolTimeoutMs'] }
+      : {}),
+    ...(typeof product['maxCallsPerRun'] === 'number'
+      ? { maxCallsPerRun: product['maxCallsPerRun'] }
+      : {}),
+    ...(typeof product['requestsPerMinute'] === 'number'
+      ? { requestsPerMinute: product['requestsPerMinute'] }
       : {}),
     id: slug,
     name:
@@ -283,7 +360,7 @@ export function toExportDocument(servers: readonly McpServerConfig[]): ExportDoc
 
     mcpServers[server.id] = {
       type: server.transport === 'http' ? 'streamableHttp' : 'sse',
-      url: splitUrlSecrets(server.url).url,
+      url: splitUrlSecrets(server.url, {}).url,
       headers,
       'x-productIntelligence': {
         id: server.id,

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeServerEntry, parseImportDocument, toExportDocument } from './config.ts';
+import {
+  normalizeServerEntry,
+  parseImportDocument,
+  toExportDocument,
+  type RawMcpServerEntry,
+} from './config.ts';
+
+/** Untrusted import JSON bypasses the type, so tests cast to exercise runtime guards. */
+function raw(entry: Record<string, unknown>): RawMcpServerEntry {
+  return entry as unknown as RawMcpServerEntry;
+}
 
 describe('normalizeServerEntry', () => {
   it('accepts streamableHttp and normalizes the transport', () => {
@@ -96,6 +106,107 @@ describe('normalizeServerEntry', () => {
 
     expect(parsed.config).toBeUndefined();
     expect(parsed.warnings[0]).toContain('stdio');
+  });
+
+  it('treats a non-string command of any type as stdio (C1)', () => {
+    const parsed = normalizeServerEntry('s', raw({ command: 5, url: 'https://a.com/mcp' }));
+
+    expect(parsed.config).toBeUndefined();
+    expect(parsed.warnings[0]).toContain('stdio');
+  });
+
+  it('does not throw when the transport type is not a string (C1)', () => {
+    const parsed = normalizeServerEntry('s', raw({ type: 5, url: 'https://a.com/mcp' }));
+
+    expect(parsed.config).toBeUndefined();
+    expect(parsed.warnings).toContain('unsupported transport "5"; use http or sse');
+  });
+
+  it('does not throw on a numeric transport type during import (C1)', () => {
+    const result = parseImportDocument({
+      mcpServers: { x: { type: 1, url: 'https://a.com/mcp' } },
+    });
+
+    expect(result.servers).toEqual([]);
+    expect(result.skipped.map((entry) => entry.id)).toEqual(['x']);
+  });
+
+  it('reports an unresolved ${ENV_VAR} query param instead of storing it (I1)', () => {
+    const parsed = normalizeServerEntry(
+      'ss',
+      {
+        type: 'http',
+        url: 'https://a.com/mcp?secret-key=${SELLERSPRITE_KEY}',
+      },
+      { env: {} },
+    );
+
+    expect(parsed.secrets).toEqual({});
+    expect(parsed.needsSecret).toEqual([{ serverId: 'ss', header: 'secret-key' }]);
+  });
+
+  it('treats lowercase placeholders like ${seller_key} as placeholders (I3)', () => {
+    const parsed = normalizeServerEntry(
+      'ss',
+      {
+        type: 'http',
+        url: 'https://a.com/mcp',
+        headers: { 'secret-key': '${seller_key}' },
+      },
+      { env: {} },
+    );
+
+    expect(parsed.secrets).toEqual({});
+    expect(parsed.needsSecret).toEqual([{ serverId: 'ss', header: 'secret-key' }]);
+  });
+
+  it('accepts an uppercase HTTPS scheme (M1)', () => {
+    const parsed = normalizeServerEntry('ss', {
+      type: 'http',
+      url: 'HTTPS://example.com/mcp',
+    });
+
+    expect(parsed.config!.transport).toBe('http');
+  });
+
+  it('warns when the url embeds credentials that are dropped (M3)', () => {
+    const parsed = normalizeServerEntry('ss', {
+      type: 'http',
+      url: 'https://user:pw@example.com/mcp',
+    });
+
+    expect(parsed.warnings.some((warning) => warning.includes('credentials'))).toBe(true);
+  });
+
+  it('round-trips timeout and rate-limit settings through export/import (I2)', () => {
+    const document = toExportDocument([
+      {
+        id: 'ss',
+        name: 'SellerSprite',
+        enabled: true,
+        transport: 'http',
+        url: 'https://mcp.sellersprite.com/mcp',
+        headers: {},
+        secretHeaders: [],
+        toolAllowlist: [],
+        toolDenylist: [],
+        toolPolicies: {},
+        approvalMode: 'manual',
+        maxExposedTools: 20,
+        connectTimeoutMs: 1234,
+        toolTimeoutMs: 5678,
+        maxCallsPerRun: 7,
+        requestsPerMinute: 11,
+      },
+    ]);
+
+    const imported = parseImportDocument(document);
+    const server = imported.servers[0]!;
+
+    expect(server.connectTimeoutMs).toBe(1234);
+    expect(server.toolTimeoutMs).toBe(5678);
+    expect(server.maxCallsPerRun).toBe(7);
+    expect(server.requestsPerMinute).toBe(11);
   });
 
   it('reads product fields from x-productIntelligence', () => {
