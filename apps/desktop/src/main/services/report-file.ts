@@ -121,24 +121,40 @@ export async function resolveSafeReportFile(root: string, filePath: string): Pro
   return candidate;
 }
 
+export type DeleteReportFileStatus = 'deleted' | 'skipped' | 'failed';
+
+/**
+ * Deletes a report file and distinguishes a safe no-op from an unlink failure.
+ *
+ * `skipped` covers an absent/unsafe/symlinked path (nothing to remove or not
+ * ours to touch); `failed` means the path was safe but the filesystem refused
+ * the unlink, so the caller should keep the database row and retry later.
+ */
+export async function deleteReportFileDetailed(
+  root: string,
+  filePath: string,
+): Promise<DeleteReportFileStatus> {
+  let safePath: string;
+  try {
+    safePath = await resolveSafeReportFile(root, filePath);
+  } catch {
+    return 'skipped';
+  }
+
+  try {
+    await unlink(safePath);
+    return 'deleted';
+  } catch (error) {
+    return isMissingFileError(error) ? 'skipped' : 'failed';
+  }
+}
+
 /**
  * Deletes a report file or refuses when the path is unsafe, absent or a
  * symlink. Returns `true` only when a regular file was removed.
  */
 export async function deleteReportFile(root: string, filePath: string): Promise<boolean> {
-  let safePath: string;
-  try {
-    safePath = await resolveSafeReportFile(root, filePath);
-  } catch {
-    return false;
-  }
-
-  try {
-    await unlink(safePath);
-    return true;
-  } catch {
-    return false;
-  }
+  return (await deleteReportFileDetailed(root, filePath)) === 'deleted';
 }
 
 /**

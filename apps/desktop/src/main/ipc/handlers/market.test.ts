@@ -263,11 +263,12 @@ describe('market.getTrends', () => {
     ).resolves.toEqual([TRENDS[0]]);
     expect(queries[0]).toEqual({ keywordIds: ['kw-us-1'], limit: 1 });
 
-    // A keyword id from another market is ignored rather than leaking its trend.
+    // A keyword id from another market is ignored; an empty intersection stays
+    // empty instead of widening to the market's unrelated keywords.
     await expect(
       handlers['market.getTrends']({ marketId: 'US', keywordIds: ['kw-de-1'] }),
-    ).resolves.toEqual([TRENDS[0], TRENDS[1]]);
-    expect(queries[1]).toEqual({ keywordIds: ['kw-us-1', 'kw-us-2'] });
+    ).resolves.toEqual([]);
+    expect(queries).toHaveLength(1);
   });
 
   it('returns an empty array when there is no keyword storage or no persisted trend', async () => {

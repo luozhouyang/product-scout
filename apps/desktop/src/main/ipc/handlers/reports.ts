@@ -8,7 +8,11 @@ import type {
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 
-import { deleteReportFile, openReportFile, ReportFileError } from '../../services/report-file.ts';
+import {
+  deleteReportFileDetailed,
+  openReportFile,
+  ReportFileError,
+} from '../../services/report-file.ts';
 import {
   ReportService,
   ReportServiceError,
@@ -269,14 +273,20 @@ export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): 
         return { deleted: false };
       }
 
-      // Remove the row first; the file is only touched once the row is gone.
-      // An unsafe or symlinked path is silently left alone so a corrupted
-      // record can never delete arbitrary user files.
-      const deleted = dependencies.research.deleteReport(input.reportId);
-      if (deleted) {
-        await deleteReportFile(dependencies.appPaths.reports, report.filePath);
+      // Remove the file before the row so a filesystem failure can leave the
+      // record retryable instead of orphaning an unreachable file. An unsafe
+      // or symlinked path is skipped; a genuine unlink failure aborts the
+      // delete and keeps the row.
+      const fileStatus = await deleteReportFileDetailed(
+        dependencies.appPaths.reports,
+        report.filePath,
+      );
+      if (fileStatus === 'failed') {
+        throw new AppError('INTERNAL_ERROR', 'Report file could not be removed', {
+          context: { reason: 'unlink_failed', reportId: input.reportId },
+        });
       }
-      return { deleted };
+      return { deleted: dependencies.research.deleteReport(input.reportId) };
     },
     'reports.open': async (input) => {
       const report = dependencies.research.findReport(input.reportId);

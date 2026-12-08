@@ -347,16 +347,13 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       const marketKeywordIds = uniqueStrings(
         listMarketKeywords(source, market).map((keyword) => keyword.id),
       );
-      // An explicit filter may only narrow the market's own keywords; ids from
-      // another market are ignored, and an empty intersection falls back to the
-      // market's full keyword set.
+      // An explicit filter may only narrow the market's own keywords. Ids from
+      // another market are ignored; if the intersection is empty the panel is
+      // empty too, rather than widening to unrelated market keywords.
       let keywordIds = marketKeywordIds;
       if (input.keywordIds !== undefined) {
         const allowed = new Set(marketKeywordIds);
-        const requested = uniqueStrings(input.keywordIds).filter((id) => allowed.has(id));
-        if (requested.length > 0) {
-          keywordIds = requested;
-        }
+        keywordIds = uniqueStrings(input.keywordIds).filter((id) => allowed.has(id));
       }
       if (keywordIds.length === 0) {
         return [];

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -249,6 +249,27 @@ describe('reports.delete IPC handler', () => {
     });
     expect(deleteReport).toHaveBeenCalledWith('report-1');
     await expect(readFile(filePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps the row when a safe file path cannot be unlinked', async () => {
+    const filePath = join(directory, 'report-as-directory');
+    await mkdir(filePath, { recursive: true });
+    const record: ResearchReport = { ...report, filePath };
+    const deleteReport = vi.fn(() => true);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: (id) => (id === record.id ? record : undefined),
+          listReportRecords: () => [],
+          deleteReport,
+        },
+      }),
+    );
+
+    await expect(handlers['reports.delete']({ reportId: 'report-1' })).rejects.toMatchObject({
+      code: 'INTERNAL_ERROR',
+    });
+    expect(deleteReport).not.toHaveBeenCalled();
   });
 
   it('is idempotent for a missing report', async () => {
