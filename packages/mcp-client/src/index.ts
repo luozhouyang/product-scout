@@ -8,6 +8,13 @@ export {
   type ParsedServerEntry,
   type RawMcpServerEntry,
 } from './config.ts';
+export {
+  approvalMapFor,
+  buildToolPolicies,
+  classifyToolName,
+  resolveToolPolicy,
+  type ToolClassification,
+} from './approval.ts';
 export { secretKeyFor, secretKeysFor } from './secrets.ts';
 export {
   MAX_TOOL_NAME_LENGTH,
