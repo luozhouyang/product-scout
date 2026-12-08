@@ -61,6 +61,17 @@ export interface ResolvedAgentModel {
   modelId?: string;
 }
 
+/**
+ * Per-run context handed to `createAgent`.
+ *
+ * The composition root uses it to select the enabled skill catalog and apply
+ * the session's skill overrides; the chat service itself never builds tools.
+ */
+export interface AgentRunContext {
+  sessionId: string;
+  skillOverrides: { include: string[]; exclude: string[] };
+}
+
 export interface AgentServiceOptions {
   /**
    * Builds the model directly. Either this or `resolveModel` is required; the
@@ -70,7 +81,10 @@ export interface AgentServiceOptions {
   createModel?: (() => LanguageModel | Promise<LanguageModel>) | undefined;
   /** Resolves the model and its id (normally from the provider service). */
   resolveModel?: (() => Promise<ResolvedAgentModel>) | undefined;
-  createAgent: (model: LanguageModel) => ToolLoopAgent<never, ToolSet>;
+  createAgent: (
+    model: LanguageModel,
+    context: AgentRunContext,
+  ) => ToolLoopAgent<never, ToolSet> | Promise<ToolLoopAgent<never, ToolSet>>;
   repository: AgentRepositoryPort;
   streams: AgentStreamRegistry;
   now?: () => string;
@@ -182,7 +196,10 @@ function redactConfiguredSecrets(message: string, secrets: readonly string[]): s
 
 export class AgentService {
   private readonly resolveModel: () => Promise<ResolvedAgentModel>;
-  private readonly createAgent: (model: LanguageModel) => ToolLoopAgent<never, ToolSet>;
+  private readonly createAgent: (
+    model: LanguageModel,
+    context: AgentRunContext,
+  ) => ToolLoopAgent<never, ToolSet> | Promise<ToolLoopAgent<never, ToolSet>>;
   private readonly repository: AgentRepositoryPort;
   private readonly streams: AgentStreamRegistry;
   private readonly now: () => string;
@@ -378,6 +395,27 @@ export class AgentService {
   }
 
   /**
+   * Persists the run's skill overrides on the session so a reconnect keeps
+   * them. A missing session is ignored: `startChat` already created it.
+   */
+  private persistSkillOverrides(sessionId: string, input: AgentChatStartInput): void {
+    if (this.deletedSessions.has(sessionId)) return;
+    const existing = this.repository.getSession(sessionId);
+    if (existing === undefined) return;
+    this.repository.saveSession({
+      ...existing,
+      metadata: {
+        ...existing.metadata,
+        skillOverrides: {
+          include: [...(input.skillNames ?? [])],
+          exclude: [...(input.disabledSkillNames ?? [])],
+        },
+      },
+      updatedAt: this.now(),
+    });
+  }
+
+  /**
    * Refreshes the configured literal secrets before a run starts. Idempotent;
    * a rejection keeps the previously-known list (never discarding a known
    * secret and never failing the run because credentials could not be read).
@@ -410,6 +448,7 @@ export class AgentService {
     // Refresh the configured-key snapshot so keys saved after startup are
     // redacted from this run's errors. Failure keeps the previous list.
     await this.refreshSecrets();
+    this.persistSkillOverrides(sessionId, input);
     // Resume support: a history containing an answered approval has no
     // `tool-input-available` chunk, so the tool name/input for the resumed call
     // are seeded from the message parts. Without this, the final
@@ -420,7 +459,13 @@ export class AgentService {
     const knownToolCalls = seeded.known;
     try {
       const { model, modelId } = await this.resolveModel();
-      const agent = this.createAgent(model);
+      const agent = await this.createAgent(model, {
+        sessionId,
+        skillOverrides: {
+          include: [...(input.skillNames ?? [])],
+          exclude: [...(input.disabledSkillNames ?? [])],
+        },
+      });
 
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: toUiMessages(input.messages),
