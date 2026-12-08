@@ -16,15 +16,16 @@ const TASK: ResearchTask = {
   createdAt: '2026-12-07T00:00:00.000Z',
 };
 
-function createService(overrides: {
-  getTask?: TaskStore['getTask'];
-  updateTask?: TaskStore['updateTask'];
-  deleteTask?: ResearchRepository['deleteTask'];
-} = {}) {
+function createService(
+  overrides: {
+    getTask?: TaskStore['getTask'];
+    updateTask?: TaskStore['updateTask'];
+    deleteTask?: ResearchRepository['deleteTask'];
+  } = {},
+) {
   let current: ResearchTask | undefined = TASK;
   const getTask = vi.fn(
-    overrides.getTask ??
-      ((id: string) => (current?.id === id ? current : undefined)),
+    overrides.getTask ?? ((id: string) => (current?.id === id ? current : undefined)),
   );
   const updateTask = vi.fn(
     overrides.updateTask ??
