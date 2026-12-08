@@ -10,6 +10,8 @@ import {
 } from '@product-intelligence/ui/components/select';
 import type { Opportunity } from '@product-intelligence/contracts';
 
+import { useT } from '../../i18n';
+
 export type ConfidenceBucket = 'all' | 'high' | 'medium' | 'low';
 
 export interface OpportunityFilterValues {
@@ -32,11 +34,11 @@ export const DEFAULT_OPPORTUNITY_FILTERS: OpportunityFilterValues = {
   maxScore: '',
 };
 
-const CONFIDENCE_ITEMS = [
-  { label: 'All confidence levels', value: 'all' },
-  { label: 'High (≥ 70%)', value: 'high' },
-  { label: 'Medium (40–69%)', value: 'medium' },
-  { label: 'Low (< 40%)', value: 'low' },
+const CONFIDENCE_ITEM_KEYS = [
+  { key: 'filters.confidenceAll', value: 'all' },
+  { key: 'filters.confidenceHigh', value: 'high' },
+  { key: 'filters.confidenceMedium', value: 'medium' },
+  { key: 'filters.confidenceLow', value: 'low' },
 ] as const;
 
 /** Unique platforms in list order, so the filter mirrors what is displayed. */
@@ -160,16 +162,21 @@ export function OpportunityFilters({
   filters,
   onFiltersChange,
 }: OpportunityFiltersProps) {
+  const t = useT();
   const platforms = platformFilterOptions(opportunities);
   const statuses = statusFilterOptions(opportunities);
   const platformItems = [
-    { label: 'All platforms', value: 'all' },
+    { label: t('discovery.filters.allPlatforms'), value: 'all' },
     ...platforms.map((platform) => ({ label: platform, value: platform })),
   ];
   const statusItems = [
-    { label: 'All statuses', value: 'all' },
+    { label: t('discovery.filters.allStatuses'), value: 'all' },
     ...statuses.map((status) => ({ label: status, value: status })),
   ];
+  const confidenceItems = CONFIDENCE_ITEM_KEYS.map((item) => ({
+    label: t(`discovery.${item.key}`),
+    value: item.value,
+  }));
 
   const update = (patch: Partial<OpportunityFilterValues>): void => {
     onFiltersChange({ ...filters, ...patch });
@@ -177,11 +184,11 @@ export function OpportunityFilters({
 
   return (
     <section
-      aria-label="Opportunity filters"
+      aria-label={t('discovery.filters.aria')}
       className="flex flex-wrap items-end gap-3 rounded-lg border border-border p-3"
     >
       <div className="flex flex-col gap-1">
-        <Label htmlFor="opportunity-platform-filter">Platform</Label>
+        <Label htmlFor="opportunity-platform-filter">{t('discovery.filters.platform')}</Label>
         <Select
           items={platformItems}
           value={filters.platform}
@@ -189,7 +196,11 @@ export function OpportunityFilters({
             update({ platform: value ?? 'all' });
           }}
         >
-          <SelectTrigger id="opportunity-platform-filter" aria-label="Platform" size="sm">
+          <SelectTrigger
+            id="opportunity-platform-filter"
+            aria-label={t('discovery.filters.platform')}
+            size="sm"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -203,19 +214,23 @@ export function OpportunityFilters({
       </div>
 
       <div className="flex flex-col gap-1">
-        <Label htmlFor="opportunity-confidence-filter">Confidence</Label>
+        <Label htmlFor="opportunity-confidence-filter">{t('discovery.filters.confidence')}</Label>
         <Select
-          items={[...CONFIDENCE_ITEMS]}
+          items={confidenceItems}
           value={filters.confidence}
           onValueChange={(value) => {
             update({ confidence: (value as ConfidenceBucket | null) ?? 'all' });
           }}
         >
-          <SelectTrigger id="opportunity-confidence-filter" aria-label="Confidence" size="sm">
+          <SelectTrigger
+            id="opportunity-confidence-filter"
+            aria-label={t('discovery.filters.confidence')}
+            size="sm"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {CONFIDENCE_ITEMS.map((item) => (
+            {confidenceItems.map((item) => (
               <SelectItem key={item.value} value={item.value}>
                 {item.label}
               </SelectItem>
@@ -225,7 +240,7 @@ export function OpportunityFilters({
       </div>
 
       <div className="flex flex-col gap-1">
-        <Label htmlFor="opportunity-status-filter">Status</Label>
+        <Label htmlFor="opportunity-status-filter">{t('discovery.filters.status')}</Label>
         <Select
           items={statusItems}
           value={filters.status}
@@ -233,7 +248,11 @@ export function OpportunityFilters({
             update({ status: value ?? 'all' });
           }}
         >
-          <SelectTrigger id="opportunity-status-filter" aria-label="Status" size="sm">
+          <SelectTrigger
+            id="opportunity-status-filter"
+            aria-label={t('discovery.filters.status')}
+            size="sm"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -247,10 +266,10 @@ export function OpportunityFilters({
       </div>
 
       <div className="flex flex-col gap-1">
-        <Label htmlFor="opportunity-min-score">Minimum score</Label>
+        <Label htmlFor="opportunity-min-score">{t('discovery.filters.minScore')}</Label>
         <Input
           id="opportunity-min-score"
-          aria-label="Minimum score"
+          aria-label={t('discovery.filters.minScore')}
           type="number"
           min={0}
           max={100}
@@ -264,10 +283,10 @@ export function OpportunityFilters({
       </div>
 
       <div className="flex flex-col gap-1">
-        <Label htmlFor="opportunity-max-score">Maximum score</Label>
+        <Label htmlFor="opportunity-max-score">{t('discovery.filters.maxScore')}</Label>
         <Input
           id="opportunity-max-score"
-          aria-label="Maximum score"
+          aria-label={t('discovery.filters.maxScore')}
           type="number"
           min={0}
           max={100}
@@ -288,7 +307,7 @@ export function OpportunityFilters({
           onFiltersChange({ ...DEFAULT_OPPORTUNITY_FILTERS });
         }}
       >
-        Clear filters
+        {t('discovery.filters.clear')}
       </Button>
     </section>
   );

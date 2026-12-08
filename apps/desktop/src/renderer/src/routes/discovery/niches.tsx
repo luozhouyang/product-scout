@@ -1,10 +1,12 @@
 import { RoutePlaceholder } from '../../components/page-shell';
+import { useT } from '../../i18n';
 
 export function EmergingNichesPage() {
+  const t = useT();
   return (
     <RoutePlaceholder
-      title="Emerging Niches"
-      description="Niche clusters whose demand is growing faster than their competition."
+      title={t('discovery.niches.title')}
+      description={t('discovery.niches.description')}
     />
   );
 }

@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 import { EmptyState } from '../../components/empty-state';
 import { redactFailureReason } from '../../components/task-diagnostics';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 
 const MISSING = '—';
 
@@ -26,9 +27,12 @@ export function formatEvidenceTime(value: string | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-export function formatEvidenceConfidence(value: number | undefined): string {
+export function formatEvidenceConfidence(
+  value: number | undefined,
+  notReportedLabel = 'Not reported',
+): string {
   if (value === undefined || !Number.isFinite(value) || value < 0) {
-    return 'Not reported';
+    return notReportedLabel;
   }
   const percent = value <= 1 ? value * 100 : value;
   return `${Math.round(percent)}%`;
@@ -42,12 +46,9 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function errorMessage(error: unknown): string {
-  const raw =
-    error instanceof Error && error.message !== ''
-      ? error.message
-      : 'The evidence record could not be loaded.';
-  return redactFailureReason(raw) ?? 'The evidence record could not be loaded.';
+function errorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error && error.message !== '' ? error.message : fallback;
+  return redactFailureReason(raw) ?? fallback;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -60,14 +61,15 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function EvidenceDetails({ evidence }: { evidence: Evidence }) {
+  const t = useT();
   return (
     <Card size="sm">
       <CardContent>
-        <dl className="grid grid-cols-1 gap-3" aria-label="Evidence details">
-          <Field label="Source type">
+        <dl className="grid grid-cols-1 gap-3" aria-label={t('discovery.evidence.details.aria')}>
+          <Field label={t('discovery.evidence.sourceType')}>
             <Badge variant="outline">{evidence.sourceType}</Badge>
           </Field>
-          <Field label="Source URL">
+          <Field label={t('discovery.evidence.sourceUrl')}>
             {evidence.sourceUrl === undefined ? (
               <span className="text-muted-foreground">{MISSING}</span>
             ) : (
@@ -81,17 +83,17 @@ function EvidenceDetails({ evidence }: { evidence: Evidence }) {
               </a>
             )}
           </Field>
-          <Field label="Observed at">
+          <Field label={t('discovery.evidence.observedAt')}>
             {evidence.observedAt === undefined ? (
               <span className="text-muted-foreground">{MISSING}</span>
             ) : (
               <time dateTime={evidence.observedAt}>{formatEvidenceTime(evidence.observedAt)}</time>
             )}
           </Field>
-          <Field label="Collected at">
+          <Field label={t('discovery.evidence.collectedAt')}>
             <time dateTime={evidence.collectedAt}>{formatEvidenceTime(evidence.collectedAt)}</time>
           </Field>
-          <Field label="Raw value">
+          <Field label={t('discovery.evidence.rawValue')}>
             {evidence.rawValue === undefined ? (
               <span className="text-muted-foreground">{MISSING}</span>
             ) : (
@@ -100,7 +102,7 @@ function EvidenceDetails({ evidence }: { evidence: Evidence }) {
               </code>
             )}
           </Field>
-          <Field label="Normalized value">
+          <Field label={t('discovery.evidence.normalizedValue')}>
             {evidence.normalizedValue === undefined ? (
               <span className="text-muted-foreground">{MISSING}</span>
             ) : (
@@ -109,17 +111,19 @@ function EvidenceDetails({ evidence }: { evidence: Evidence }) {
               </code>
             )}
           </Field>
-          <Field label="Methodology">
+          <Field label={t('discovery.evidence.methodology')}>
             {evidence.methodology === undefined ? (
               <span className="text-muted-foreground">{MISSING}</span>
             ) : (
               evidence.methodology
             )}
           </Field>
-          <Field label="Confidence">
-            <Badge variant="secondary">{formatEvidenceConfidence(evidence.confidence)}</Badge>
+          <Field label={t('discovery.evidence.confidence')}>
+            <Badge variant="secondary">
+              {formatEvidenceConfidence(evidence.confidence, t('discovery.evidence.notReported'))}
+            </Badge>
           </Field>
-          <Field label="Evidence id">
+          <Field label={t('discovery.evidence.id')}>
             <code className="break-all font-mono text-xs">{evidence.id}</code>
           </Field>
         </dl>
@@ -129,10 +133,11 @@ function EvidenceDetails({ evidence }: { evidence: Evidence }) {
 }
 
 function EvidenceBody({ evidenceId }: { evidenceId: string }) {
+  const t = useT();
   const { data, error, isLoading } = useIpcQuery('evidence.get', { evidenceId });
 
   if (isLoading && data === undefined) {
-    return <EmptyState title="Loading evidence…" />;
+    return <EmptyState title={t('discovery.evidence.loading')} />;
   }
 
   if (error !== null && error !== undefined) {
@@ -144,17 +149,19 @@ function EvidenceBody({ evidenceId }: { evidenceId: string }) {
           <CircleAlert />
           <AlertTitle>
             {code === 'NOT_IMPLEMENTED'
-              ? 'Evidence retrieval is not implemented'
-              : 'Evidence unavailable'}
+              ? t('discovery.evidence.error.notImplemented')
+              : t('discovery.evidence.error.title')}
           </AlertTitle>
-          <AlertDescription>{errorMessage(error)}</AlertDescription>
+          <AlertDescription>
+            {errorMessage(error, t('discovery.evidence.error.generic'))}
+          </AlertDescription>
         </Alert>
       </div>
     );
   }
 
   if (data === undefined) {
-    return <EmptyState title="Evidence unavailable" />;
+    return <EmptyState title={t('discovery.evidence.error.title')} />;
   }
 
   return <EvidenceDetails evidence={data} />;
@@ -175,6 +182,7 @@ export interface EvidenceDrawerProps {
  * only persisted fields are displayed.
  */
 export function EvidenceDrawer({ open, evidenceId, onOpenChange }: EvidenceDrawerProps) {
+  const t = useT();
   return (
     <Sheet
       open={open}
@@ -184,16 +192,14 @@ export function EvidenceDrawer({ open, evidenceId, onOpenChange }: EvidenceDrawe
     >
       <SheetContent side="right" className="w-full sm:max-w-md">
         <SheetHeader>
-          <SheetTitle>Evidence</SheetTitle>
-          <SheetDescription>
-            Persisted source record behind this conclusion. Values are shown exactly as stored.
-          </SheetDescription>
+          <SheetTitle>{t('discovery.evidence.title')}</SheetTitle>
+          <SheetDescription>{t('discovery.evidence.description')}</SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 pb-4">
           {evidenceId === undefined ? (
             <EmptyState
-              title="No evidence selected"
-              description="Choose an evidence link to inspect its persisted source record."
+              title={t('discovery.evidence.empty.title')}
+              description={t('discovery.evidence.empty.description')}
             />
           ) : (
             <EvidenceBody evidenceId={evidenceId} />

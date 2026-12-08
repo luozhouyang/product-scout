@@ -1,8 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Opportunity } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import {
   DEFAULT_OPPORTUNITY_FILTERS,
   OpportunityFilters,
@@ -11,6 +13,10 @@ import {
   statusFilterOptions,
   type OpportunityFilterValues,
 } from './opportunity-filters';
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
 
 function opportunity(overrides: Partial<Opportunity> & Pick<Opportunity, 'id'>): Opportunity {
   return {
@@ -111,7 +117,7 @@ describe('applyOpportunityFilters', () => {
 
 describe('OpportunityFilters', () => {
   it('renders labelled platform, confidence, status and score controls', () => {
-    render(
+    renderEn(
       <OpportunityFilters
         opportunities={OPPORTUNITIES}
         filters={FILTERS}
@@ -129,7 +135,7 @@ describe('OpportunityFilters', () => {
   it('reports score input changes as a complete filter object', async () => {
     const user = userEvent.setup();
     const onFiltersChange = vi.fn();
-    render(
+    renderEn(
       <OpportunityFilters
         opportunities={OPPORTUNITIES}
         filters={FILTERS}
@@ -145,7 +151,7 @@ describe('OpportunityFilters', () => {
   it('resets every filter with the clear button', async () => {
     const user = userEvent.setup();
     const onFiltersChange = vi.fn();
-    render(
+    renderEn(
       <OpportunityFilters
         opportunities={OPPORTUNITIES}
         filters={{ ...FILTERS, platform: 'etsy', confidence: 'high', minScore: '50' }}

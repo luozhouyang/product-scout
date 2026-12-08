@@ -10,22 +10,30 @@ import {
 import type { Opportunity, OpportunityScore } from '@product-intelligence/contracts';
 import type { ReactNode } from 'react';
 
-const MISSING = '数据不足';
+import { useT } from '../../i18n';
 
-function formatScore(score: OpportunityScore | undefined): string {
+const DEFAULT_MISSING_LABEL = '数据不足';
+
+function formatScore(
+  score: OpportunityScore | undefined,
+  missingLabel: string = DEFAULT_MISSING_LABEL,
+): string {
   if (
     score === undefined ||
     score.status === 'insufficient_data' ||
     score.totalScore === undefined
   ) {
-    return MISSING;
+    return missingLabel;
   }
   return `${Math.round(score.totalScore)}`;
 }
 
-function formatPercent(value: number | undefined): string {
+function formatPercent(
+  value: number | undefined,
+  missingLabel: string = DEFAULT_MISSING_LABEL,
+): string {
   if (value === undefined || !Number.isFinite(value) || value < 0) {
-    return MISSING;
+    return missingLabel;
   }
   const percent = value <= 1 ? value * 100 : value;
   return `${Math.round(percent)}%`;
@@ -67,6 +75,12 @@ export interface OpportunityCardProps {
  * free of invented targets or metrics.
  */
 export function OpportunityCard({ opportunity, score }: OpportunityCardProps) {
+  const t = useT();
+  const missingLabel = t('discovery.score.missing');
+  const totalScore = formatScore(score, missingLabel);
+  const confidence = score?.status === 'insufficient_data' ? undefined : score?.evidenceConfidence;
+  const confidenceLabel = formatPercent(confidence, missingLabel);
+
   return (
     <Card size="sm">
       <CardHeader>
@@ -80,18 +94,21 @@ export function OpportunityCard({ opportunity, score }: OpportunityCardProps) {
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Platforms">
-            <LabelList values={opportunity.platforms} empty="No platforms recorded" />
+          <Field label={t('discovery.card.platforms')}>
+            <LabelList values={opportunity.platforms} empty={t('discovery.card.noPlatforms')} />
           </Field>
-          <Field label="Target markets">
-            <LabelList values={opportunity.targetMarkets} empty="No target markets recorded" />
+          <Field label={t('discovery.card.targetMarkets')}>
+            <LabelList
+              values={opportunity.targetMarkets}
+              empty={t('discovery.card.noTargetMarkets')}
+            />
           </Field>
-          <Field label="Total score">
-            <Badge variant={formatScore(score) === MISSING ? 'outline' : 'secondary'}>
-              {formatScore(score)}
+          <Field label={t('discovery.card.totalScore')}>
+            <Badge variant={totalScore === missingLabel ? 'outline' : 'secondary'}>
+              {totalScore}
             </Badge>
           </Field>
-          <Field label="Confidence">
+          <Field label={t('discovery.card.confidence')}>
             <Badge
               variant={
                 score?.evidenceConfidence === undefined || score.status === 'insufficient_data'
@@ -99,9 +116,7 @@ export function OpportunityCard({ opportunity, score }: OpportunityCardProps) {
                   : 'secondary'
               }
             >
-              {formatPercent(
-                score?.status === 'insufficient_data' ? undefined : score?.evidenceConfidence,
-              )}
+              {confidenceLabel}
             </Badge>
           </Field>
         </dl>

@@ -23,6 +23,7 @@ import { OpportunityTable } from '../../features/discovery/opportunity-table';
 import { OpportunityTabs } from '../../features/discovery/opportunity-tabs';
 import { EvidenceDrawer } from '../../features/evidence/evidence-drawer';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 
 const EMPTY_OPPORTUNITIES: readonly Opportunity[] = [];
 
@@ -42,12 +43,9 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function errorMessage(error: unknown): string {
-  const raw =
-    error instanceof Error && error.message !== ''
-      ? error.message
-      : 'The opportunity request could not be completed.';
-  return redactFailureReason(raw) ?? 'The opportunity request could not be completed.';
+function errorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error && error.message !== '' ? error.message : fallback;
+  return redactFailureReason(raw) ?? fallback;
 }
 
 function OpportunityDetailPanel({
@@ -61,6 +59,7 @@ function OpportunityDetailPanel({
   onEvidence: (evidenceId: string) => void;
   onDetailLoaded: (detail: OpportunityDetail) => void;
 }) {
+  const t = useT();
   const { data, error, isLoading } = useIpcQuery('opportunities.get', { id: opportunityId });
 
   useEffect(() => {
@@ -73,22 +72,29 @@ function OpportunityDetailPanel({
 
   return (
     <section
-      aria-label="Opportunity detail"
+      aria-label={t('discovery.opportunities.detail.aria')}
       className="flex flex-col gap-4 rounded-xl border border-border p-4"
     >
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            {data?.opportunity.name ?? 'Opportunity detail'}
+            {data?.opportunity.name ?? t('discovery.opportunities.detail.title')}
           </h2>
           <p className="font-mono text-xs text-muted-foreground">{opportunityId}</p>
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Close detail" onClick={onClose}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('discovery.opportunities.detail.close')}
+          onClick={onClose}
+        >
           <X />
         </Button>
       </header>
 
-      {isLoading && data === undefined ? <EmptyState title="Loading opportunity detail…" /> : null}
+      {isLoading && data === undefined ? (
+        <EmptyState title={t('discovery.opportunities.loadingDetail')} />
+      ) : null}
 
       {error !== null && error !== undefined ? (
         <div className="flex flex-col gap-2">
@@ -97,10 +103,12 @@ function OpportunityDetailPanel({
             <CircleAlert />
             <AlertTitle>
               {code === 'NOT_IMPLEMENTED'
-                ? 'Opportunity detail is not available yet'
-                : 'Could not load opportunity detail'}
+                ? t('discovery.opportunities.error.detailNotImplemented')
+                : t('discovery.opportunities.error.detailTitle')}
             </AlertTitle>
-            <AlertDescription>{errorMessage(error)}</AlertDescription>
+            <AlertDescription>
+              {errorMessage(error, t('discovery.opportunities.error.generic'))}
+            </AlertDescription>
           </Alert>
         </div>
       ) : null}
@@ -119,6 +127,7 @@ function OpportunityDetailPanel({
  * evidence drawer backed by `evidence.get`. Missing/error states stay explicit.
  */
 export function OpportunityExplorerPage() {
+  const t = useT();
   const listQuery = useIpcQuery('opportunities.list', { limit: 50 });
   const [filters, setFilters] = useState<OpportunityFilterValues>(INITIAL_FILTERS);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -148,8 +157,8 @@ export function OpportunityExplorerPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Opportunity Explorer"
-        description="Search, filter and score product opportunities backed by collected evidence."
+        title={t('discovery.opportunities.title')}
+        description={t('discovery.opportunities.description')}
         actions={code === undefined ? null : <Badge variant="destructive">{code}</Badge>}
       />
 
@@ -158,11 +167,11 @@ export function OpportunityExplorerPage() {
           <CircleAlert />
           <AlertTitle>
             {code === 'NOT_IMPLEMENTED'
-              ? 'Opportunity data is not available yet'
-              : 'Could not load opportunities'}
+              ? t('discovery.opportunities.error.listNotImplemented')
+              : t('discovery.opportunities.error.listTitle')}
           </AlertTitle>
           <AlertDescription>
-            <p>{errorMessage(listQuery.error)}</p>
+            <p>{errorMessage(listQuery.error, t('discovery.opportunities.error.generic'))}</p>
             <Button
               variant="outline"
               size="sm"
@@ -171,12 +180,12 @@ export function OpportunityExplorerPage() {
                 void listQuery.refetch();
               }}
             >
-              Retry
+              {t('discovery.opportunities.retry')}
             </Button>
           </AlertDescription>
         </Alert>
       ) : listQuery.isLoading && listQuery.data === undefined ? (
-        <EmptyState title="Loading opportunities…" />
+        <EmptyState title={t('discovery.opportunities.loading')} />
       ) : (
         <>
           {opportunities.length === 0 ? null : (
@@ -196,12 +205,11 @@ export function OpportunityExplorerPage() {
             }}
             {...(filtered
               ? {
-                  emptyTitle: 'No opportunities match these filters',
-                  emptyDescription: 'Adjust the platform, confidence, status or score range.',
+                  emptyTitle: t('discovery.opportunities.empty.filteredTitle'),
+                  emptyDescription: t('discovery.opportunities.empty.filteredDescription'),
                 }
               : {
-                  emptyDescription:
-                    'Opportunities appear here after a research run persists scored results.',
+                  emptyDescription: t('discovery.opportunities.empty.description'),
                 })}
           />
         </>

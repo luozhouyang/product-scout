@@ -1,9 +1,15 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Opportunity, OpportunityScore } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { OpportunityTable } from './opportunity-table';
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
 
 const OPPORTUNITY: Opportunity = {
   id: 'opp-1',
@@ -45,16 +51,24 @@ const INSUFFICIENT_SCORE: OpportunityScore = {
 
 describe('OpportunityTable', () => {
   it('renders the required columns and the empty state', () => {
-    render(<OpportunityTable opportunities={[]} />);
+    renderEn(<OpportunityTable opportunities={[]} />);
 
-    for (const heading of ['商品机会', '平台', '需求', '增长', '竞争', '利润', '可信度']) {
+    for (const heading of [
+      'Product opportunity',
+      'Platform',
+      'Demand',
+      'Growth',
+      'Competition',
+      'Profitability',
+      'Confidence',
+    ]) {
       expect(screen.getByText(heading)).toBeInTheDocument();
     }
     expect(screen.getByText('No opportunities yet')).toBeInTheDocument();
   });
 
   it('renders dimension scores and confidence as badges', () => {
-    render(
+    renderEn(
       <OpportunityTable opportunities={[OPPORTUNITY]} scoreByOpportunityId={{ 'opp-1': SCORE }} />,
     );
 
@@ -70,8 +84,8 @@ describe('OpportunityTable', () => {
     expect(cells.getByText('temu')).toBeInTheDocument();
   });
 
-  it('shows 数据不足 for insufficient data and never substitutes zero', () => {
-    render(
+  it('shows Insufficient data for insufficient data and never substitutes zero', () => {
+    renderEn(
       <OpportunityTable
         opportunities={[{ ...OPPORTUNITY, score: 0, confidence: 0 }]}
         scoreByOpportunityId={{ 'opp-1': INSUFFICIENT_SCORE }}
@@ -81,7 +95,7 @@ describe('OpportunityTable', () => {
     const row = screen.getByText('Portable blender').closest('tr');
     expect(row).not.toBeNull();
     const cells = within(row as HTMLElement);
-    expect(cells.getAllByText('数据不足')).toHaveLength(5);
+    expect(cells.getAllByText('Insufficient data')).toHaveLength(5);
     expect(cells.queryByText('0')).not.toBeInTheDocument();
     expect(cells.queryByText('0%')).not.toBeInTheDocument();
   });
@@ -89,7 +103,7 @@ describe('OpportunityTable', () => {
   it('opens a row by click and by keyboard', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
-    render(<OpportunityTable opportunities={[OPPORTUNITY]} onSelect={onSelect} />);
+    renderEn(<OpportunityTable opportunities={[OPPORTUNITY]} onSelect={onSelect} />);
 
     const row = screen.getByRole('row', { name: 'Open Portable blender' });
     await user.click(row);
@@ -101,7 +115,7 @@ describe('OpportunityTable', () => {
   });
 
   it('uses a custom empty title when filters remove every row', () => {
-    render(
+    renderEn(
       <OpportunityTable opportunities={[]} emptyTitle="No opportunities match these filters" />,
     );
 

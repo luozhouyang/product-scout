@@ -5,9 +5,15 @@ import type {
   OpportunityDetail,
   OpportunityScore,
 } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { OpportunityTabs } from './opportunity-tabs';
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
 
 const OPPORTUNITY: Opportunity = {
   id: 'opp-1',
@@ -50,7 +56,7 @@ const DETAIL: OpportunityDetail = {
 
 describe('OpportunityTabs', () => {
   it('shows score, coverage, missing data and confidence in Overview', () => {
-    render(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
+    renderEn(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
 
     expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument();
     expect(screen.getAllByText('82').length).toBeGreaterThan(0);
@@ -63,7 +69,7 @@ describe('OpportunityTabs', () => {
 
   it('opens the six tabs with honest no-persisted-data states', async () => {
     const user = userEvent.setup();
-    render(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
+    renderEn(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
 
     await user.click(screen.getByRole('tab', { name: 'Customer' }));
     expect(screen.getByText('No persisted customer data')).toBeInTheDocument();
@@ -94,7 +100,7 @@ describe('OpportunityTabs', () => {
   it('opens the evidence drawer for the clicked dimension evidence', async () => {
     const user = userEvent.setup();
     const onEvidence = vi.fn();
-    render(<OpportunityTabs detail={DETAIL} onEvidence={onEvidence} />);
+    renderEn(<OpportunityTabs detail={DETAIL} onEvidence={onEvidence} />);
 
     await user.click(screen.getByRole('button', { name: 'Evidence for Demand (ev-1)' }));
     expect(onEvidence).toHaveBeenCalledWith('ev-1');
@@ -103,9 +109,9 @@ describe('OpportunityTabs', () => {
     expect(onEvidence).toHaveBeenCalledWith('ev-4');
   });
 
-  it('shows 数据不足 when a score dimension was not persisted', async () => {
+  it('shows Insufficient data when a score dimension was not persisted', async () => {
     const user = userEvent.setup();
-    render(
+    renderEn(
       <OpportunityTabs
         detail={{
           ...DETAIL,
@@ -116,9 +122,9 @@ describe('OpportunityTabs', () => {
       />,
     );
 
-    expect(screen.getAllByText('数据不足').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Insufficient data').length).toBeGreaterThan(0);
     await user.click(screen.getByRole('tab', { name: 'Market' }));
-    expect(screen.getAllByText('数据不足')).toHaveLength(2);
+    expect(screen.getAllByText('Insufficient data')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'No evidence linked for Demand' })).toBeDisabled();
   });
 });

@@ -14,17 +14,18 @@ import type {
 } from '@product-intelligence/contracts';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 
-const INSUFFICIENT_DATA = '数据不足';
+const DEFAULT_MISSING_LABEL = '数据不足';
 
 const DIMENSION_COLUMNS: readonly {
   key: keyof OpportunityDimensions;
-  label: string;
+  labelKey: string;
 }[] = [
-  { key: 'demand', label: '需求' },
-  { key: 'growth', label: '增长' },
-  { key: 'competition', label: '竞争' },
-  { key: 'profitability', label: '利润' },
+  { key: 'demand', labelKey: 'discovery.dimension.demand' },
+  { key: 'growth', labelKey: 'discovery.dimension.growth' },
+  { key: 'competition', labelKey: 'discovery.dimension.competition' },
+  { key: 'profitability', labelKey: 'discovery.dimension.profitability' },
 ];
 
 export interface OpportunityTableProps {
@@ -41,23 +42,26 @@ export interface OpportunityTableProps {
 export function formatScoreValue(
   score: number | undefined,
   status: OpportunityScore['status'] | undefined,
+  missingLabel: string = DEFAULT_MISSING_LABEL,
 ): string {
   if (status === 'insufficient_data' || score === undefined) {
-    return INSUFFICIENT_DATA;
+    return missingLabel;
   }
   return `${Math.round(score)}`;
 }
 
-export function formatConfidenceValue(confidence: number | undefined): string {
+export function formatConfidenceValue(
+  confidence: number | undefined,
+  missingLabel: string = DEFAULT_MISSING_LABEL,
+): string {
   if (confidence === undefined || !Number.isFinite(confidence) || confidence < 0) {
-    return INSUFFICIENT_DATA;
+    return missingLabel;
   }
   const percent = confidence <= 1 ? confidence * 100 : confidence;
   return `${Math.round(percent)}%`;
 }
 
-function ScoreBadge({ value, label }: { value: string; label: string }) {
-  const missing = value === INSUFFICIENT_DATA;
+function ScoreBadge({ value, label, missing }: { value: string; label: string; missing: boolean }) {
   return (
     <Badge variant={missing ? 'outline' : 'secondary'} title={`${label}: ${value}`}>
       {value}
@@ -104,6 +108,8 @@ function OpportunityRow({
   selected: boolean;
   onSelect: ((opportunity: Opportunity) => void) | undefined;
 }) {
+  const t = useT();
+  const missingLabel = t('discovery.score.missing');
   const status = score?.status;
   const confidence =
     status === 'insufficient_data'
@@ -118,7 +124,11 @@ function OpportunityRow({
     <TableRow
       data-selected={selected ? 'true' : undefined}
       tabIndex={onSelect === undefined ? undefined : 0}
-      aria-label={onSelect === undefined ? undefined : `Open ${opportunity.name}`}
+      aria-label={
+        onSelect === undefined
+          ? undefined
+          : t('discovery.table.row.open', { name: opportunity.name })
+      }
       className={onSelect === undefined ? undefined : 'cursor-pointer'}
       onClick={onSelect === undefined ? undefined : select}
       onKeyDown={
@@ -141,13 +151,23 @@ function OpportunityRow({
       {DIMENSION_COLUMNS.map((column) => (
         <TableCell key={column.key}>
           <ScoreBadge
-            label={column.label}
-            value={formatScoreValue(score?.dimensions[column.key], status)}
+            label={t(column.labelKey)}
+            value={formatScoreValue(score?.dimensions[column.key], status, missingLabel)}
+            missing={status === 'insufficient_data' || score?.dimensions[column.key] === undefined}
           />
         </TableCell>
       ))}
       <TableCell>
-        <ScoreBadge label="可信度" value={formatConfidenceValue(confidence)} />
+        <ScoreBadge
+          label={t('discovery.table.header.confidence')}
+          value={formatConfidenceValue(confidence, missingLabel)}
+          missing={
+            status === 'insufficient_data' ||
+            confidence === undefined ||
+            !Number.isFinite(confidence) ||
+            confidence < 0
+          }
+        />
       </TableCell>
     </TableRow>
   );
@@ -166,21 +186,22 @@ export function OpportunityTable({
   scoreByOpportunityId,
   selectedId,
   onSelect,
-  emptyTitle = 'No opportunities yet',
+  emptyTitle,
   emptyDescription,
 }: OpportunityTableProps) {
+  const t = useT();
   return (
-    <Table aria-label="Opportunities">
+    <Table aria-label={t('discovery.table.aria')}>
       <TableHeader>
         <TableRow>
-          <TableHead scope="col">商品机会</TableHead>
-          <TableHead scope="col">平台</TableHead>
+          <TableHead scope="col">{t('discovery.table.header.opportunity')}</TableHead>
+          <TableHead scope="col">{t('discovery.table.header.platform')}</TableHead>
           {DIMENSION_COLUMNS.map((column) => (
             <TableHead key={column.key} scope="col">
-              {column.label}
+              {t(column.labelKey)}
             </TableHead>
           ))}
-          <TableHead scope="col">可信度</TableHead>
+          <TableHead scope="col">{t('discovery.table.header.confidence')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -188,7 +209,7 @@ export function OpportunityTable({
           <TableRow>
             <TableCell colSpan={7} className="p-0">
               <EmptyState
-                title={emptyTitle}
+                title={emptyTitle ?? t('discovery.table.empty.title')}
                 {...(emptyDescription === undefined ? {} : { description: emptyDescription })}
                 className="border-0"
               />

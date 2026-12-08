@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import type { Evidence } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { EvidenceDrawer, formatEvidenceConfidence, formatEvidenceTime } from './evidence-drawer';
 
 const { useIpcQueryMock } = vi.hoisted(() => ({
@@ -11,6 +13,10 @@ const { useIpcQueryMock } = vi.hoisted(() => ({
 vi.mock('../../hooks/use-ipc-query', () => ({
   useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
 }));
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
 
 const EVIDENCE: Evidence = {
   id: 'ev-1',
@@ -46,7 +52,7 @@ describe('EvidenceDrawer', () => {
   it('loads evidence.get for the selected id and shows every source field', () => {
     mockQuery(EVIDENCE);
 
-    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    renderEn(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('evidence.get', { evidenceId: 'ev-1' });
     expect(screen.getByText('marketplace')).toBeInTheDocument();
@@ -63,17 +69,21 @@ describe('EvidenceDrawer', () => {
   it('does not query while the drawer is closed', () => {
     mockQuery(undefined);
 
-    render(<EvidenceDrawer open={false} evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    renderEn(<EvidenceDrawer open={false} evidenceId="ev-1" onOpenChange={vi.fn()} />);
 
     expect(useIpcQueryMock).not.toHaveBeenCalled();
   });
 
   it('shows loading and no-selection states honestly', () => {
     mockQuery(undefined, { isLoading: true });
-    const { rerender } = render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    const { rerender } = renderEn(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
     expect(screen.getByText('Loading evidence…')).toBeInTheDocument();
 
-    rerender(<EvidenceDrawer open evidenceId={undefined} onOpenChange={vi.fn()} />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <EvidenceDrawer open evidenceId={undefined} onOpenChange={vi.fn()} />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No evidence selected')).toBeInTheDocument();
   });
 
@@ -84,7 +94,7 @@ describe('EvidenceDrawer', () => {
       }),
     });
 
-    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    renderEn(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
 
     expect(screen.getByText('RATE_LIMITED')).toBeInTheDocument();
     expect(screen.getByText('Evidence unavailable')).toBeInTheDocument();
@@ -99,7 +109,7 @@ describe('EvidenceDrawer', () => {
       }),
     });
 
-    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    renderEn(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
 
     expect(screen.getByText('NOT_IMPLEMENTED')).toBeInTheDocument();
     expect(screen.getByText('Evidence retrieval is not implemented')).toBeInTheDocument();

@@ -6,8 +6,10 @@ import type {
   OpportunityDetail,
   OpportunityScore,
 } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { OpportunityExplorerPage } from './opportunities';
 
 const { useIpcQueryMock } = vi.hoisted(() => ({
@@ -40,6 +42,14 @@ function mockQueries(results: { list: QueryResult; detail?: QueryResult; evidenc
     }
     throw new Error(`Unexpected IPC channel ${channel}`);
   });
+}
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
+function withEn(ui: ReactElement) {
+  return <I18nProvider initialLocale="en">{ui}</I18nProvider>;
 }
 
 const OPPORTUNITY: Opportunity = {
@@ -103,22 +113,51 @@ describe('OpportunityExplorerPage', () => {
       list: { data: [OPPORTUNITY], isLoading: false, error: null },
     });
 
-    render(<OpportunityExplorerPage />);
+    renderEn(<OpportunityExplorerPage />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('opportunities.list', { limit: 50 });
     expect(screen.getByText('Portable blender')).toBeInTheDocument();
-    for (const heading of ['商品机会', '平台', '需求', '增长', '竞争', '利润', '可信度']) {
-      expect(screen.getByText(heading)).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Opportunities' });
+    for (const heading of [
+      'Product opportunity',
+      'Platform',
+      'Demand',
+      'Growth',
+      'Competition',
+      'Profitability',
+      'Confidence',
+    ]) {
+      expect(within(table).getByText(heading)).toBeInTheDocument();
     }
+  });
+
+  it('renders the discovery screen in Chinese by default', () => {
+    mockQueries({
+      list: { data: [OPPORTUNITY], isLoading: false, error: null },
+    });
+
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <OpportunityExplorerPage />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '机会探索器' })).toBeInTheDocument();
+    expect(screen.getByText('Portable blender')).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: '机会' });
+    for (const heading of ['商品机会', '平台', '需求', '增长', '竞争', '利润', '可信度']) {
+      expect(within(table).getByText(heading)).toBeInTheDocument();
+    }
+    expect(screen.getByLabelText('最低评分')).toBeInTheDocument();
   });
 
   it('shows honest loading, empty and error states', () => {
     mockQueries({ list: { data: undefined, isLoading: true, error: null } });
-    const { rerender } = render(<OpportunityExplorerPage />);
+    const { rerender } = renderEn(<OpportunityExplorerPage />);
     expect(screen.getByText('Loading opportunities…')).toBeInTheDocument();
 
     mockQueries({ list: { data: [], isLoading: false, error: null } });
-    rerender(<OpportunityExplorerPage />);
+    rerender(withEn(<OpportunityExplorerPage />));
     expect(screen.getByText('No opportunities yet')).toBeInTheDocument();
 
     mockQueries({
@@ -130,7 +169,7 @@ describe('OpportunityExplorerPage', () => {
         }),
       },
     });
-    rerender(<OpportunityExplorerPage />);
+    rerender(withEn(<OpportunityExplorerPage />));
     expect(screen.getByText('Opportunity data is not available yet')).toBeInTheDocument();
     expect(screen.getByText('NOT_IMPLEMENTED')).toBeInTheDocument();
     expect(screen.getByText('opportunities.list is not implemented yet')).toBeInTheDocument();
@@ -142,14 +181,14 @@ describe('OpportunityExplorerPage', () => {
       list: { data: [OPPORTUNITY, SECOND], isLoading: false, error: null },
     });
 
-    render(<OpportunityExplorerPage />);
+    renderEn(<OpportunityExplorerPage />);
     expect(screen.getByText('Low score idea')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Minimum score'), '50');
 
     await waitFor(() => expect(screen.queryByText('Low score idea')).not.toBeInTheDocument());
     expect(screen.getByText('Portable blender')).toBeInTheDocument();
-    expect(screen.getByText('商品机会')).toBeInTheDocument();
+    expect(screen.getByText('Product opportunity')).toBeInTheDocument();
   });
 
   it('opens the inline detail panel and loads evidence into the drawer', async () => {
@@ -160,7 +199,7 @@ describe('OpportunityExplorerPage', () => {
       evidence: { data: EVIDENCE, isLoading: false, error: null },
     });
 
-    render(<OpportunityExplorerPage />);
+    renderEn(<OpportunityExplorerPage />);
     await user.click(screen.getByRole('row', { name: 'Open Portable blender' }));
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('opportunities.get', { id: 'opp-1' });
@@ -189,7 +228,7 @@ describe('OpportunityExplorerPage', () => {
       },
     });
 
-    render(<OpportunityExplorerPage />);
+    renderEn(<OpportunityExplorerPage />);
     await user.click(screen.getByRole('row', { name: 'Open Portable blender' }));
 
     expect(await screen.findByText('Opportunity detail is not available yet')).toBeInTheDocument();
