@@ -47,6 +47,7 @@ import {
 } from '@product-intelligence/task-engine';
 import {
   registerMarketplaceConnectors,
+  registerSourcingConnectors,
   type CollectionGateway,
 } from '@product-intelligence/connectors';
 import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
@@ -188,13 +189,7 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
 
   try {
     const events = options.events ?? new EventBus();
-    const connectors =
-      options.connectors ??
-      registerMarketplaceConnectors(
-        new ConnectorRegistry(),
-        options.marketplaceGateway,
-        options.now === undefined ? {} : { now: options.now },
-      );
+    const connectors = options.connectors ?? createDefaultConnectorRegistry(options);
     const taskStore = new SqliteTaskStore(database.db);
     const taskScheduler = sharedTaskScheduler;
     const taskExecutor = new TaskExecutor(taskStore, taskScheduler);
@@ -277,6 +272,24 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
     }
     throw error;
   }
+}
+
+/**
+ * Builds the default connector registry: extension-backed marketplaces plus the
+ * Alibaba/1688 sourcing connectors.
+ *
+ * Both groups register without their transport (a `CollectionGateway` for
+ * marketplaces, an authorised JSON endpoint for sourcing). Construction stays
+ * lazy and network-free: the connectors list their honest capabilities and
+ * answer `unavailable` until a caller supplies the missing dependency.
+ */
+function createDefaultConnectorRegistry(options: CoreContainerOptions): ConnectorRegistry {
+  const runtimeOptions = options.now === undefined ? {} : { now: options.now };
+  const registry = new ConnectorRegistry();
+
+  registerMarketplaceConnectors(registry, options.marketplaceGateway, runtimeOptions);
+  registerSourcingConnectors(registry, runtimeOptions);
+  return registry;
 }
 
 function openDatabase(options: CoreContainerOptions): DatabaseHandle {

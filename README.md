@@ -105,7 +105,7 @@ pnpm build
 - Etsy/Temu DOM 变化需要更新 Adapter 与 Fixture。
 - 市场客户分析依赖评论数据；当前未接评论 Repository 时明确显示不可用。
 - 趋势页在无关键词观测时显示空状态。
-- 供应商连接器尚未注册到 `ConnectorRegistry`（SDK 目前只支持 marketplace 注册）。
+- 供应商连接器（Alibaba/1688）已注册到 `ConnectorRegistry`，但默认未配置授权 JSON endpoint，采集返回不可用；不抓取页面，也不生成虚构供应商。
 - 跨平台市场分析需要先校准商品口径、市场覆盖、统计周期与销量估算方法，首期不做直接对比。
 
 ## 设计文档

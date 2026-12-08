@@ -1,4 +1,5 @@
 import type { CollectResultPayload } from '@product-intelligence/contracts';
+import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase } from '../../../tests/fixtures/database/seed.ts';
@@ -132,6 +133,53 @@ describe('createCoreContainer marketplace registration', () => {
       expect(container.repositories.keywords.listKeywords('US')).toEqual([
         { id: 'keyword-1', term: 'Wall Art', normalizedTerm: 'wall art', marketId: 'US' },
       ]);
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
+});
+
+describe('createCoreContainer sourcing registration', () => {
+  it('registers Alibaba and 1688 alongside the default marketplace connectors', async () => {
+    const database = createTestDatabase();
+    container = createCoreContainer({ database, now: () => new Date(NOW) });
+
+    try {
+      expect(container.connectors.listMarketplaces()).toEqual(['etsy', 'temu']);
+      expect(container.connectors.listSourcing()).toEqual(['alibaba', '1688']);
+      expect(container.connectors.getSourcing('alibaba')).toMatchObject({
+        id: 'alibaba',
+        source: 'alibaba',
+      });
+      expect(container.connectors.getSourcing('1688')).toMatchObject({
+        id: '1688',
+        source: '1688',
+      });
+
+      const suppliers = await container.connectors
+        .getSourcing('alibaba')
+        ?.searchSuppliers({ query: 'ceramic mug' });
+
+      expect(suppliers).toMatchObject({ status: 'unavailable', source: { retrievedAt: NOW } });
+      expect(suppliers?.data).toBeUndefined();
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
+
+  it('leaves a caller-supplied registry untouched', () => {
+    const database = createTestDatabase();
+    const registry = new ConnectorRegistry();
+    container = createCoreContainer({ database, connectors: registry });
+
+    try {
+      expect(container.connectors).toBe(registry);
+      expect(registry.listMarketplaces()).toEqual([]);
+      expect(registry.listSourcing()).toEqual([]);
     } finally {
       container.close();
       container = undefined;
