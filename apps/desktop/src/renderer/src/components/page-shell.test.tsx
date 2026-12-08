@@ -21,10 +21,7 @@ describe('RoutePlaceholder', () => {
   it('renders the English placeholder copy', () => {
     render(
       <I18nProvider initialLocale="en">
-        <RoutePlaceholder
-          title="Trending Products"
-          description="Tracking products on the rise."
-        />
+        <RoutePlaceholder title="Trending Products" description="Tracking products on the rise." />
       </I18nProvider>,
     );
 

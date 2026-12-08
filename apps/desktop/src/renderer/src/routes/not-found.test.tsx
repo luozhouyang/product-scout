@@ -16,10 +16,7 @@ describe('NotFoundPage', () => {
     expect(screen.getByText('请求的工作区路由不存在。')).toBeInTheDocument();
     expect(screen.getByText('此处没有对应页面')).toBeInTheDocument();
     expect(screen.getByText(/使用侧边栏打开一个工作区/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '前往仪表盘' })).toHaveAttribute(
-      'href',
-      '#/dashboard',
-    );
+    expect(screen.getByRole('link', { name: '前往仪表盘' })).toHaveAttribute('href', '#/dashboard');
   });
 
   it('renders the English not-found copy', () => {
