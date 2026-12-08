@@ -1,6 +1,8 @@
 import { _electron as electron, expect, test } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,16 +18,108 @@ import {
  * `AgentService`, an OpenAI-compatible stub streams the answer, and the session
  * is read back from history after the run.
  *
- * Tool cards and the plan timeline are deliberately NOT asserted: the wired
- * research agent still has an empty tool registry (see
- * `EMPTY_TOOL_PROVIDER` in `apps/desktop/src/main/index.ts`), so no tool call
- * can occur. Enable those assertions when the MCP/tool registry lands.
+ * The desktop now wires the in-process MCP client, so the request advertises
+ * the full 27-tool registry. A pass-through proxy captures that request body
+ * and asserts the advertised tools without depending on a live LLM. Tool-call
+ * cards and the plan timeline still need a stub that returns a tool call; that
+ * is deliberately left to a dedicated test rather than simulated here.
  */
 
 const PROJECT_ROOT = process.cwd();
 const MAIN_ENTRY = join(PROJECT_ROOT, 'apps', 'desktop', 'out', 'main', 'index.js');
 const RENDERER_ENTRY = join(PROJECT_ROOT, 'apps', 'desktop', 'out', 'renderer', 'index.html');
 const GOAL = 'Find botanical wall art niches';
+
+interface CapturedChatRequest {
+  tools?: unknown;
+}
+
+interface CapturingProxy {
+  /** Origin including the port, without a trailing slash. */
+  url: string;
+  lastRequest: () => CapturedChatRequest | undefined;
+  close: () => Promise<void>;
+}
+
+function advertisedToolNames(request: CapturedChatRequest | undefined): string[] {
+  const tools = request?.tools;
+  if (Array.isArray(tools)) {
+    return tools.flatMap((entry) => {
+      if (typeof entry !== 'object' || entry === null) return [];
+      const candidate = entry as { name?: unknown; function?: { name?: unknown } };
+      const name = candidate.function?.name ?? candidate.name;
+      return typeof name === 'string' ? [name] : [];
+    });
+  }
+  if (typeof tools === 'object' && tools !== null) {
+    return Object.keys(tools);
+  }
+  return [];
+}
+
+/**
+ * Records the chat-completions body while streaming the mock server's response
+ * back unchanged. This is the only way the E2E can observe the tool registry:
+ * the preload API intentionally does not expose tool definitions.
+ */
+async function startCapturingProxy(targetUrl: string): Promise<CapturingProxy> {
+  const target = new URL(targetUrl);
+  const requests: CapturedChatRequest[] = [];
+
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      try {
+        requests.push(JSON.parse(body) as CapturedChatRequest);
+      } catch {
+        requests.push({});
+      }
+
+      const upstream = httpRequest(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          path: request.url,
+          method: request.method,
+          headers: request.headers,
+        },
+        (upstreamResponse) => {
+          response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
+          upstreamResponse.pipe(response);
+        },
+      );
+      upstream.on('error', () => {
+        if (!response.headersSent) {
+          response.writeHead(502, { 'content-type': 'application/json' });
+        }
+        response.end(JSON.stringify({ error: { message: 'Mock upstream unavailable' } }));
+      });
+      upstream.end(body);
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const address = server.address() as AddressInfo;
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    lastRequest: () => requests[requests.length - 1],
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
 
 function desktopRequire(): NodeJS.Require {
   return createRequire(join(PROJECT_ROOT, 'apps', 'desktop', 'package.json'));
@@ -121,10 +215,12 @@ test('streams a research answer and keeps the session in history', async () => {
 
   const userDataDir = await mkdtemp(join(tmpdir(), 'product-intelligence-agent-e2e-'));
   let server: MockOpenAIServer | undefined;
+  let proxy: CapturingProxy | undefined;
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
 
   try {
     server = await startMockOpenAIServer();
+    proxy = await startCapturingProxy(server.url);
 
     try {
       app = await electron.launch({
@@ -180,7 +276,7 @@ test('streams a research answer and keeps the session in history', async () => {
           };
         }
       },
-      { baseUrl: `${server.url}/v1` },
+      { baseUrl: `${proxy.url}/v1` },
     );
 
     if (!saved.ok) {
@@ -216,14 +312,26 @@ test('streams a research answer and keeps the session in history', async () => {
     await expect(page.getByText(GOAL, { exact: false }).first()).toBeVisible();
     await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
 
-    // Intentionally unimplemented while the tool registry is empty:
-    // - expect a tool card for a `search` call
-    // - expect the plan timeline data part
-    // - expect an evidence citation block
+    // The request carries the same 27 definitions the in-process MCP client
+    // exposes; no live model or tool call is required to verify the wiring.
+    const advertised = advertisedToolNames(proxy.lastRequest());
+    expect(advertised).toHaveLength(27);
+    expect(advertised).toEqual(
+      expect.arrayContaining([
+        'search_marketplace_products',
+        'analyze_competition',
+        'create_research_task',
+        'generate_research_report',
+      ]),
+    );
+
+    // Tool cards and the plan timeline still need a stub that emits a tool
+    // call; they are not asserted here instead of being faked.
   } finally {
     if (app !== undefined) {
       await app.close().catch(() => undefined);
     }
+    await proxy?.close();
     await server?.close();
     await rm(userDataDir, { recursive: true, force: true });
   }
