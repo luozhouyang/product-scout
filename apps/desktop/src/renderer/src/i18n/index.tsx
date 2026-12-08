@@ -16,6 +16,7 @@ import * as profitMessages from './messages/profit';
 import * as reportsMessages from './messages/reports';
 import * as researchMessages from './messages/research';
 import * as settingsMessages from './messages/settings';
+import * as settingsProvidersMessages from './messages/settingsProviders';
 import * as sourcingMessages from './messages/sourcing';
 
 export type Locale = 'zh-CN' | 'en';
@@ -51,6 +52,7 @@ const NAMESPACES: Record<string, NamespaceMessages> = {
   sourcing: sourcingMessages,
   reports: reportsMessages,
   settings: settingsMessages,
+  settingsProviders: settingsProvidersMessages,
   agent: agentMessages,
 };
 
