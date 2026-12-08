@@ -17,8 +17,13 @@ import { isAllowedNavigation } from '../security/navigation';
 import { getAppInfo, type AppService } from './handlers/app';
 import type { AgentChatIpcHandlers } from './handlers/agent-chat';
 import type { AiProvidersIpcHandlers } from './handlers/ai-providers';
+import type { EvidenceIpcHandlers } from './handlers/evidence';
+import type { MarketIpcHandlers } from './handlers/market';
+import type { OpportunitiesIpcHandlers } from './handlers/opportunities';
+import type { ProfitIpcHandlers } from './handlers/profit';
 import type { ReportsIpcHandlers } from './handlers/reports';
 import type { ResearchIpcHandlers } from './handlers/research';
+import type { SourcingIpcHandlers } from './handlers/sourcing';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
 import {
@@ -128,6 +133,16 @@ export interface IpcServices {
   database?: DatabaseService;
   platforms?: PlatformsService;
   dashboard?: DashboardService;
+  /** `evidence.get` (persisted evidence detail). */
+  evidence?: EvidenceIpcHandlers;
+  /** `opportunities.list` / `opportunities.get` (explorer and detail tabs). */
+  opportunities?: OpportunitiesIpcHandlers;
+  /** `market.*` overview, trends, competition and customer analysis. */
+  market?: MarketIpcHandlers;
+  /** `profit.*` calculate, simulate and saveScenario. */
+  profit?: ProfitIpcHandlers;
+  /** `sourcing.*` supplier list and quotes. */
+  sourcing?: SourcingIpcHandlers;
   research?: ResearchIpcHandlers;
   reports?: ReportsIpcHandlers;
   /** Agent chat handlers (`agent.chat.*`, `agent.listSessions/getSession`). */
@@ -337,6 +352,60 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['dashboard.getSummary'] = fromMap('dashboard.getSummary', () =>
     getDashboardSummary(services.dashboard),
   );
+
+  if (services.evidence !== undefined) {
+    const evidence = services.evidence;
+    handlers['evidence.get'] = fromMap('evidence.get', (input) => evidence['evidence.get'](input));
+  }
+
+  if (services.opportunities !== undefined) {
+    const opportunities = services.opportunities;
+    handlers['opportunities.list'] = fromMap('opportunities.list', (input) =>
+      opportunities['opportunities.list'](input),
+    );
+    handlers['opportunities.get'] = fromMap('opportunities.get', (input) =>
+      opportunities['opportunities.get'](input),
+    );
+  }
+
+  if (services.market !== undefined) {
+    const market = services.market;
+    handlers['market.getOverview'] = fromMap('market.getOverview', (input) =>
+      market['market.getOverview'](input),
+    );
+    handlers['market.getTrends'] = fromMap('market.getTrends', (input) =>
+      market['market.getTrends'](input),
+    );
+    handlers['market.getCompetition'] = fromMap('market.getCompetition', (input) =>
+      market['market.getCompetition'](input),
+    );
+    handlers['market.getCustomer'] = fromMap('market.getCustomer', (input) =>
+      market['market.getCustomer'](input),
+    );
+  }
+
+  if (services.profit !== undefined) {
+    const profit = services.profit;
+    handlers['profit.calculate'] = fromMap('profit.calculate', (input) =>
+      profit['profit.calculate'](input),
+    );
+    handlers['profit.simulate'] = fromMap('profit.simulate', (input) =>
+      profit['profit.simulate'](input),
+    );
+    handlers['profit.saveScenario'] = fromMap('profit.saveScenario', (input) =>
+      profit['profit.saveScenario'](input),
+    );
+  }
+
+  if (services.sourcing !== undefined) {
+    const sourcing = services.sourcing;
+    handlers['sourcing.listSuppliers'] = fromMap('sourcing.listSuppliers', (input) =>
+      sourcing['sourcing.listSuppliers'](input),
+    );
+    handlers['sourcing.getQuotes'] = fromMap('sourcing.getQuotes', (input) =>
+      sourcing['sourcing.getQuotes'](input),
+    );
+  }
 
   // Research services are contract-typed but still wrapped by `fromMap` so
   // the router owns input/output validation and AppError → IPC error

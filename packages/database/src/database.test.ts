@@ -300,6 +300,90 @@ describe('database', () => {
     expect(opportunities.listEvidence('opp-1')).toHaveLength(1);
   });
 
+  it('lists opportunities with filters and deterministic pagination', () => {
+    const opportunities = new OpportunityRepository(handle.db);
+    const base = {
+      name: 'Opportunity',
+      targetMarkets: ['US'],
+      platforms: ['etsy'],
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    opportunities.upsert({ ...base, id: 'opp-a', nicheId: 'niche-1', status: 'scored', score: 90 });
+    opportunities.upsert({
+      ...base,
+      id: 'opp-b',
+      nicheId: 'niche-1',
+      status: 'new',
+      score: 70,
+      createdAt: '2026-12-03T00:00:00.000Z',
+    });
+    opportunities.upsert({
+      ...base,
+      id: 'opp-c',
+      nicheId: 'niche-1',
+      status: 'new',
+      score: 70,
+      createdAt: '2026-12-02T00:00:00.000Z',
+    });
+    opportunities.upsert({ ...base, id: 'opp-d', nicheId: 'niche-2', status: 'new' });
+    opportunities.upsert({
+      ...base,
+      id: 'opp-e',
+      nicheId: 'niche-2',
+      status: 'scored',
+      score: 95,
+      createdAt: '2026-12-04T00:00:00.000Z',
+    });
+
+    expect(opportunities.list().map((entry) => entry.id)).toEqual([
+      'opp-e',
+      'opp-a',
+      'opp-b',
+      'opp-c',
+      'opp-d',
+    ]);
+    expect(opportunities.list({ minScore: 70 }).map((entry) => entry.id)).toEqual([
+      'opp-e',
+      'opp-a',
+      'opp-b',
+      'opp-c',
+    ]);
+    expect(opportunities.list({ status: 'new', nicheId: 'niche-1' }).map((entry) => entry.id)).toEqual(
+      ['opp-b', 'opp-c'],
+    );
+    expect(opportunities.list({ limit: 2, offset: 1 }).map((entry) => entry.id)).toEqual([
+      'opp-a',
+      'opp-b',
+    ]);
+    expect(opportunities.list({ offset: 4 }).map((entry) => entry.id)).toEqual(['opp-d']);
+  });
+
+  it('lists every persisted listing newest first', () => {
+    const listings = new ListingRepository(handle.db);
+    const base = {
+      platformId: 'etsy',
+      url: 'https://www.etsy.com/listing/1',
+      title: 'Wall art',
+      imageUrls: [],
+      attributes: {},
+      firstSeenAt: '2026-12-01T00:00:00.000Z',
+    };
+    listings.upsert({
+      ...base,
+      id: 'listing-old',
+      externalId: '1',
+      lastSeenAt: '2026-12-01T00:00:00.000Z',
+    });
+    listings.upsert({
+      ...base,
+      id: 'listing-new',
+      externalId: '2',
+      lastSeenAt: '2026-12-05T00:00:00.000Z',
+    });
+
+    expect(listings.list().map((entry) => entry.id)).toEqual(['listing-new', 'listing-old']);
+  });
+
   it('round-trips profit scenarios and profiles', () => {
     const profit = new ProfitRepository(handle.db);
     profit.upsertSupplier({
@@ -311,6 +395,7 @@ describe('database', () => {
     profit.upsertQuote({
       id: 'quote-1',
       supplierId: 'supplier-1',
+      productId: 'product-1',
       unitPrice: 4.5,
       currency: 'USD',
       minimumOrderQuantity: 1,
@@ -368,6 +453,9 @@ describe('database', () => {
 
     expect(profit.findSupplier('supplier-1')?.name).toBe('Printful');
     expect(profit.listQuotes('supplier-1')).toHaveLength(1);
+    expect(profit.listQuotesByProduct('product-1')).toHaveLength(1);
+    expect(profit.listQuotesByProduct('missing')).toHaveLength(0);
+    expect(profit.listAllQuotes()).toHaveLength(1);
     expect(profit.findCostProfile('cost-1')?.purchaseCost).toBe(4.5);
     expect(profit.findScenario('scenario-1')?.result.revenue).toBe(24);
   });

@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 
 import type {
   PlatformFeeRule,
@@ -146,7 +146,28 @@ export class ProfitRepository {
       .select()
       .from(supplierQuotes)
       .where(eq(supplierQuotes.supplierId, supplierId))
-      .orderBy(desc(supplierQuotes.createdAt))
+      .orderBy(desc(supplierQuotes.createdAt), asc(supplierQuotes.id))
+      .all()
+      .map(toQuote);
+  }
+
+  /** Quotes recorded for one product, newest first. */
+  listQuotesByProduct(productId: string): SupplierQuote[] {
+    return this.db
+      .select()
+      .from(supplierQuotes)
+      .where(eq(supplierQuotes.productId, productId))
+      .orderBy(desc(supplierQuotes.createdAt), asc(supplierQuotes.id))
+      .all()
+      .map(toQuote);
+  }
+
+  /** Every persisted quote, newest first; the sourcing browser's default view. */
+  listAllQuotes(): SupplierQuote[] {
+    return this.db
+      .select()
+      .from(supplierQuotes)
+      .orderBy(desc(supplierQuotes.createdAt), asc(supplierQuotes.id))
       .all()
       .map(toQuote);
   }

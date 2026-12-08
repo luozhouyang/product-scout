@@ -5,14 +5,22 @@ import {
   PlatformSchema,
   type AgentSession,
   type AppInfo,
+  type Evidence,
   type IpcChannel,
+  type ProfitCalculationInput,
+  type ProfitCalculationResult,
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';
+import { createEvidenceIpcHandlers } from './handlers/evidence';
+import { createMarketIpcHandlers } from './handlers/market';
+import { createOpportunitiesIpcHandlers } from './handlers/opportunities';
+import { createProfitIpcHandlers } from './handlers/profit';
 import { createReportsIpcHandlers } from './handlers/reports';
 import { createResearchIpcHandlers } from './handlers/research';
+import { createSourcingIpcHandlers } from './handlers/sourcing';
 import {
   IPC_ERROR_PREFIX,
   createIpcHandler,
@@ -51,6 +59,47 @@ const AGENT_SESSION: AgentSession = {
   status: 'active',
   createdAt: '2026-12-07T00:00:00.000Z',
   metadata: {},
+};
+
+const EVIDENCE: Evidence = {
+  id: 'ev-1',
+  sourceType: 'marketplace',
+  collectedAt: '2026-12-01T00:00:00.000Z',
+  metadata: {},
+};
+
+const PROFIT_INPUT: ProfitCalculationInput = {
+  sellingPrice: 20,
+  quantity: 1,
+  costs: {
+    purchaseCost: 4,
+    productionCost: 0,
+    packagingCost: 0,
+    inboundShipping: 0,
+    outboundShipping: 0,
+    platformFees: 0,
+    paymentFees: 0,
+    advertisingCost: 0,
+    refundAllowance: 0,
+    taxCost: 0,
+    otherCosts: 0,
+    currency: 'USD',
+  },
+  feeRule: {
+    platform: 'etsy',
+    market: 'US',
+    effectiveFrom: '2026-01-01T00:00:00.000Z',
+  },
+};
+
+const PROFIT_RESULT: ProfitCalculationResult = {
+  revenue: 20,
+  totalVariableCost: 8,
+  grossProfit: 16,
+  netProfit: 12,
+  grossMargin: 0.8,
+  netMargin: 0.6,
+  breakEvenPrice: 8,
 };
 
 function trustedRouter(services: IpcServices = {}, options: IpcRouterOptions = {}) {
@@ -385,6 +434,83 @@ describe('createIpcRouter', () => {
       router.invoke('ai.testProvider', FILE_EVENT, { providerId: 'p1' }),
     ).resolves.toEqual({ ok: true, latencyMs: 3 });
     expect(testProvider).toHaveBeenCalledWith({ providerId: 'p1' });
+  });
+
+  it('wires the evidence, opportunity, market, profit and sourcing channels', async () => {
+    const router = trustedRouter({
+      evidence: createEvidenceIpcHandlers({
+        evidence: { findById: (id) => (id === EVIDENCE.id ? EVIDENCE : undefined) },
+      }),
+      opportunities: createOpportunitiesIpcHandlers({
+        opportunities: {
+          findById: () => undefined,
+          list: () => [],
+          getLatestScores: () => [],
+          listEvidence: () => [],
+        },
+      }),
+      market: createMarketIpcHandlers({ listings: { list: () => [] } }),
+      profit: createProfitIpcHandlers({
+        profitEngine: {
+          calculateProfit: () => PROFIT_RESULT,
+          simulateProfit: () => ({ scenarios: [] }),
+        },
+        profits: {
+          saveScenario: (input) => ({ ...input, createdAt: '2026-12-08T00:00:00.000Z' }),
+        },
+        createId: () => 'scenario-1',
+      }),
+      sourcing: createSourcingIpcHandlers({
+        profits: {
+          listSuppliers: () => [],
+          listQuotes: () => [],
+          listQuotesByProduct: () => [],
+          listAllQuotes: () => [],
+        },
+      }),
+    });
+
+    await expect(
+      router.invoke('evidence.get', FILE_EVENT, { evidenceId: 'ev-1' }),
+    ).resolves.toEqual(EVIDENCE);
+    await expect(router.invoke('opportunities.list', FILE_EVENT, {})).resolves.toEqual([]);
+    await expect(
+      router.invoke('market.getOverview', FILE_EVENT, { marketId: 'US' }),
+    ).resolves.toMatchObject({ available: false, listingCount: 0, keywordCount: 0 });
+    await expect(router.invoke('profit.calculate', FILE_EVENT, PROFIT_INPUT)).resolves.toEqual(
+      PROFIT_RESULT,
+    );
+    await expect(router.invoke('sourcing.listSuppliers', FILE_EVENT, {})).resolves.toEqual([]);
+
+    const saved = await router.invoke('profit.saveScenario', FILE_EVENT, {
+      name: 'Base case',
+      input: PROFIT_INPUT,
+    });
+    expect(saved).toMatchObject({ id: 'scenario-1', result: PROFIT_RESULT });
+  });
+
+  it('keeps analysis channels NOT_IMPLEMENTED without services', async () => {
+    const router = trustedRouter();
+    const channels: Array<[IpcChannel, unknown]> = [
+      ['evidence.get', { evidenceId: 'ev-1' }],
+      ['opportunities.list', {}],
+      ['opportunities.get', { id: 'opp-1' }],
+      ['market.getOverview', { marketId: 'US' }],
+      ['market.getTrends', { marketId: 'US' }],
+      ['market.getCompetition', { marketId: 'US' }],
+      ['market.getCustomer', { marketId: 'US' }],
+      ['profit.calculate', PROFIT_INPUT],
+      ['profit.simulate', { base: PROFIT_INPUT }],
+      ['profit.saveScenario', { name: 'Base case', input: PROFIT_INPUT }],
+      ['sourcing.listSuppliers', {}],
+      ['sourcing.getQuotes', {}],
+    ];
+
+    for (const [channel, input] of channels) {
+      await expect(router.invoke(channel, FILE_EVENT, input)).rejects.toMatchObject({
+        code: 'NOT_IMPLEMENTED',
+      });
+    }
   });
 
   it('keeps agent and ai channels NOT_IMPLEMENTED without services', async () => {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, gte } from 'drizzle-orm';
 
 import type {
   Opportunity,
@@ -13,6 +13,15 @@ import { nowIso, parseJson } from './json.ts';
 export type UpsertOpportunityInput = Omit<Opportunity, 'createdAt'> & {
   createdAt?: string | undefined;
 };
+
+export interface OpportunityListQuery {
+  nicheId?: string | undefined;
+  status?: string | undefined;
+  /** Inclusive lower bound on the denormalized total score; null scores are excluded. */
+  minScore?: number | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
+}
 
 export interface AppendOpportunityScoreInput {
   id: string;
@@ -122,6 +131,47 @@ export class OpportunityRepository {
       .orderBy(desc(opportunities.score))
       .all()
       .map(toOpportunity);
+  }
+
+  /**
+   * Filtered, deterministically ordered opportunities.
+   *
+   * Ordering is total score descending (null scores last), then newest first,
+   * then id ascending. `limit`/`offset` page over the filtered rows, so
+   * `limit` always counts matches rather than pre-filter rows.
+   */
+  list(query: OpportunityListQuery = {}): Opportunity[] {
+    const conditions = [];
+    if (query.nicheId !== undefined) {
+      conditions.push(eq(opportunities.nicheId, query.nicheId));
+    }
+    if (query.status !== undefined) {
+      conditions.push(eq(opportunities.status, query.status));
+    }
+    if (query.minScore !== undefined) {
+      conditions.push(gte(opportunities.score, query.minScore));
+    }
+
+    let statement = this.db.select().from(opportunities).$dynamic();
+    if (conditions.length > 0) {
+      statement = statement.where(and(...conditions));
+    }
+    statement = statement.orderBy(
+      desc(opportunities.score),
+      desc(opportunities.createdAt),
+      asc(opportunities.id),
+    );
+    if (query.limit !== undefined) {
+      statement = statement.limit(query.limit);
+    } else if (query.offset !== undefined) {
+      // SQLite requires LIMIT before OFFSET; this is an effectively unbounded page.
+      statement = statement.limit(Number.MAX_SAFE_INTEGER);
+    }
+    if (query.offset !== undefined) {
+      statement = statement.offset(query.offset);
+    }
+
+    return statement.all().map(toOpportunity);
   }
 
   /** Append a score snapshot. Existing snapshots for the dimension are kept. */

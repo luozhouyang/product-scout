@@ -1,0 +1,182 @@
+import type {
+  IpcInput,
+  IpcOutput,
+  ProfitCalculationInput,
+  ProfitCalculationResult,
+  ProfitScenario,
+  ProfitSimulationInput,
+} from '@product-intelligence/contracts';
+import { AppError, newId } from '@product-intelligence/shared';
+
+/**
+ * `profit.calculate`, `profit.simulate` and `profit.saveScenario` IPC handlers.
+ *
+ * All arithmetic is delegated to the deterministic profit engine in the core
+ * container; the handlers only map diagnostics out of the contract shape and
+ * persist scenarios through the profit repository.
+ *
+ * Registration is intentionally not performed here; the router owns it.
+ */
+
+export const PROFIT_IPC_CHANNELS = [
+  'profit.calculate',
+  'profit.simulate',
+  'profit.saveScenario',
+] as const;
+
+export type ProfitIpcChannel = (typeof PROFIT_IPC_CHANNELS)[number];
+
+export type ProfitIpcHandlers = {
+  [K in ProfitIpcChannel]: (input: IpcInput<K>) => Promise<IpcOutput<K>>;
+};
+
+/** Engine result plus optional diagnostics that never cross the IPC boundary. */
+export interface ProfitResultLike {
+  revenue: number;
+  totalVariableCost: number;
+  grossProfit: number;
+  netProfit: number;
+  grossMargin: number;
+  netMargin: number;
+  breakEvenPrice: number;
+  breakEvenQuantity?: number | undefined;
+}
+
+export interface ProfitScenarioLike {
+  label: string;
+  input: ProfitCalculationInput;
+  result: ProfitResultLike;
+}
+
+export interface ProfitSimulationLike {
+  scenarios: readonly ProfitScenarioLike[];
+}
+
+/**
+ * Simulation request shaped like the core simulator's optional parameters.
+ *
+ * Contract input allows `undefined` on optional arrays; this request omits
+ * absent keys entirely so it stays assignable to the core port under
+ * `exactOptionalPropertyTypes`.
+ */
+export interface ProfitSimulationRequest {
+  base: ProfitCalculationInput;
+  sellingPrices?: readonly number[] | undefined;
+  purchaseCosts?: readonly number[] | undefined;
+  advertisingCosts?: readonly number[] | undefined;
+  refundRates?: readonly number[] | undefined;
+  exchangeRates?: readonly number[] | undefined;
+}
+
+/** The narrow profit-engine surface these handlers need. */
+export interface ProfitEnginePort {
+  calculateProfit(this: void, input: ProfitCalculationInput): ProfitResultLike;
+  simulateProfit(this: void, input: ProfitSimulationRequest): ProfitSimulationLike;
+}
+
+export interface SaveProfitScenarioInput {
+  id: string;
+  name: string;
+  input: ProfitCalculationInput;
+  result: ProfitCalculationResult;
+  createdAt?: string | undefined;
+}
+
+/** The narrow repository surface `profit.saveScenario` needs. */
+export interface ProfitScenarioStore {
+  saveScenario: (input: SaveProfitScenarioInput) => ProfitScenario;
+}
+
+export interface ProfitIpcDependencies {
+  profitEngine: ProfitEnginePort;
+  profits: ProfitScenarioStore;
+  /** Deterministic id source for tests; defaults to the shared id generator. */
+  createId?: (() => string) | undefined;
+}
+
+/** Only contract fields cross the boundary; diagnostics stay in the core. */
+export function toProfitResult(result: ProfitResultLike): ProfitCalculationResult {
+  return {
+    revenue: result.revenue,
+    totalVariableCost: result.totalVariableCost,
+    grossProfit: result.grossProfit,
+    netProfit: result.netProfit,
+    grossMargin: result.grossMargin,
+    netMargin: result.netMargin,
+    breakEvenPrice: result.breakEvenPrice,
+    ...(result.breakEvenQuantity === undefined
+      ? {}
+      : { breakEvenQuantity: result.breakEvenQuantity }),
+  };
+}
+
+function isNamedError(error: unknown, name: string): error is Error {
+  return error instanceof Error && error.name === name;
+}
+
+/** Drops absent optional keys so the request matches the core simulator port. */
+export function toSimulationRequest(input: ProfitSimulationInput): ProfitSimulationRequest {
+  return {
+    base: input.base,
+    ...(input.sellingPrices === undefined ? {} : { sellingPrices: input.sellingPrices }),
+    ...(input.purchaseCosts === undefined ? {} : { purchaseCosts: input.purchaseCosts }),
+    ...(input.advertisingCosts === undefined ? {} : { advertisingCosts: input.advertisingCosts }),
+    ...(input.refundRates === undefined ? {} : { refundRates: input.refundRates }),
+    ...(input.exchangeRates === undefined ? {} : { exchangeRates: input.exchangeRates }),
+  };
+}
+
+/**
+ * Domain guards are user-correctable input problems, not process faults:
+ * placeholder fee rules and Temu market scenarios require configuration.
+ */
+function runEngine<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    if (
+      isNamedError(error, 'FeeRuleRequiresConfigurationError') ||
+      isNamedError(error, 'TemuProfileRequiredError')
+    ) {
+      throw new AppError('INVALID_INPUT', error.message, {
+        cause: error,
+        context: { reason: error.name },
+      });
+    }
+    throw error;
+  }
+}
+
+export function createProfitIpcHandlers(dependencies: ProfitIpcDependencies): ProfitIpcHandlers {
+  const createId = dependencies.createId ?? newId;
+
+  return {
+    'profit.calculate': async (input) => {
+      const result = runEngine(() => dependencies.profitEngine.calculateProfit(input));
+      return toProfitResult(result);
+    },
+    'profit.simulate': async (input) => {
+      const simulation = runEngine(() =>
+        dependencies.profitEngine.simulateProfit(toSimulationRequest(input)),
+      );
+      // The engine always includes the base scenario first; every returned
+      // scenario is a real calculation, so the array is returned unfiltered.
+      return simulation.scenarios.map((scenario) => ({
+        label: scenario.label,
+        input: scenario.input,
+        result: toProfitResult(scenario.result),
+      }));
+    },
+    'profit.saveScenario': async (input) => {
+      const result = runEngine(() => dependencies.profitEngine.calculateProfit(input.input));
+      // `pricingStrategy` is not part of the persisted scenario contract and is
+      // intentionally not stored or echoed back.
+      return dependencies.profits.saveScenario({
+        id: createId(),
+        name: input.name,
+        input: input.input,
+        result: toProfitResult(result),
+      });
+    },
+  };
+}

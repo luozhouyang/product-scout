@@ -17,8 +17,13 @@ import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
+import { createEvidenceIpcHandlers } from './ipc/handlers/evidence';
+import { createMarketIpcHandlers } from './ipc/handlers/market';
+import { createOpportunitiesIpcHandlers } from './ipc/handlers/opportunities';
+import { createProfitIpcHandlers } from './ipc/handlers/profit';
 import { createReportsIpcHandlers } from './ipc/handlers/reports';
 import { createResearchIpcHandlers } from './ipc/handlers/research';
+import { createSourcingIpcHandlers } from './ipc/handlers/sourcing';
 import { registerIpcHandlers } from './ipc/router';
 import { registerLifecycle } from './lifecycle';
 import { createLogger } from './logging/logger';
@@ -212,6 +217,22 @@ async function bootstrap(): Promise<void> {
         }),
       },
       research: createResearchIpcHandlers(container.core.researchService),
+      evidence: createEvidenceIpcHandlers({
+        evidence: container.core.repositories.evidence,
+      }),
+      opportunities: createOpportunitiesIpcHandlers({
+        opportunities: container.core.repositories.opportunities,
+      }),
+      market: createMarketIpcHandlers({
+        listings: container.core.repositories.listings,
+      }),
+      profit: createProfitIpcHandlers({
+        profitEngine: container.core.profitEngine,
+        profits: container.core.repositories.profits,
+      }),
+      sourcing: createSourcingIpcHandlers({
+        profits: container.core.repositories.profits,
+      }),
       reports: createReportsIpcHandlers({
         research: container.core.repositories.research,
         opportunities: container.core.repositories.opportunities,

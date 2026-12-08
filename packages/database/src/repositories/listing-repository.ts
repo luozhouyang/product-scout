@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 
 import type { JsonObject } from '@product-intelligence/contracts';
 
@@ -118,6 +118,21 @@ export class ListingRepository {
       )
       .get();
     return row ? toRecord(row) : undefined;
+  }
+
+  /**
+   * Every persisted listing, newest first, id ascending as the tie-break.
+   *
+   * This is a bounded local corpus, not a platform-wide snapshot: callers must
+   * describe aggregates derived from it as local persisted data.
+   */
+  list(): ListingRecord[] {
+    return this.db
+      .select()
+      .from(platformListings)
+      .orderBy(desc(platformListings.lastSeenAt), asc(platformListings.id))
+      .all()
+      .map(toRecord);
   }
 
   /**

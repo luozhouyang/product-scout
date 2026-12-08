@@ -1,0 +1,161 @@
+import type {
+  ProfitCalculationInput,
+  ProfitScenario,
+  ProfitSimulationInput,
+} from '@product-intelligence/contracts';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createProfitIpcHandlers,
+  toProfitResult,
+  type ProfitEnginePort,
+  type ProfitResultLike,
+  type ProfitScenarioStore,
+} from './profit';
+
+const INPUT: ProfitCalculationInput = {
+  sellingPrice: 20,
+  quantity: 2,
+  costs: {
+    purchaseCost: 4,
+    productionCost: 1,
+    packagingCost: 0.5,
+    inboundShipping: 0.5,
+    outboundShipping: 2,
+    platformFees: 0,
+    paymentFees: 0,
+    advertisingCost: 1,
+    refundAllowance: 0.2,
+    taxCost: 0.4,
+    otherCosts: 0,
+    currency: 'USD',
+  },
+  feeRule: {
+    platform: 'etsy',
+    market: 'US',
+    effectiveFrom: '2026-01-01T00:00:00.000Z',
+  },
+};
+
+const RESULT: ProfitResultLike = {
+  revenue: 40,
+  totalVariableCost: 20,
+  grossProfit: 22,
+  netProfit: 20,
+  grossMargin: 0.55,
+  netMargin: 0.5,
+  breakEvenPrice: 12.5,
+};
+
+function stubEngine(overrides: Partial<ProfitEnginePort> = {}): ProfitEnginePort {
+  return {
+    calculateProfit: vi.fn(() => RESULT),
+    simulateProfit: vi.fn(() => ({ scenarios: [] })),
+    ...overrides,
+  };
+}
+
+function stubStore(): ProfitScenarioStore {
+  return {
+    saveScenario: vi.fn((input) => ({
+      id: input.id,
+      name: input.name,
+      input: input.input,
+      result: input.result,
+      createdAt: '2026-12-08T00:00:00.000Z',
+    })),
+  };
+}
+
+describe('profit.calculate', () => {
+  it('delegates to the engine and strips diagnostics from the response', async () => {
+    const engine = stubEngine({
+      calculateProfit: vi.fn(() => ({
+        ...RESULT,
+        requiresConfiguration: true,
+        warnings: [{ code: 'fee-rule-requires-configuration' }],
+      })),
+    });
+    const handlers = createProfitIpcHandlers({ profitEngine: engine, profits: stubStore() });
+
+    const result = await handlers['profit.calculate'](INPUT);
+    expect(result).toEqual(RESULT);
+    expect(result).not.toHaveProperty('requiresConfiguration');
+    expect(engine.calculateProfit).toHaveBeenCalledWith(INPUT);
+    expect(toProfitResult(RESULT)).toEqual(RESULT);
+  });
+
+  it('maps a placeholder fee rule guard to INVALID_INPUT', async () => {
+    const error = new Error('fee rule requires configuration');
+    error.name = 'FeeRuleRequiresConfigurationError';
+    const engine = stubEngine({
+      calculateProfit: vi.fn(() => {
+        throw error;
+      }),
+    });
+    const handlers = createProfitIpcHandlers({ profitEngine: engine, profits: stubStore() });
+
+    await expect(handlers['profit.calculate'](INPUT)).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      context: { reason: 'FeeRuleRequiresConfigurationError' },
+    });
+  });
+});
+
+describe('profit.simulate', () => {
+  it('returns every engine scenario as a contract row', async () => {
+    const simulationInput: ProfitSimulationInput = {
+      base: INPUT,
+      sellingPrices: [15, 25],
+    };
+    const engine = stubEngine({
+      simulateProfit: vi.fn(() => ({
+        scenarios: [
+          { label: 'base', input: INPUT, result: RESULT },
+          { label: 'sellingPrice=15', input: { ...INPUT, sellingPrice: 15 }, result: RESULT },
+        ],
+        sensitivity: [{ dimension: 'sellingPrice' }],
+      })),
+    });
+    const handlers = createProfitIpcHandlers({ profitEngine: engine, profits: stubStore() });
+
+    const rows = await handlers['profit.simulate'](simulationInput);
+    expect(rows).toEqual([
+      { label: 'base', input: INPUT, result: RESULT },
+      { label: 'sellingPrice=15', input: { ...INPUT, sellingPrice: 15 }, result: RESULT },
+    ]);
+    expect(engine.simulateProfit).toHaveBeenCalledWith(simulationInput);
+  });
+});
+
+describe('profit.saveScenario', () => {
+  it('calculates and persists the scenario with a generated id', async () => {
+    const engine = stubEngine();
+    const store = stubStore();
+    const handlers = createProfitIpcHandlers({
+      profitEngine: engine,
+      profits: store,
+      createId: () => 'scenario-1',
+    });
+
+    const saved: ProfitScenario = await handlers['profit.saveScenario']({
+      name: 'Base case',
+      input: INPUT,
+      pricingStrategy: { currency: 'USD', targetPrice: 20, evidenceIds: [] },
+    });
+
+    expect(engine.calculateProfit).toHaveBeenCalledWith(INPUT);
+    expect(store.saveScenario).toHaveBeenCalledWith({
+      id: 'scenario-1',
+      name: 'Base case',
+      input: INPUT,
+      result: RESULT,
+    });
+    expect(saved).toMatchObject({
+      id: 'scenario-1',
+      name: 'Base case',
+      input: INPUT,
+      result: RESULT,
+    });
+  });
+});
