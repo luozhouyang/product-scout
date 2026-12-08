@@ -291,6 +291,9 @@ importers:
       '@product-intelligence/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@product-intelligence/mcp-client':
+        specifier: workspace:*
+        version: link:../../packages/mcp-client
       '@product-intelligence/mcp-server':
         specifier: workspace:*
         version: link:../../packages/mcp-server
@@ -634,6 +637,40 @@ importers:
         specifier: workspace:*
         version: link:../shared
     devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@26.6.11)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.0.1(@noble/hashes@1.8.0))(playwright@1.65.2)(tsx@4.23.15)(typescript@7.0.2)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsrs@7.1.0-beta.tsrs7)(tsx@4.23.15)(typescript@7.0.2))(jsdom@31.0.1(@noble/hashes@1.8.0))
+
+  packages/mcp-client:
+    dependencies:
+      '@ai-sdk/mcp':
+        specifier: 2.0.110
+        version: 2.0.110(zod@4.6.7)
+      '@product-intelligence/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@product-intelligence/shared':
+        specifier: workspace:*
+        version: link:../shared
+      ai:
+        specifier: 7.1.1
+        version: 7.1.1(zod@4.6.7)
+      guarded-fetch:
+        specifier: ^0.3.0
+        version: 0.3.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(supports-color@7.2.0)(zod@4.6.7)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -3993,6 +4030,10 @@ packages:
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
+  guarded-fetch@0.3.0:
+    resolution: {integrity: sha512-R5qi/Y+EJYslzFaARJfoJr7251JN4rR/PKf/haJD5WDwLaV47LAQ6PtLg2ST7r31knyNrzzn791EZiS4h5EBoQ==}
+    engines: {node: '>=20.19'}
+
   has-bigints@1.1.0:
     resolution: {integrity: sha512-R3pbpkcIqv2Pm3dUwgjclDRVmWpTJW2DcMzcIhEXEx1oh/CEMObMm3KLmRJOdvhM7o4uQBnwr8pzRK2sJWIqfg==}
     engines: {node: '>= 0.4'}
@@ -4109,6 +4150,10 @@ packages:
   ipaddr.js@1.9.1:
     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
     engines: {node: '>= 0.10'}
+
+  ipaddr.js@2.2.0:
+    resolution: {integrity: sha512-Ag3wB2o37wslZS19hZqorUnrnzSkpOVy+IiiDEiTqNubEYpYuHWIf6K4psgN2ZWKExS4xhVCrRVfb/wfW8fWJA==}
+    engines: {node: '>= 10'}
 
   is-alphabetical@2.0.1:
     resolution: {integrity: sha512-FWyyY60MeTNyeSRpkM2Iry0G9hpr7/9kD40mD/cGQEuilcZYS4okz8SN2Q6rLCJ8gbCt6fN+rC+6tMGS99LaxQ==}
@@ -5570,6 +5615,10 @@ packages:
   undici@6.29.2:
     resolution: {integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==}
     engines: {node: '>=18.17'}
+
+  undici@7.30.1:
+    resolution: {integrity: sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg==}
+    engines: {node: '>=20.18.1'}
 
   undici@7.30.5:
     resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
@@ -8760,6 +8809,11 @@ snapshots:
 
   graceful-fs@4.2.12: {}
 
+  guarded-fetch@0.3.0:
+    dependencies:
+      ipaddr.js: 2.2.0
+      undici: 7.30.1
+
   has-bigints@1.1.0: {}
 
   has-flag@4.0.0: {}
@@ -8870,6 +8924,8 @@ snapshots:
   ip-address@10.7.7: {}
 
   ipaddr.js@1.9.1: {}
+
+  ipaddr.js@2.2.0: {}
 
   is-alphabetical@2.0.1: {}
 
@@ -10429,6 +10485,8 @@ snapshots:
   undici-types@8.9.0: {}
 
   undici@6.29.2: {}
+
+  undici@7.30.1: {}
 
   undici@7.30.5: {}
 
