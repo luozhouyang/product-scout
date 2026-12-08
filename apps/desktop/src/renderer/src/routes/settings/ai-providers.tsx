@@ -24,6 +24,7 @@ import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { AiProviderForm } from '../../features/settings/ai-provider-form';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT, type TranslateFunction } from '../../i18n';
 import { invokeIpc, isIpcClientError } from '../../lib/ipc';
 
 type FormMode = { kind: 'create' } | { kind: 'edit'; providerId: string };
@@ -33,27 +34,26 @@ type TestState =
   | { status: 'ok'; latencyMs?: number }
   | { status: 'error'; message: string };
 
-function kindLabel(kind: AiProviderKind): string {
-  switch (kind) {
-    case 'openai':
-      return 'OpenAI';
-    case 'anthropic':
-      return 'Anthropic';
-    case 'openai_compatible':
-      return 'OpenAI compatible';
-    case 'ollama':
-      return 'Ollama';
-  }
-}
+type Notice =
+  | { kind: 'saved'; name: string }
+  | { kind: 'deleted'; name: string }
+  | { kind: 'delete-error'; message: string };
 
-function describeError(error: unknown): string {
+const KIND_KEYS: Record<AiProviderKind, string> = {
+  openai: 'settingsProviders.kind.openai',
+  anthropic: 'settingsProviders.kind.anthropic',
+  openai_compatible: 'settingsProviders.kind.openaiCompatible',
+  ollama: 'settingsProviders.kind.ollama',
+};
+
+function describeError(error: unknown, fallback: string): string {
   if (isIpcClientError(error)) {
     return error.message === '' ? error.code : error.message;
   }
   if (error instanceof Error && error.message !== '') {
     return error.message;
   }
-  return 'The provider test failed.';
+  return fallback;
 }
 
 /**
@@ -67,12 +67,13 @@ function redactSecrets(message: string): string {
     .replace(/([?&](?:api[_-]?key|key|token)=)[^&\s]+/gi, '$1***');
 }
 
-function testFailureMessage(result: AiTestProviderResult): string {
+function testFailureMessage(result: AiTestProviderResult, t: TranslateFunction): string {
   const error = result.error?.trim() ?? '';
-  return redactSecrets(error === '' ? 'The provider did not return a response.' : error);
+  return redactSecrets(error === '' ? t('settingsProviders.test.noResponse') : error);
 }
 
 function TestResult({ state }: { state: TestState | undefined }) {
+  const t = useT();
   if (state === undefined || state.status === 'running') {
     return null;
   }
@@ -80,14 +81,16 @@ function TestResult({ state }: { state: TestState | undefined }) {
     return (
       <p className="flex items-center gap-2 text-sm text-foreground">
         <CircleCheck aria-hidden="true" className="size-4 text-primary" />
-        {state.latencyMs === undefined ? 'Connected' : `Connected in ${state.latencyMs} ms`}
+        {state.latencyMs === undefined
+          ? t('settingsProviders.test.connected')
+          : t('settingsProviders.test.connectedIn', { latency: state.latencyMs })}
       </p>
     );
   }
   return (
     <Alert variant="destructive">
       <CircleAlert />
-      <AlertTitle>Connection failed</AlertTitle>
+      <AlertTitle>{t('settingsProviders.test.failedTitle')}</AlertTitle>
       <AlertDescription>{state.message}</AlertDescription>
     </Alert>
   );
@@ -96,14 +99,27 @@ function TestResult({ state }: { state: TestState | undefined }) {
 function ProviderCard({
   provider,
   testState,
+  confirmingDelete,
+  deleting,
+  deleteDisabled,
   onEdit,
   onTest,
+  onRequestDelete,
+  onCancelDelete,
+  onConfirmDelete,
 }: {
   provider: AiProvider;
   testState: TestState | undefined;
+  confirmingDelete: boolean;
+  deleting: boolean;
+  deleteDisabled: boolean;
   onEdit: () => void;
   onTest: () => void;
+  onRequestDelete: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
 }) {
+  const t = useT();
   const testing = testState?.status === 'running';
 
   return (
@@ -111,41 +127,93 @@ function ProviderCard({
       <CardHeader>
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle>{provider.name}</CardTitle>
-          <Badge variant="outline">{kindLabel(provider.kind)}</Badge>
+          <Badge variant="outline">{t(KIND_KEYS[provider.kind])}</Badge>
           <Badge variant={provider.enabled ? 'default' : 'secondary'}>
-            {provider.enabled ? 'Enabled' : 'Disabled'}
+            {provider.enabled
+              ? t('settingsProviders.card.enabled')
+              : t('settingsProviders.card.disabled')}
           </Badge>
           <Badge variant={provider.hasApiKey ? 'default' : 'secondary'}>
-            {provider.hasApiKey ? '已配置' : '未配置'}
+            {provider.hasApiKey
+              ? t('settingsProviders.card.keyConfigured')
+              : t('settingsProviders.card.keyMissing')}
           </Badge>
         </div>
         <CardDescription>
-          Model: <code className="font-mono text-xs text-foreground">{provider.model}</code>
+          {t('settingsProviders.card.modelLabel')}{' '}
+          <code className="font-mono text-xs text-foreground">{provider.model}</code>
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          Base URL:{' '}
+          {t('settingsProviders.card.baseUrlLabel')}{' '}
           {provider.baseUrl === undefined ? (
-            'provider default'
+            t('settingsProviders.card.providerDefault')
           ) : (
             <code className="break-all font-mono text-xs text-foreground">{provider.baseUrl}</code>
           )}
         </p>
         <TestResult state={testState} />
+        {confirmingDelete ? (
+          <Alert variant="destructive">
+            <CircleAlert />
+            <AlertTitle>{t('settingsProviders.delete.confirmTitle')}</AlertTitle>
+            <AlertDescription>
+              <p>{t('settingsProviders.delete.confirmDescription', { name: provider.name })}</p>
+              <div className="mt-3 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={deleting}
+                  aria-label={t('settingsProviders.delete.cancelLabel', { name: provider.name })}
+                  onClick={onCancelDelete}
+                >
+                  {t('settingsProviders.delete.cancel')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deleting}
+                  aria-label={t('settingsProviders.delete.confirmLabel', { name: provider.name })}
+                  onClick={onConfirmDelete}
+                >
+                  {deleting
+                    ? t('settingsProviders.delete.deleting')
+                    : t('settingsProviders.delete.confirm')}
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        ) : null}
       </CardContent>
       <CardFooter className="justify-end gap-2">
-        <Button variant="outline" size="sm" aria-label={`Edit ${provider.name}`} onClick={onEdit}>
-          Edit
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={t('settingsProviders.card.editLabel', { name: provider.name })}
+          onClick={onEdit}
+        >
+          {t('settingsProviders.card.edit')}
         </Button>
         <Button
           variant="outline"
           size="sm"
-          aria-label={`Test connection for ${provider.name}`}
+          aria-label={t('settingsProviders.card.testLabel', { name: provider.name })}
           disabled={testing}
           onClick={onTest}
         >
-          {testing ? 'Testing…' : 'Test connection'}
+          {testing ? t('settingsProviders.card.testing') : t('settingsProviders.card.test')}
+        </Button>
+        <Button
+          variant="destructive"
+          size="sm"
+          aria-label={t('settingsProviders.card.deleteLabel', { name: provider.name })}
+          disabled={deleteDisabled || deleting}
+          onClick={onRequestDelete}
+        >
+          {t('settingsProviders.card.delete')}
         </Button>
       </CardFooter>
     </Card>
@@ -153,10 +221,13 @@ function ProviderCard({
 }
 
 export function AiProvidersSettingsPage() {
+  const t = useT();
   const { data, error, isLoading, refetch } = useIpcQuery('ai.listProviders');
   const [formMode, setFormMode] = useState<FormMode | undefined>(undefined);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | undefined>(undefined);
+  const [deletingId, setDeletingId] = useState<string | undefined>(undefined);
   const [testStates, setTestStates] = useState<Record<string, TestState>>({});
   /** Per-provider test run counter; bumping it discards in-flight results. */
   const testSequences = useRef<Record<string, number>>({});
@@ -191,7 +262,7 @@ export function AiProvidersSettingsPage() {
       // The saved configuration invalidates any result from an earlier test.
       clearTestState(saved.id);
       setFormMode(undefined);
-      setNotice(`${saved.name} saved.`);
+      setNotice({ kind: 'saved', name: saved.name });
       try {
         await refetch();
       } catch {
@@ -199,6 +270,29 @@ export function AiProvidersSettingsPage() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDelete = async (provider: AiProvider): Promise<void> => {
+    setDeletingId(provider.id);
+    setNotice(undefined);
+    try {
+      await invokeIpc('ai.deleteProvider', { providerId: provider.id });
+      clearTestState(provider.id);
+      setConfirmDeleteId(undefined);
+      setNotice({ kind: 'deleted', name: provider.name });
+      try {
+        await refetch();
+      } catch {
+        // The provider is already deleted; the query reports list errors itself.
+      }
+    } catch (caught) {
+      setNotice({
+        kind: 'delete-error',
+        message: redactSecrets(describeError(caught, t('settingsProviders.delete.failedFallback'))),
+      });
+    } finally {
+      setDeletingId(undefined);
     }
   };
 
@@ -218,7 +312,7 @@ export function AiProvidersSettingsPage() {
               status: 'ok',
               ...(result.latencyMs === undefined ? {} : { latencyMs: result.latencyMs }),
             }
-          : { status: 'error', message: testFailureMessage(result) },
+          : { status: 'error', message: testFailureMessage(result, t) },
       }));
     } catch (caught) {
       if (testSequences.current[provider.id] !== sequence) {
@@ -226,7 +320,10 @@ export function AiProvidersSettingsPage() {
       }
       setTestStates((previous) => ({
         ...previous,
-        [provider.id]: { status: 'error', message: redactSecrets(describeError(caught)) },
+        [provider.id]: {
+          status: 'error',
+          message: redactSecrets(describeError(caught, t('settingsProviders.test.failedFallback'))),
+        },
       }));
     }
   };
@@ -234,8 +331,8 @@ export function AiProvidersSettingsPage() {
   return (
     <PageShell>
       <PageHeader
-        title="AI Providers"
-        description="Configure the models used for analysis, scoring and report generation. Keys are encrypted locally and never shown in this workspace."
+        title={t('settingsProviders.page.title')}
+        description={t('settingsProviders.page.description')}
         actions={
           <Button
             size="sm"
@@ -245,16 +342,28 @@ export function AiProvidersSettingsPage() {
               setFormMode({ kind: 'create' });
             }}
           >
-            Add provider
+            {t('settingsProviders.page.addProvider')}
           </Button>
         }
       />
 
       {notice === undefined ? null : (
-        <Alert>
-          <CircleCheck />
-          <AlertTitle>Provider saved</AlertTitle>
-          <AlertDescription>{notice}</AlertDescription>
+        <Alert variant={notice.kind === 'delete-error' ? 'destructive' : 'default'}>
+          {notice.kind === 'delete-error' ? <CircleAlert /> : <CircleCheck />}
+          <AlertTitle>
+            {notice.kind === 'saved'
+              ? t('settingsProviders.notice.savedTitle')
+              : notice.kind === 'deleted'
+                ? t('settingsProviders.notice.deletedTitle')
+                : t('settingsProviders.notice.deleteFailedTitle')}
+          </AlertTitle>
+          <AlertDescription>
+            {notice.kind === 'saved'
+              ? t('settingsProviders.notice.saved', { name: notice.name })
+              : notice.kind === 'deleted'
+                ? t('settingsProviders.notice.deleted', { name: notice.name })
+                : notice.message}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -271,7 +380,7 @@ export function AiProvidersSettingsPage() {
       {error !== null && error !== undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>AI providers unavailable</AlertTitle>
+          <AlertTitle>{t('settingsProviders.error.listTitle')}</AlertTitle>
           <AlertDescription>
             <p>{error.message}</p>
             <Button
@@ -282,18 +391,22 @@ export function AiProvidersSettingsPage() {
                 void refetch();
               }}
             >
-              Retry
+              {t('settingsProviders.error.retry')}
             </Button>
           </AlertDescription>
         </Alert>
       ) : null}
 
       {isLoading && data === undefined ? (
-        <Skeleton className="h-40 w-full rounded-xl" />
+        <Skeleton
+          role="status"
+          aria-label={t('settingsProviders.loading.label')}
+          className="h-40 w-full rounded-xl"
+        />
       ) : data !== undefined && providers.length === 0 ? (
         <EmptyState
-          title="No AI providers configured"
-          description="Add a provider to enable analysis, scoring and report generation."
+          title={t('settingsProviders.empty.title')}
+          description={t('settingsProviders.empty.description')}
           action={
             <Button
               size="sm"
@@ -303,7 +416,7 @@ export function AiProvidersSettingsPage() {
                 setFormMode({ kind: 'create' });
               }}
             >
-              Add your first provider
+              {t('settingsProviders.empty.action')}
             </Button>
           }
         />
@@ -314,12 +427,25 @@ export function AiProvidersSettingsPage() {
               key={provider.id}
               provider={provider}
               testState={testStates[provider.id]}
+              confirmingDelete={confirmDeleteId === provider.id}
+              deleting={deletingId === provider.id}
+              deleteDisabled={deletingId !== undefined && deletingId !== provider.id}
               onEdit={() => {
                 setNotice(undefined);
                 setFormMode({ kind: 'edit', providerId: provider.id });
               }}
               onTest={() => {
                 void handleTest(provider);
+              }}
+              onRequestDelete={() => {
+                setNotice(undefined);
+                setConfirmDeleteId(provider.id);
+              }}
+              onCancelDelete={() => {
+                setConfirmDeleteId(undefined);
+              }}
+              onConfirmDelete={() => {
+                void handleDelete(provider);
               }}
             />
           ))}
@@ -328,24 +454,19 @@ export function AiProvidersSettingsPage() {
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Data sharing</CardTitle>
-          <CardDescription>
-            Telemetry preferences for provider requests are not part of this build.
-          </CardDescription>
+          <CardTitle>{t('settingsProviders.data.title')}</CardTitle>
+          <CardDescription>{t('settingsProviders.data.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">
-            Not available yet. The current IPC contract does not expose data-sharing preferences, so
-            these controls are disabled and nothing is stored or sent.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('settingsProviders.data.unavailable')}</p>
           <fieldset disabled className="flex flex-col gap-2 opacity-60">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 rounded border-input" />
-              Share anonymized usage metrics
+              {t('settingsProviders.data.shareUsage')}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 rounded border-input" />
-              Share provider diagnostics with the maintainers
+              {t('settingsProviders.data.shareDiagnostics')}
             </label>
           </fieldset>
         </CardContent>

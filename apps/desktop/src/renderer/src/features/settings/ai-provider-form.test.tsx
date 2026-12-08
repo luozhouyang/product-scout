@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AiProvider, AiProviderUpsert } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { AiProviderForm } from './ai-provider-form';
 
 vi.mock('../../lib/ipc', () => ({
@@ -29,34 +31,65 @@ const DEFAULT_BASE_URL_PROVIDER: AiProvider = {
   hasApiKey: false,
 };
 
+function renderForm(ui: ReactElement, locale: 'zh-CN' | 'en' = 'en') {
+  return render(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
 });
 
 describe('AiProviderForm', () => {
   it('never renders a leaked key and uses a blank password input when editing', () => {
     const leaked = { ...PROVIDER, apiKey: 'sk-leaked-secret-value' } as AiProvider;
 
-    render(<AiProviderForm provider={leaked} onSave={vi.fn()} />);
+    renderForm(<AiProviderForm provider={leaked} onSave={vi.fn()} />);
 
     const keyInput = screen.getByLabelText('API key');
     expect(keyInput).toHaveAttribute('type', 'password');
     expect(keyInput).toHaveValue('');
-    expect(screen.getByText('已配置')).toBeInTheDocument();
+    expect(screen.getByText('Configured')).toBeInTheDocument();
     expect(screen.getByText(/Leave this blank to keep it/)).toBeInTheDocument();
     expect(screen.queryByText(/sk-leaked-secret-value/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('sk-leaked-secret-value');
   });
 
+  it('renders both Chinese and English copy', () => {
+    const zh = renderForm(<AiProviderForm onSave={vi.fn()} />, 'zh-CN');
+
+    expect(screen.getByText('添加 AI 提供商')).toBeInTheDocument();
+    expect(screen.getByLabelText('名称')).toBeInTheDocument();
+    expect(screen.getByLabelText('类型')).toBeInTheDocument();
+    expect(screen.getByLabelText('基础 URL')).toBeInTheDocument();
+    expect(screen.getByLabelText('模型')).toBeInTheDocument();
+    expect(screen.getByLabelText('API 密钥')).toBeInTheDocument();
+    expect(screen.getByLabelText('启用')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存提供商' })).toBeInTheDocument();
+
+    zh.unmount();
+
+    renderForm(<AiProviderForm onSave={vi.fn()} />, 'en');
+
+    expect(screen.getByText('Add an AI provider')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Kind')).toBeInTheDocument();
+    expect(screen.getByLabelText('Base URL')).toBeInTheDocument();
+    expect(screen.getByLabelText('Model')).toBeInTheDocument();
+    expect(screen.getByLabelText('API key')).toBeInTheDocument();
+    expect(screen.getByLabelText('Enabled')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save provider' })).toBeInTheDocument();
+  });
+
   it('explains that a blank base URL uses the provider default when creating', () => {
-    render(<AiProviderForm onSave={vi.fn()} />);
+    renderForm(<AiProviderForm onSave={vi.fn()} />);
 
     expect(screen.getByText(/Leave blank to use the provider default/)).toBeInTheDocument();
     expect(screen.queryByText(/cannot be cleared from this form/)).not.toBeInTheDocument();
   });
 
   it('shows the current base URL when editing and warns that blank keeps it', () => {
-    render(<AiProviderForm provider={PROVIDER} onSave={vi.fn()} />);
+    renderForm(<AiProviderForm provider={PROVIDER} onSave={vi.fn()} />);
 
     expect(screen.getByText(/Current base URL:/)).toBeInTheDocument();
     expect(screen.getByText('https://api.openai.com/v1')).toBeInTheDocument();
@@ -66,7 +99,7 @@ describe('AiProviderForm', () => {
   });
 
   it('explains that blank keeps the provider default when editing without a base URL', () => {
-    render(<AiProviderForm provider={DEFAULT_BASE_URL_PROVIDER} onSave={vi.fn()} />);
+    renderForm(<AiProviderForm provider={DEFAULT_BASE_URL_PROVIDER} onSave={vi.fn()} />);
 
     expect(screen.getByText(/No custom base URL is saved/)).toBeInTheDocument();
     expect(screen.getByText(/leave blank to use the provider default/i)).toBeInTheDocument();
@@ -76,7 +109,7 @@ describe('AiProviderForm', () => {
   it('omits a cleared base URL when editing so the stored URL is preserved', async () => {
     const onSave = vi.fn<(input: AiProviderUpsert) => Promise<void>>().mockResolvedValue(undefined);
 
-    render(<AiProviderForm provider={PROVIDER} onSave={onSave} />);
+    renderForm(<AiProviderForm provider={PROVIDER} onSave={onSave} />);
 
     await userEvent.clear(screen.getByLabelText('Base URL'));
     await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
@@ -88,7 +121,7 @@ describe('AiProviderForm', () => {
   it('creates a provider, trims fields and clears the key after saving', async () => {
     const onSave = vi.fn<(input: AiProviderUpsert) => Promise<void>>().mockResolvedValue(undefined);
 
-    render(<AiProviderForm onSave={onSave} />);
+    renderForm(<AiProviderForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), '  OpenAI production  ');
     await userEvent.selectOptions(screen.getByLabelText('Kind'), 'anthropic');
@@ -112,7 +145,7 @@ describe('AiProviderForm', () => {
   it('omits a blank key when editing so the stored secret is preserved', async () => {
     const onSave = vi.fn<(input: AiProviderUpsert) => Promise<void>>().mockResolvedValue(undefined);
 
-    render(<AiProviderForm provider={PROVIDER} onSave={onSave} />);
+    renderForm(<AiProviderForm provider={PROVIDER} onSave={onSave} />);
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
@@ -135,11 +168,22 @@ describe('AiProviderForm', () => {
   it('validates required fields before invoking save', async () => {
     const onSave = vi.fn();
 
-    render(<AiProviderForm onSave={onSave} />);
+    renderForm(<AiProviderForm onSave={onSave} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
 
     expect(await screen.findByText('Name is required.')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('translates validation feedback', async () => {
+    const onSave = vi.fn();
+
+    renderForm(<AiProviderForm onSave={onSave} />, 'zh-CN');
+
+    await userEvent.click(screen.getByRole('button', { name: '保存提供商' }));
+
+    expect(await screen.findByText('名称为必填项。')).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
 
@@ -148,7 +192,7 @@ describe('AiProviderForm', () => {
       .fn<(input: AiProviderUpsert) => Promise<void>>()
       .mockRejectedValue({ code: 'INVALID_INPUT', message: 'Invalid AI provider settings' });
 
-    render(<AiProviderForm onSave={onSave} />);
+    renderForm(<AiProviderForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), 'OpenAI');
     await userEvent.type(screen.getByLabelText('Model'), 'gpt-4o-mini');
@@ -156,6 +200,7 @@ describe('AiProviderForm', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save provider' }));
 
     expect(await screen.findByText('Invalid AI provider settings')).toBeInTheDocument();
+    expect(screen.getByText('Could not save provider')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('OpenAI');
     expect(screen.getByLabelText('API key')).toHaveAttribute('type', 'password');
     expect(screen.getByLabelText('API key')).toHaveValue('sk-retry-secret');

@@ -15,23 +15,24 @@ import type { AiProvider, AiProviderKind, AiProviderUpsert } from '@product-inte
 import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { useT } from '../../i18n';
 import { isIpcClientError } from '../../lib/ipc';
 
-const KIND_OPTIONS: readonly { value: AiProviderKind; label: string }[] = [
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai_compatible', label: 'OpenAI compatible' },
-  { value: 'ollama', label: 'Ollama' },
+const KIND_OPTIONS: readonly { value: AiProviderKind; labelKey: string }[] = [
+  { value: 'openai', labelKey: 'settingsProviders.kind.openai' },
+  { value: 'anthropic', labelKey: 'settingsProviders.kind.anthropic' },
+  { value: 'openai_compatible', labelKey: 'settingsProviders.kind.openaiCompatible' },
+  { value: 'ollama', labelKey: 'settingsProviders.kind.ollama' },
 ];
 
-function describeError(error: unknown): string {
+function describeError(error: unknown, fallback: string): string {
   if (isIpcClientError(error)) {
     return error.message === '' ? error.code : error.message;
   }
   if (error instanceof Error && error.message !== '') {
     return error.message;
   }
-  return 'Saving the provider failed.';
+  return fallback;
 }
 
 function isValidBaseUrl(value: string): boolean {
@@ -65,6 +66,7 @@ export function AiProviderForm({
   onSave,
   onCancel,
 }: AiProviderFormProps) {
+  const t = useT();
   const [name, setName] = useState(provider?.name ?? '');
   const [kind, setKind] = useState<AiProviderKind>(provider?.kind ?? 'openai');
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '');
@@ -82,15 +84,15 @@ export function AiProviderForm({
     const trimmedBaseUrl = baseUrl.trim();
 
     if (trimmedName === '') {
-      setFormError('Name is required.');
+      setFormError(t('settingsProviders.form.nameRequired'));
       return;
     }
     if (trimmedModel === '') {
-      setFormError('Model is required.');
+      setFormError(t('settingsProviders.form.modelRequired'));
       return;
     }
     if (trimmedBaseUrl !== '' && !isValidBaseUrl(trimmedBaseUrl)) {
-      setFormError('Base URL must be a valid http(s) URL.');
+      setFormError(t('settingsProviders.form.baseUrlInvalid'));
       return;
     }
 
@@ -110,7 +112,7 @@ export function AiProviderForm({
       // Never keep the secret in renderer state once it is persisted.
       setApiKey('');
     } catch (error) {
-      setFormError(describeError(error));
+      setFormError(describeError(error, t('settingsProviders.form.saveFailed')));
     }
   };
 
@@ -118,23 +120,25 @@ export function AiProviderForm({
     <Card size="sm">
       <CardHeader>
         <CardTitle>
-          {provider === undefined ? 'Add an AI provider' : `Edit ${provider.name}`}
+          {provider === undefined
+            ? t('settingsProviders.form.createTitle')
+            : t('settingsProviders.form.editTitle', { name: provider.name })}
         </CardTitle>
         <CardDescription>
           {provider === undefined
-            ? 'Connect a model provider. Settings stay on this machine.'
-            : 'Update the connection settings. The stored API key is never displayed.'}
+            ? t('settingsProviders.form.createDescription')
+            : t('settingsProviders.form.editDescription')}
         </CardDescription>
       </CardHeader>
       <form onSubmit={(event) => void handleSubmit(event)}>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ai-provider-name">Name</Label>
+              <Label htmlFor="ai-provider-name">{t('settingsProviders.form.name')}</Label>
               <Input
                 id="ai-provider-name"
                 value={name}
-                placeholder="e.g. OpenAI production"
+                placeholder={t('settingsProviders.form.namePlaceholder')}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) => setName(event.target.value)}
@@ -142,7 +146,7 @@ export function AiProviderForm({
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ai-provider-kind">Kind</Label>
+              <Label htmlFor="ai-provider-kind">{t('settingsProviders.form.kind')}</Label>
               <select
                 id="ai-provider-kind"
                 value={kind}
@@ -151,46 +155,45 @@ export function AiProviderForm({
               >
                 {KIND_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {t(option.labelKey)}
                   </option>
                 ))}
               </select>
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ai-provider-base-url">Base URL</Label>
+              <Label htmlFor="ai-provider-base-url">{t('settingsProviders.form.baseUrl')}</Label>
               <Input
                 id="ai-provider-base-url"
                 value={baseUrl}
-                placeholder="Optional, e.g. https://api.openai.com/v1"
+                placeholder={t('settingsProviders.form.baseUrlPlaceholder')}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) => setBaseUrl(event.target.value)}
               />
               <p className="text-xs text-muted-foreground">
                 {provider === undefined ? (
-                  'Required for OpenAI-compatible endpoints. Leave blank to use the provider default.'
+                  t('settingsProviders.form.baseUrlHintCreate')
                 ) : provider.baseUrl === undefined || provider.baseUrl === '' ? (
-                  'No custom base URL is saved; leave blank to use the provider default. Enter a URL to override it.'
+                  t('settingsProviders.form.baseUrlHintNoSaved')
                 ) : (
                   <>
-                    Current base URL:{' '}
+                    {t('settingsProviders.form.baseUrlCurrentPrefix')}{' '}
                     <code className="break-all font-mono text-[0.7rem] text-foreground">
                       {provider.baseUrl}
                     </code>
-                    . Leave blank to keep it — the stored URL cannot be cleared from this form;
-                    enter a new URL to replace it.
+                    {t('settingsProviders.form.baseUrlCurrentSuffix')}
                   </>
                 )}
               </p>
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ai-provider-model">Model</Label>
+              <Label htmlFor="ai-provider-model">{t('settingsProviders.form.model')}</Label>
               <Input
                 id="ai-provider-model"
                 value={model}
-                placeholder="e.g. gpt-4o-mini"
+                placeholder={t('settingsProviders.form.modelPlaceholder')}
                 autoComplete="off"
                 spellCheck={false}
                 className="font-mono"
@@ -201,10 +204,12 @@ export function AiProviderForm({
 
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Label htmlFor="ai-provider-api-key">API key</Label>
+              <Label htmlFor="ai-provider-api-key">{t('settingsProviders.form.apiKey')}</Label>
               {provider === undefined ? null : (
                 <Badge variant={provider.hasApiKey ? 'default' : 'secondary'}>
-                  {provider.hasApiKey ? '已配置' : '未配置'}
+                  {provider.hasApiKey
+                    ? t('settingsProviders.card.keyConfigured')
+                    : t('settingsProviders.card.keyMissing')}
                 </Badge>
               )}
             </div>
@@ -214,8 +219,8 @@ export function AiProviderForm({
               value={apiKey}
               placeholder={
                 provider !== undefined && provider.hasApiKey
-                  ? 'Leave blank to keep the stored key'
-                  : 'Optional for local providers'
+                  ? t('settingsProviders.form.keyPlaceholderKeep')
+                  : t('settingsProviders.form.keyPlaceholderOptional')
               }
               autoComplete="new-password"
               spellCheck={false}
@@ -223,8 +228,8 @@ export function AiProviderForm({
             />
             <p className="text-xs text-muted-foreground">
               {provider !== undefined && provider.hasApiKey
-                ? 'A key is already stored. Leave this blank to keep it; typing a new key replaces it.'
-                : 'The key is encrypted and stored locally. It is never shown again after saving.'}
+                ? t('settingsProviders.form.keyHintKeep')
+                : t('settingsProviders.form.keyHintNew')}
             </p>
           </div>
 
@@ -239,13 +244,13 @@ export function AiProviderForm({
               className="size-4 rounded border-input accent-primary"
               onChange={(event) => setEnabled(event.target.checked)}
             />
-            Enabled
+            {t('settingsProviders.form.enabled')}
           </label>
 
           {formError === undefined ? null : (
             <Alert variant="destructive">
               <CircleAlert />
-              <AlertTitle>Could not save provider</AlertTitle>
+              <AlertTitle>{t('settingsProviders.form.errorTitle')}</AlertTitle>
               <AlertDescription>{formError}</AlertDescription>
             </Alert>
           )}
@@ -259,11 +264,11 @@ export function AiProviderForm({
               disabled={submitting}
               onClick={onCancel}
             >
-              Cancel
+              {t('settingsProviders.form.cancel')}
             </Button>
           )}
           <Button type="submit" size="sm" disabled={submitting}>
-            {submitting ? 'Saving…' : 'Save provider'}
+            {submitting ? t('settingsProviders.form.saving') : t('settingsProviders.form.save')}
           </Button>
         </CardFooter>
       </form>
