@@ -34,3 +34,4 @@ export {
   wasToolNameTruncated,
   type ToolNameMapping,
 } from './naming.ts';
+export { RateLimiter, type RateLimiterOptions } from './ratelimit.ts';

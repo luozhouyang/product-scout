@@ -8,6 +8,13 @@ import {
   OpportunitySchema,
   OpportunityScoreSchema,
 } from '../domain/opportunity.ts';
+import {
+  McpImportResultSchema,
+  McpServerSummarySchema,
+  McpServerUpsertSchema,
+  McpTestResultSchema,
+  McpToolSchema,
+} from '../domain/mcp.ts';
 import { DataSourceSchema, PlatformSchema } from '../domain/platform.ts';
 import {
   ProfitCalculationInputSchema,
@@ -484,11 +491,20 @@ export const AiChatResultSchema = z.object({
 export type AiChatResult = z.infer<typeof AiChatResultSchema>;
 
 export const SkillSchema = z.object({
+  /** Stable id used by `skills.setEnabled`; `<source>:<root>:<name>`. */
+  id: z.string().min(1).optional(),
   name: z.string().min(1),
   description: z.string().min(1),
-  version: z.string().min(1),
-  tools: z.array(z.string().min(1)),
+  /** Optional in the Agent Skills spec; the loader fills a default. */
+  version: z.string().min(1).default('1'),
+  tools: z.array(z.string().min(1)).default([]),
   content: z.string().optional(),
+  source: z.enum(['builtin', 'global']).default('builtin'),
+  enabled: z.boolean().default(true),
+  path: z.string().optional(),
+  warnings: z.array(z.string()).default([]),
+  shadowedBy: z.string().optional(),
+  editable: z.literal(false).default(false),
 });
 
 export type Skill = z.infer<typeof SkillSchema>;
@@ -515,6 +531,10 @@ export const AgentChatStartInputSchema = z.object({
   messages: z.array(AgentChatMessageSchema).min(1),
   trigger: z.enum(['submit-message', 'regenerate-message']),
   messageId: IdSchema.optional(),
+  /** Force-enable these skills for this run (by name). */
+  skillNames: z.array(z.string().min(1)).optional(),
+  /** Force-disable these skills for this run (by name). */
+  disabledSkillNames: z.array(z.string().min(1)).optional(),
 });
 
 export type AgentChatStartInput = z.infer<typeof AgentChatStartInputSchema>;
@@ -683,6 +703,29 @@ export const IpcMap = {
   'ai.testProvider': { input: AiTestProviderInputSchema, output: AiTestProviderResultSchema },
   'ai.chat': { input: AiChatInputSchema, output: AiChatResultSchema },
   'skills.list': { input: z.undefined(), output: z.array(SkillSchema) },
+  'skills.refresh': { input: z.undefined(), output: z.array(SkillSchema) },
+  'skills.get': { input: z.object({ id: z.string().min(1) }), output: SkillSchema },
+  'skills.setEnabled': {
+    input: z.object({ id: z.string().min(1), enabled: z.boolean() }),
+    output: z.undefined(),
+  },
+  'mcp.listServers': { input: z.undefined(), output: z.array(McpServerSummarySchema) },
+  'mcp.saveServer': { input: McpServerUpsertSchema, output: McpServerSummarySchema },
+  'mcp.deleteServer': {
+    input: z.object({ id: IdSchema }),
+    output: z.object({ deleted: z.boolean() }),
+  },
+  'mcp.importServers': {
+    input: z.object({ document: z.unknown() }),
+    output: McpImportResultSchema,
+  },
+  'mcp.exportServers': { input: z.undefined(), output: z.unknown() },
+  'mcp.testServer': { input: z.object({ id: IdSchema }), output: McpTestResultSchema },
+  'mcp.listTools': { input: z.undefined(), output: z.array(McpToolSchema) },
+  'mcp.setToolExposed': {
+    input: z.object({ serverId: IdSchema, toolName: z.string().min(1), exposed: z.boolean() }),
+    output: z.undefined(),
+  },
   'agent.chat.start': {
     input: AgentChatStartInputSchema,
     output: z.object({ runId: IdSchema }),
