@@ -143,31 +143,49 @@ export async function buildExternalTools(
       }
       await limiter.acquire(server.id);
 
-      // `toolTimeoutMs` bounds ONE call (spec §5.3). The AI SDK aborts the
-      // whole stream, so a hung paid endpoint also cannot stall the run.
+      // `toolTimeoutMs` bounds ONE call (spec §5.3). On timeout we abort the
+      // underlying request through a derived signal: rejecting the race alone
+      // would leave a paid call running after the run already reported a
+      // failure, burning quota and a socket.
       const timeoutMs = server.toolTimeoutMs;
+      const controller = timeoutMs > 0 ? new AbortController() : undefined;
+      const forwardAbort = (): void => controller?.abort();
+      const outerSignal = executeOptions.abortSignal;
+      outerSignal?.addEventListener('abort', forwardAbort, { once: true });
+
+      const run = (): Promise<unknown> =>
+        Promise.resolve(
+          source.execute?.(
+            input as never,
+            {
+              ...executeOptions,
+              ...(controller === undefined ? {} : { abortSignal: controller.signal }),
+            } as never,
+          ),
+        );
+
       try {
-        if (timeoutMs > 0) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new TimeoutError(`tool call timed out after ${timeoutMs}ms`)),
-              timeoutMs,
-            );
-            timer.unref?.();
-          });
-          try {
-            return await Promise.race([
-              Promise.resolve(source.execute?.(input as never, executeOptions as never)),
-              timeout,
-            ]);
-          } finally {
-            if (timer !== undefined) clearTimeout(timer);
-          }
+        if (timeoutMs <= 0) {
+          return await run();
         }
-        return await source.execute?.(input as never, executeOptions as never);
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller?.abort();
+            reject(new TimeoutError(`tool call timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref?.();
+        });
+        try {
+          return await Promise.race([run(), timeout]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
       } catch (error) {
         throw toMcpAppError(error, { serverId: server.id, tool: entry.originalName });
+      } finally {
+        outerSignal?.removeEventListener('abort', forwardAbort);
       }
     };
 

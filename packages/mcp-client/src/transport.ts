@@ -101,10 +101,39 @@ export async function closeSharedGuardedFetch(): Promise<void> {
  * the SSRF/DNS check at save time so a private-address endpoint is rejected
  * when the user adds it, not only when the first connect fails.
  *
- * @throws GuardedFetchError when the endpoint is unreachable or unsafe.
+ * A DNS resolution failure is *not* a rejection: it only means the address is
+ * unknown right now (offline, captive portal, typo), and refusing the save
+ * would strand a user who is offline at configuration time. The address is
+ * re-checked on every connect, so nothing unsafe can slip through later.
+ *
+ * @returns `'safe'` when the host is provably safe, `'unverified'` when DNS
+ *   could not answer (the caller may warn but should still save).
+ * @throws GuardedFetchError when the endpoint is provably unsafe.
  */
-export async function assertMcpUrlIsSafe(url: string): Promise<void> {
-  await assertUrlIsSafeToFetch(url, { httpsOnly: true });
+export async function assertMcpUrlIsSafe(url: string): Promise<'safe' | 'unverified'> {
+  let subReason: string | undefined;
+  try {
+    await assertUrlIsSafeToFetch(url, {
+      httpsOnly: true,
+      onUrlBlocked: (event) => {
+        subReason = event.subReason;
+      },
+    });
+    return 'safe';
+  } catch (error) {
+    if (isDnsResolutionFailure(subReason)) {
+      return 'unverified';
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether a blocked-URL reason means "we could not look it up" rather than
+ * "this address is unsafe". Only the former may be tolerated.
+ */
+export function isDnsResolutionFailure(subReason: string | undefined): boolean {
+  return subReason === 'dns_resolution_failed';
 }
 
 export interface AiSdkMcpClientInput {
@@ -121,7 +150,9 @@ export interface AiSdkMcpClientInput {
  */
 export async function createAiSdkMcpClient(input: AiSdkMcpClientInput): Promise<McpClientHandle> {
   // Re-checked per connect (not only at save): a hand-edited config file must
-  // not be able to point the transport at an unsafe host.
+  // not be able to point the transport at an unsafe host. An `unverified`
+  // result is allowed through — `guarded-fetch` re-validates the resolved IP
+  // at connect time, which is the check that actually matters.
   await assertMcpUrlIsSafe(input.config.url);
 
   const client = await createMCPClient({

@@ -215,6 +215,8 @@ async function bootstrap(): Promise<void> {
   });
   const skillCatalog = new SkillCatalog({ settings: skillSettings });
   const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
+  /** `serverId\u0000requestsPerMinute` -> limiter, shared across runs. */
+  const externalRateLimiters = new Map<string, RateLimiter>();
   shutdownMcp = () => {
     void mcpManager.closeAll().catch(() => undefined);
     void closeSharedGuardedFetch().catch(() => undefined);
@@ -266,13 +268,22 @@ async function bootstrap(): Promise<void> {
       // invalidated server, bounded by its own connectTimeoutMs.
       await mcpManager.connectAll(servers, await readAllMcpSecrets());
 
-      // One bucket per server, sized by that server's own `requestsPerMinute`.
-      // Rebuilt per run so a settings change applies without a restart.
+      // One bucket per (server, rate) that outlives a single run: the limiter
+      // only bounds a run if its tokens are shared, and `requestsPerMinute` is
+      // a wall-clock rate, not a per-run quota. A changed rate gets a new
+      // bucket on the next run without a restart.
       const external = await buildExternalTools({
         servers,
         manager: mcpManager,
-        rateLimiterFor: (server) =>
-          new RateLimiter({ requestsPerMinute: server.requestsPerMinute }),
+        rateLimiterFor: (server) => {
+          const key = `${server.id}\u0000${server.requestsPerMinute}`;
+          let limiter = externalRateLimiters.get(key);
+          if (limiter === undefined) {
+            limiter = new RateLimiter({ requestsPerMinute: server.requestsPerMinute });
+            externalRateLimiters.set(key, limiter);
+          }
+          return limiter;
+        },
       });
 
       // The startup preload races the first chat turn. Scanning is cheap and
@@ -309,13 +320,12 @@ async function bootstrap(): Promise<void> {
       return createResearchAgent({
         model,
         // `researchTools` are already fenced by `guardToolSet`; fence only the
-        // added tools, or their output would be JSON-escaped twice.
+        // added tools, or their output would be JSON-escaped twice. Skill bodies
+        // are user-installed (§6.5), so `load_skill` is not untrusted output.
         tools: {
           ...researchTools,
-          ...guardToolSet({
-            ...external.tools,
-            load_skill: createLoadSkillTool({ skills }),
-          }),
+          ...guardToolSet(external.tools),
+          load_skill: createLoadSkillTool({ skills }),
         },
         instructions,
         toolApproval: { ...toolApproval, ...external.approval },

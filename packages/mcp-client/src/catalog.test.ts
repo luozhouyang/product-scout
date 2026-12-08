@@ -317,4 +317,49 @@ describe('buildExternalTools', () => {
 
     await expect(execute({}, EXECUTE_OPTIONS)).rejects.toMatchObject({ code: 'MCP_TIMEOUT' });
   });
+  it('aborts the underlying call when toolTimeoutMs elapses', async () => {
+    let aborted = false;
+    const manager = new McpConnectionManager({
+      createClient: async () =>
+        ({
+          listTools: async () => ({
+            tools: [
+              {
+                name: 'slow_tool',
+                description: 'slow',
+                inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+              },
+            ],
+          }),
+          tools: async () => ({
+            slow_tool: tool({
+              description: 'slow',
+              inputSchema: z.object({}),
+              execute: async (_input: unknown, options: { abortSignal?: AbortSignal }) => {
+                options.abortSignal?.addEventListener('abort', () => {
+                  aborted = true;
+                });
+                return new Promise((resolve) => setTimeout(resolve, 5_000));
+              },
+            }),
+          }),
+          callTool: vi.fn(),
+          close: async () => undefined,
+        }) as McpClientHandle,
+    });
+    const config = server({ maxExposedTools: 1, toolTimeoutMs: 10 });
+    await manager.connectAll([config], {});
+
+    const result = await buildExternalTools({
+      servers: [config],
+      manager,
+      rateLimiterFor: () => new RateLimiter({ requestsPerMinute: 0 }),
+    });
+    const execute = result.tools['mcp__ss__slow_tool']?.execute;
+    if (execute === undefined) throw new Error('tool missing');
+
+    await expect(execute({}, EXECUTE_OPTIONS)).rejects.toMatchObject({ code: 'MCP_TIMEOUT' });
+    // The participant is signalled, so the paid request does not outlive the run.
+    expect(aborted).toBe(true);
+  });
 });

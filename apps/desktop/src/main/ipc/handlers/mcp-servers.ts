@@ -82,7 +82,7 @@ export interface McpServersIpcDependencies {
    * Save-time SSRF pre-flight (spec §5.8). Defaults to the real
    * `assertMcpUrlIsSafe`; inject a no-op in tests so they never hit DNS.
    */
-  assertUrlSafe?: ((url: string) => Promise<void>) | undefined;
+  assertUrlSafe?: ((url: string) => Promise<'safe' | 'unverified'>) | undefined;
 }
 
 export interface McpServersIpcHandlers {
@@ -178,14 +178,17 @@ export function createMcpServersIpcHandlers(
   /**
    * Pre-flight SSRF check for a configured endpoint (spec §5.8).
    *
-   * Rejects a private/loopback/unresolvable host at save time with an opaque
-   * message, instead of letting the first connect fail much later. A DNS lookup
-   * failure is reported as such: `guarded-fetch` cannot distinguish "offline"
-   * from "blocked", and refusing the save would strand an offline user.
+   * Rejects a private/loopback/credential-bearing host at save time with an
+   * opaque message, instead of letting the first connect fail much later. A DNS
+   * lookup failure is NOT a rejection: refusing the save would strand a user
+   * who is offline while configuring, and `guarded-fetch` re-validates the
+   * resolved address on every connect.
+   *
+   * @returns `'unverified'` when DNS could not answer, so the caller can warn.
    */
-  async function assertEndpointSafe(url: string): Promise<void> {
+  async function assertEndpointSafe(url: string): Promise<'safe' | 'unverified'> {
     try {
-      await assertUrlSafe(url);
+      return await assertUrlSafe(url);
     } catch (error) {
       const code = (error as { code?: unknown }).code;
       throw new AppError(

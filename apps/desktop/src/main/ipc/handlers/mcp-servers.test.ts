@@ -78,7 +78,7 @@ function createConnection(
 
 function setup(
   catalog: Array<{ serverId: string; toolNames: string[] }> = [],
-  assertUrlSafe: (url: string) => Promise<void> = async () => undefined,
+  assertUrlSafe: (url: string) => Promise<'safe' | 'unverified'> = async () => 'safe',
 ): {
   handlers: ReturnType<typeof createMcpServersIpcHandlers>;
   settings: ReturnType<typeof createMemorySettings>;
@@ -310,6 +310,7 @@ describe('mcp IPC handlers', () => {
       if (url.includes('internal')) {
         throw Object.assign(new Error('blocked'), { code: 'hostname_unsafe' });
       }
+      return 'safe';
     });
 
     await expect(
@@ -325,5 +326,17 @@ describe('mcp IPC handlers', () => {
 
     // Nothing was persisted for the rejected server.
     expect(settings.rows.size).toBe(0);
+  });
+  it('saves a server whose host cannot be resolved yet (offline)', async () => {
+    const { handlers, settings } = setup([], async () => 'unverified');
+
+    const saved = await handlers.saveServer({
+      name: 'Offline',
+      transport: 'http',
+      url: 'https://mcp.example.com/mcp',
+    });
+
+    expect(saved.id).toBe('generated-id');
+    expect(settings.rows.size).toBe(1);
   });
 });
