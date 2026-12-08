@@ -4,6 +4,7 @@ import type {
   CustomerAnalysisSegment,
   IpcInput,
   IpcOutput,
+  Keyword,
   Market,
   MarketOverview,
   TrendObservation,
@@ -87,6 +88,7 @@ export interface MarketReviewSource {
 /** The narrow keyword/trend surface the market panels need. */
 export interface MarketKeywordSource {
   countKeywords: (marketId?: string) => number;
+  listKeywords: (marketId?: string) => Keyword[];
   listTrends: (query: {
     keywordIds?: readonly string[] | undefined;
     limit?: number | undefined;
@@ -106,13 +108,12 @@ const CUSTOMER_REVIEW_LIMIT = 500;
 const LOCAL_CORPUS_WARNING =
   'Listing and seller counts come from listings persisted in the local database, not platform-wide totals.';
 
-function resolveMarket(marketId: string): Market {
+/** Resolves against the documented country/currency map; `undefined` when unknown. */
+function tryResolveMarket(marketId: string): Market | undefined {
   const key = marketId.trim().toUpperCase();
   const definition = MARKET_DEFINITIONS[key];
   if (definition === undefined) {
-    throw new AppError('INVALID_INPUT', `unsupported market: ${marketId}`, {
-      context: { reason: 'unsupported_market', marketId },
-    });
+    return undefined;
   }
   return {
     id: key,
@@ -121,6 +122,16 @@ function resolveMarket(marketId: string): Market {
     currency: definition.currency,
     ...(definition.language === undefined ? {} : { language: definition.language }),
   };
+}
+
+function resolveMarket(marketId: string): Market {
+  const market = tryResolveMarket(marketId);
+  if (market === undefined) {
+    throw new AppError('INVALID_INPUT', `unsupported market: ${marketId}`, {
+      context: { reason: 'unsupported_market', marketId },
+    });
+  }
+  return market;
 }
 
 function usablePrice(listing: MarketListing): number | undefined {
@@ -216,6 +227,22 @@ function countMarketKeywords(source: MarketKeywordSource | undefined, market: Ma
   return source.countKeywords(market.countryCode);
 }
 
+/**
+ * Keywords tagged with the resolved market. The ISO country code is tried as
+ * a fallback so the `UK` alias still finds keywords tagged `GB`, mirroring the
+ * overview's keyword count.
+ */
+function listMarketKeywords(source: MarketKeywordSource | undefined, market: Market): Keyword[] {
+  if (source === undefined) {
+    return [];
+  }
+  const byId = source.listKeywords(market.id);
+  if (byId.length > 0 || market.countryCode === market.id) {
+    return byId;
+  }
+  return source.listKeywords(market.countryCode);
+}
+
 function uniqueStrings(values: readonly string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -303,13 +330,40 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       return overview;
     },
     'market.getTrends': async (input) => {
-      // Trend points are persisted observations. Without a keyword repository
-      // the honest answer is an empty panel; values are never defaulted.
-      if (dependencies.keywords === undefined) {
+      // Trend points are persisted observations scoped to the selected
+      // market's tagged keywords. Without a keyword repository, without
+      // keywords tagged for the market, or with an unknown market, the honest
+      // answer is an empty panel: values are never defaulted and another
+      // market's observations are never substituted.
+      const source = dependencies.keywords;
+      if (source === undefined) {
         return [];
       }
-      return dependencies.keywords.listTrends({
-        ...(input.keywordIds === undefined ? {} : { keywordIds: input.keywordIds }),
+      const market = tryResolveMarket(input.marketId);
+      if (market === undefined) {
+        return [];
+      }
+
+      const marketKeywordIds = uniqueStrings(
+        listMarketKeywords(source, market).map((keyword) => keyword.id),
+      );
+      // An explicit filter may only narrow the market's own keywords; ids from
+      // another market are ignored, and an empty intersection falls back to the
+      // market's full keyword set.
+      let keywordIds = marketKeywordIds;
+      if (input.keywordIds !== undefined) {
+        const allowed = new Set(marketKeywordIds);
+        const requested = uniqueStrings(input.keywordIds).filter((id) => allowed.has(id));
+        if (requested.length > 0) {
+          keywordIds = requested;
+        }
+      }
+      if (keywordIds.length === 0) {
+        return [];
+      }
+
+      return source.listTrends({
+        keywordIds,
         ...(input.limit === undefined ? {} : { limit: input.limit }),
       });
     },

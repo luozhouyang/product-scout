@@ -54,6 +54,7 @@ export const SEED_DESKTOP_IDS = {
   quote: 'quote-e2e',
   scenario: 'scenario-e2e',
   keyword: 'keyword-e2e',
+  keywordDe: 'keyword-e2e-de',
   listing: 'listing-e2e',
   review: 'review-e2e',
   supportingReview: 'review-e2e-supporting',
@@ -70,6 +71,7 @@ export interface SeedDesktopIds {
   quote: string;
   scenario: string;
   keyword: string;
+  keywordDe: string;
   listing: string;
   provider: string;
   session: string;
@@ -188,6 +190,19 @@ function deleteOwnedRows(handle: DatabaseHandle): void {
       handle.sqlite
         .prepare(`DELETE FROM reviews WHERE id IN (?, ?)`)
         .run(ids.review, ids.supportingReview);
+      continue;
+    }
+    if (table === 'keyword_observations' || table === 'trend_observations') {
+      // Two markets are seeded, each with its own keyword and trend points.
+      handle.sqlite
+        .prepare(`DELETE FROM ${table} WHERE ${column} IN (?, ?)`)
+        .run(ids.keyword, ids.keywordDe);
+      continue;
+    }
+    if (table === 'keywords') {
+      handle.sqlite
+        .prepare(`DELETE FROM keywords WHERE id IN (?, ?)`)
+        .run(ids.keyword, ids.keywordDe);
       continue;
     }
     handle.sqlite.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(values[table]);
@@ -449,6 +464,36 @@ function seedDatabase(handle: DatabaseHandle, reportPath: string): void {
       );
     }
 
+    // A second market keeps cross-market trend leakage detectable: the German
+    // keyword carries two observations at different periods and values, so the
+    // Trend page must show 4 observations for US and 2 for DE, never both.
+    handle.sqlite
+      .prepare(
+        `INSERT OR REPLACE INTO keywords
+           (id, term, normalized_term, market_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        SEED_DESKTOP_IDS.keywordDe,
+        'botanische wandkunst',
+        'botanische wandkunst',
+        'DE',
+        SEED_NOW,
+      );
+    for (const [index, daysAgo] of [25, 5].entries()) {
+      const observedAt = fixedDaysAgo(daysAgo);
+      trendObservation.run(
+        `trend-observation-e2e-de-${index}`,
+        SEED_DESKTOP_IDS.keywordDe,
+        observedAt,
+        observedAt,
+        91 + index * 4,
+        'e2e-fixture-de',
+        SEED_DESKTOP_IDS.evidence,
+        SEED_NOW,
+      );
+    }
+
     // Two grounded reviews are required for `extractReviewThemes` (minCount 2)
     // to report the "thin material" theme in customer analysis.
     const review = handle.sqlite.prepare(
@@ -604,6 +649,7 @@ export async function seedDesktopUserData(userDataDir: string): Promise<SeedDesk
       quote: SEED_DESKTOP_IDS.quote,
       scenario: SEED_DESKTOP_IDS.scenario,
       keyword: SEED_DESKTOP_IDS.keyword,
+      keywordDe: SEED_DESKTOP_IDS.keywordDe,
       listing: SEED_DESKTOP_IDS.listing,
       provider: SEED_DESKTOP_IDS.provider,
       session: SEED_DESKTOP_IDS.session,

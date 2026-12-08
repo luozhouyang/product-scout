@@ -138,6 +138,27 @@ describe('seedDesktopUserData', () => {
         .get(seed.ids.keyword),
     ).toEqual({ count: 4 });
 
+    // The second market keeps cross-market leakage detectable: its keyword is
+    // tagged DE and its two trend points are distinct from the US series.
+    expect(
+      handle.sqlite
+        .prepare('SELECT term, market_id FROM keywords WHERE id = ?')
+        .get(seed.ids.keywordDe),
+    ).toEqual({ term: 'botanische wandkunst', market_id: 'DE' });
+    expect(
+      handle.sqlite
+        .prepare(
+          'SELECT COUNT(*) AS count FROM trend_observations WHERE keyword_id = ?',
+        )
+        .get(seed.ids.keywordDe),
+    ).toEqual({ count: 2 });
+    expect(
+      handle.sqlite.prepare('SELECT COUNT(*) AS count FROM keywords WHERE id IN (?, ?)').get(
+        seed.ids.keyword,
+        seed.ids.keywordDe,
+      ),
+    ).toEqual({ count: 2 });
+
     expect(
       handle.sqlite
         .prepare(
@@ -206,6 +227,11 @@ describe('seedDesktopUserData', () => {
       handle.sqlite
         .prepare('SELECT COUNT(*) AS count FROM research_task_steps WHERE task_id = ?')
         .get(second.ids.task),
+    ).toEqual({ count: 2 });
+    expect(
+      handle.sqlite
+        .prepare('SELECT COUNT(*) AS count FROM keywords WHERE id IN (?, ?)')
+        .get(second.ids.keyword, second.ids.keywordDe),
     ).toEqual({ count: 2 });
     expect(
       handle.sqlite

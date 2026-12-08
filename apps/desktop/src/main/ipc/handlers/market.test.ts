@@ -3,7 +3,7 @@ import {
   CustomerAnalysisSchema,
   MarketOverviewSchema,
 } from '@product-intelligence/contracts';
-import type { TrendObservation } from '@product-intelligence/contracts';
+import type { Keyword, TrendObservation } from '@product-intelligence/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -23,6 +23,7 @@ const LISTINGS: MarketListing[] = [
 
 const NO_KEYWORDS: MarketKeywordSource = {
   countKeywords: () => 0,
+  listKeywords: () => [],
   listTrends: () => [],
 };
 
@@ -44,29 +45,59 @@ function handlersWith(listings: MarketListing[], dependencies: HandlerDependenci
   });
 }
 
+const KEYWORDS: Keyword[] = [
+  {
+    id: 'kw-us-1',
+    term: 'botanical wall art',
+    normalizedTerm: 'botanical wall art',
+    marketId: 'US',
+  },
+  {
+    id: 'kw-us-2',
+    term: 'pressed flower print',
+    normalizedTerm: 'pressed flower print',
+    marketId: 'US',
+  },
+  {
+    id: 'kw-de-1',
+    term: 'botanische wandkunst',
+    normalizedTerm: 'botanische wandkunst',
+    marketId: 'DE',
+  },
+];
+
 const TRENDS: TrendObservation[] = [
   {
-    id: 'trend-1',
-    keywordId: 'kw-1',
+    id: 'trend-us-1',
+    keywordId: 'kw-us-1',
     periodStart: '2026-12-01T00:00:00.000Z',
     periodEnd: '2026-12-31T00:00:00.000Z',
     value: 42.5,
     sourceId: 'google_trends',
   },
   {
-    id: 'trend-2',
-    keywordId: 'kw-2',
+    id: 'trend-us-2',
+    keywordId: 'kw-us-2',
     periodStart: '2026-11-01T00:00:00.000Z',
     periodEnd: '2026-11-30T00:00:00.000Z',
     value: 30,
     sourceId: 'google_trends',
     evidenceId: 'ev-trend-2',
   },
+  {
+    id: 'trend-de-1',
+    keywordId: 'kw-de-1',
+    periodStart: '2026-12-01T00:00:00.000Z',
+    periodEnd: '2026-12-31T00:00:00.000Z',
+    value: 88,
+    sourceId: 'google_trends',
+  },
 ];
 
 function keywordsSource(
   options: {
     marketCounts?: Record<string, number>;
+    keywords?: Keyword[];
     trends?: TrendObservation[];
     onListTrends?: (query: {
       keywordIds?: readonly string[] | undefined;
@@ -75,11 +106,16 @@ function keywordsSource(
   } = {},
 ): MarketKeywordSource {
   const counts = options.marketCounts ?? {};
+  const keywords = options.keywords ?? [];
   return {
     countKeywords: (marketId) =>
       marketId === undefined
         ? Object.values(counts).reduce((sum, value) => sum + value, 0)
         : (counts[marketId] ?? 0),
+    listKeywords: (marketId) =>
+      marketId === undefined
+        ? keywords
+        : keywords.filter((keyword) => keyword.marketId === marketId),
     listTrends: (query) => {
       options.onListTrends?.(query);
       let trends = options.trends ?? [];
@@ -165,28 +201,73 @@ describe('market.getOverview', () => {
 });
 
 describe('market.getTrends', () => {
-  it('returns persisted trend observations and forwards keywordIds and limit', async () => {
+  it('returns only trends of keywords tagged with the selected US market', async () => {
     const queries: {
       keywordIds?: readonly string[] | undefined;
       limit?: number | undefined;
     }[] = [];
     const trends = await handlersWith(LISTINGS, {
       keywords: keywordsSource({
+        keywords: KEYWORDS,
         trends: TRENDS,
         onListTrends: (query) => queries.push(query),
       }),
-    })['market.getTrends']({ marketId: 'US', keywordIds: ['kw-1'], limit: 1 });
+    })['market.getTrends']({ marketId: 'US' });
 
-    expect(trends).toEqual([TRENDS[0]]);
-    expect(queries).toEqual([{ keywordIds: ['kw-1'], limit: 1 }]);
+    expect(trends).toEqual([TRENDS[0], TRENDS[1]]);
+    expect(queries).toEqual([{ keywordIds: ['kw-us-1', 'kw-us-2'] }]);
   });
 
-  it('returns every persisted trend when no keyword filter is supplied', async () => {
-    await expect(
-      handlersWith(LISTINGS, { keywords: keywordsSource({ trends: TRENDS }) })['market.getTrends']({
-        marketId: 'US',
+  it('returns only trends of keywords tagged with the selected German market', async () => {
+    const trends = await handlersWith(LISTINGS, {
+      keywords: keywordsSource({ keywords: KEYWORDS, trends: TRENDS }),
+    })['market.getTrends']({ marketId: 'DE' });
+
+    expect(trends).toEqual([TRENDS[2]]);
+  });
+
+  it('returns an empty array for a market without tagged keywords and never falls back', async () => {
+    const queries: {
+      keywordIds?: readonly string[] | undefined;
+      limit?: number | undefined;
+    }[] = [];
+    const handlers = handlersWith(LISTINGS, {
+      keywords: keywordsSource({
+        keywords: KEYWORDS,
+        trends: TRENDS,
+        onListTrends: (query) => queries.push(query),
       }),
-    ).resolves.toEqual(TRENDS);
+    });
+
+    await expect(handlers['market.getTrends']({ marketId: 'FR' })).resolves.toEqual([]);
+    // An unknown market id is not in the country map: the panel stays empty.
+    await expect(handlers['market.getTrends']({ marketId: 'JP' })).resolves.toEqual([]);
+    expect(queries).toEqual([]);
+  });
+
+  it('applies an explicit keywordIds filter only within the selected market', async () => {
+    const queries: {
+      keywordIds?: readonly string[] | undefined;
+      limit?: number | undefined;
+    }[] = [];
+    const handlers = handlersWith(LISTINGS, {
+      keywords: keywordsSource({
+        keywords: KEYWORDS,
+        trends: TRENDS,
+        onListTrends: (query) => queries.push(query),
+      }),
+    });
+
+    await expect(
+      handlers['market.getTrends']({ marketId: 'US', keywordIds: ['kw-us-1'], limit: 1 }),
+    ).resolves.toEqual([TRENDS[0]]);
+    expect(queries[0]).toEqual({ keywordIds: ['kw-us-1'], limit: 1 });
+
+    // A keyword id from another market is ignored rather than leaking its trend.
+    await expect(
+      handlers['market.getTrends']({ marketId: 'US', keywordIds: ['kw-de-1'] }),
+    ).resolves.toEqual([TRENDS[0], TRENDS[1]]);
+    expect(queries[1]).toEqual({ keywordIds: ['kw-us-1', 'kw-us-2'] });
   });
 
   it('returns an empty array when there is no keyword storage or no persisted trend', async () => {
@@ -194,9 +275,9 @@ describe('market.getTrends', () => {
       [],
     );
     await expect(
-      handlersWith(LISTINGS, { keywords: keywordsSource() })['market.getTrends']({
-        marketId: 'US',
-      }),
+      handlersWith(LISTINGS, {
+        keywords: keywordsSource({ keywords: KEYWORDS, trends: [] }),
+      })['market.getTrends']({ marketId: 'US' }),
     ).resolves.toEqual([]);
   });
 });
