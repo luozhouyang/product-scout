@@ -144,7 +144,7 @@ export function ResearchHistoryPage() {
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('agent.deleteSession', { sessionId: session.id });
+        const result = await invokeIpc('agent.deleteSession', { sessionId: session.id });
         if (selectedId === session.id) {
           setSelectedId(null);
         }
@@ -154,7 +154,11 @@ export function ResearchHistoryPage() {
           delete next[session.id];
           return next;
         });
-        setNotice('research.history.delete.success');
+        setNotice(
+          result.deleted
+            ? 'research.history.delete.success'
+            : 'research.history.delete.alreadyDeleted',
+        );
         await listQuery.refetch();
       } catch (caught) {
         setActionError(toActionError(caught, t('research.history.actionError.fallback')));

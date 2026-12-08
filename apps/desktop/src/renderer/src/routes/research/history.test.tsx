@@ -249,6 +249,27 @@ describe('ResearchHistoryPage', () => {
     expect(screen.queryByTestId('agent-chat')).not.toBeInTheDocument();
   });
 
+  it('reports an already-deleted session without claiming a fresh delete', async () => {
+    const user = userEvent.setup();
+    const { listRefetch } = mockQueries({
+      list: { data: [SESSION] },
+      detail: { data: { session: SESSION, messages: MESSAGES } },
+    });
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: /^Find low-competition niches/ }));
+    await user.click(screen.getByRole('button', { name: 'Delete Find low-competition niches' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(
+      await screen.findByText('This session was already deleted; the list has been refreshed.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Research session deleted.')).not.toBeInTheDocument();
+    expect(listRefetch).toHaveBeenCalled();
+  });
+
   it('shows the IPC error code and message instead of claiming success', async () => {
     const user = userEvent.setup();
     mockQueries({ list: { data: [SESSION] }, detail: {} });

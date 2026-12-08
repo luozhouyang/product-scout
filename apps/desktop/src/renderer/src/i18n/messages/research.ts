@@ -42,6 +42,7 @@ export const zh: Record<string, string> = {
     '这会永久删除“{name}”、停止其正在进行的运行，并删除其对话，且无法撤销。',
   'history.rename.success': '研究会话已重命名。',
   'history.delete.success': '研究会话已删除。',
+  'history.delete.alreadyDeleted': '该会话已不存在，列表已刷新。',
   'history.actionError.title': '无法更新研究会话',
   'history.actionError.fallback': '桌面服务未能更新此研究会话。',
 
@@ -78,6 +79,7 @@ export const zh: Record<string, string> = {
   'running.rename.success': '研究任务已重命名。',
   'running.delete.success.title': '任务已删除',
   'running.delete.success.description': '此研究任务及其诊断已被移除。',
+  'running.delete.alreadyDeleted': '该研究任务已不存在，列表已刷新。',
   'running.actionError.renameTitle': '重命名失败',
   'running.actionError.deleteTitle': '删除失败',
   'running.actionError.fallback': '桌面服务未能更新此研究任务。',
@@ -156,6 +158,7 @@ export const en: Record<string, string> = {
     'This permanently deletes “{name}”, stops its active run and deletes its conversation. This cannot be undone.',
   'history.rename.success': 'Research session renamed.',
   'history.delete.success': 'Research session deleted.',
+  'history.delete.alreadyDeleted': 'This session was already deleted; the list has been refreshed.',
   'history.actionError.title': 'Could not update research session',
   'history.actionError.fallback': 'The desktop service could not update this research session.',
 
@@ -197,6 +200,8 @@ export const en: Record<string, string> = {
   'running.rename.success': 'Research task renamed.',
   'running.delete.success.title': 'Task deleted',
   'running.delete.success.description': 'This research task and its diagnostics were removed.',
+  'running.delete.alreadyDeleted':
+    'This research task was already deleted; the list has been refreshed.',
   'running.actionError.renameTitle': 'Rename failed',
   'running.actionError.deleteTitle': 'Delete failed',
   'running.actionError.fallback': 'The desktop service could not update this research task.',
