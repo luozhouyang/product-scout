@@ -166,7 +166,7 @@ class ExtensionRuntime {
     this.scheduler.attach();
 
     this.router.subscribe('dispatcher', (envelope) => {
-      void this.handleHostMessage(envelope);
+      void this.handleDesktopMessage(envelope);
     });
     this.router.subscribe('popup', () => {
       void this.publish();
@@ -476,7 +476,7 @@ class ExtensionRuntime {
     await this.tabs.closeAllTaskTabs();
   }
 
-  private async handleHostMessage(envelope: MessageEnvelope): Promise<void> {
+  private async handleDesktopMessage(envelope: MessageEnvelope): Promise<void> {
     try {
       switch (envelope.type) {
         case 'collect.task': {
@@ -529,7 +529,7 @@ class ExtensionRuntime {
         }
         case 'collect.result':
           // Results flow extension → desktop. Ingestion is driven by the
-          // checkpointed runner, never by an inbound host message.
+          // checkpointed runner, never by an inbound desktop message.
           console.warn('[background] ignored inbound collect.result; results are outbound-only');
           return;
         default:

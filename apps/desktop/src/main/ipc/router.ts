@@ -28,15 +28,7 @@ import type { SourcingIpcHandlers } from './handlers/sourcing';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
 import type { ChannelService } from '../channel/service.ts';
-import {
-  getChannelStatus,
-  installNativeHost,
-  respondToPairing,
-  revokePairing,
-  setExtensionId,
-  uninstallNativeHost,
-  type ExtensionService,
-} from './handlers/extension';
+import { getChannelStatus, respondToPairing, revokePairing } from './handlers/extension';
 import {
   listPlatforms,
   setPlatformEnabled,
@@ -138,7 +130,6 @@ export type IpcHandler = (event: IpcInvokeEvent, input: unknown) => Promise<unkn
 export interface IpcServices {
   app?: AppService;
   settings?: SettingsService;
-  extension?: ExtensionService;
   channel?: ChannelService;
   database?: DatabaseService;
   platforms?: PlatformsService;
@@ -338,15 +329,6 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
 
   handlers['extension.getStatus'] = fromMap('extension.getStatus', () =>
     getChannelStatus(services.channel),
-  );
-  handlers['extension.installNativeHost'] = fromMap('extension.installNativeHost', (input) =>
-    installNativeHost(services.extension, input),
-  );
-  handlers['extension.uninstallNativeHost'] = fromMap('extension.uninstallNativeHost', (input) =>
-    uninstallNativeHost(services.extension, input),
-  );
-  handlers['extension.setExtensionId'] = fromMap('extension.setExtensionId', (input) =>
-    setExtensionId(services.extension, input),
   );
   handlers['extension.revokePairing'] = fromMap('extension.revokePairing', () =>
     revokePairing(services.channel),

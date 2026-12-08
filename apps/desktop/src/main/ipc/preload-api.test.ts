@@ -22,11 +22,8 @@ describe('preload api surface', () => {
     expect(Object.keys(api.app)).toEqual(['getInfo']);
     expect(Object.keys(api.extension).sort()).toEqual([
       'getStatus',
-      'installNativeHost',
       'respondPairing',
       'revokePairing',
-      'setExtensionId',
-      'uninstallNativeHost',
     ]);
     expect(Object.keys(api.agent).sort()).toEqual(['chat', 'getSession', 'listSessions']);
     expect(Object.keys(api.agent.chat).sort()).toEqual(['cancel', 'reconnect', 'start']);
@@ -79,20 +76,18 @@ describe('preload api surface', () => {
     expect((error as Error).message).toContain(encoded);
   });
 
-  it('delegates native-host helpers to their contract channels', async () => {
-    const invoke = vi.fn(async () => ({ installed: true, manifestPath: '/tmp/manifest.json' }));
+  it('delegates extension helpers to their contract channels', async () => {
+    const invoke = vi.fn(async () => ({ installed: true }));
     const api = createApi(fakeRenderer({ invoke }));
 
     await api.extension.getStatus();
-    await api.extension.installNativeHost({ browser: 'chrome' });
-    await api.extension.uninstallNativeHost({ browser: 'chrome' });
-    await api.extension.setExtensionId({ extensionId: 'a'.repeat(32) });
+    await api.extension.revokePairing();
+    await api.extension.respondPairing({ requestId: 'request-1', approve: true });
 
     expect(invoke.mock.calls).toEqual([
       ['extension.getStatus', undefined],
-      ['extension.installNativeHost', { browser: 'chrome' }],
-      ['extension.uninstallNativeHost', { browser: 'chrome' }],
-      ['extension.setExtensionId', { extensionId: 'a'.repeat(32) }],
+      ['extension.revokePairing', undefined],
+      ['extension.respondPairing', { requestId: 'request-1', approve: true }],
     ]);
   });
 

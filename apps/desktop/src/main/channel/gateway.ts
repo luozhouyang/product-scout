@@ -45,7 +45,7 @@ export interface CollectResult {
 }
 
 export interface ExtensionGatewayOptions {
-  /** Writes an envelope to the connected native host (usually server.send). */
+  /** Writes an envelope to the connected extension client (usually server.send). */
   send: (envelope: MessageEnvelope) => void;
   acceptTimeoutMs?: number;
   createId?: () => string;
@@ -100,8 +100,8 @@ function failureFromTaskFailed(
 }
 
 /**
- * Desktop-side extension gateway. It sends collect tasks over the native
- * messaging socket, waits for acceptance, de-duplicates result chunks by
+ * Desktop-side extension gateway. It sends collect tasks over the browser
+ * channel socket, waits for acceptance, de-duplicates result chunks by
  * `${taskId}:${pageIndex}:${chunkIndex}` and re-emits protocol events.
  */
 export class ExtensionGateway {
@@ -276,7 +276,7 @@ export class ExtensionGateway {
     return Promise.resolve();
   }
 
-  /** Routes one validated envelope received from the native host. */
+  /** Routes one validated envelope received from the extension client. */
   handleEnvelope(envelope: MessageEnvelope): void {
     if (envelope.type === 'collect.result') {
       this.#handleResult(envelope);
@@ -324,13 +324,13 @@ export class ExtensionGateway {
     this.#emitEvent(event);
   }
 
-  /** Rejects every in-flight task after the native host disconnects. */
+  /** Rejects every in-flight task after the extension client disconnects. */
   handleDisconnect(): void {
     const taskIds = Array.from(this.#pending.keys());
     for (const taskId of taskIds) {
       this.#failTask(
         taskId,
-        new AppError('BROWSER_DISCONNECTED', 'Native host disconnected', {
+        new AppError('BROWSER_DISCONNECTED', 'Extension client disconnected', {
           retryable: true,
           context: { taskId },
         }),

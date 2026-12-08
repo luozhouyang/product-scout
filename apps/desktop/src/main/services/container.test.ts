@@ -3,7 +3,7 @@ import { EventBus } from '@product-intelligence/core';
 import type { CollectResultPayload, MessageEnvelope } from '@product-intelligence/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExtensionGateway } from '../native-messaging/gateway';
+import { ExtensionGateway } from '../channel/gateway';
 import type { AppPaths } from '../app-paths';
 import { DesktopContainer } from './container';
 
@@ -25,7 +25,6 @@ const APP_PATHS: AppPaths = {
   logs: '/tmp/pi-container-test/logs',
   cache: '/tmp/pi-container-test/cache',
   skills: '/tmp/pi-container-test/skills',
-  nativeHostConfig: '/tmp/pi-container-test/native-host/config.json',
 };
 
 interface CollectionStub {

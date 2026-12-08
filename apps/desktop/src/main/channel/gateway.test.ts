@@ -256,7 +256,7 @@ describe('ExtensionGateway', () => {
     }
   });
 
-  it('rejects accepted tasks when the native host disconnects', async () => {
+  it('rejects accepted tasks when the extension client disconnects', async () => {
     const sent: MessageEnvelope[] = [];
     const gateway = new ExtensionGateway({
       send: (message) => {
@@ -281,7 +281,7 @@ describe('ExtensionGateway', () => {
     await expect(pending).rejects.toMatchObject({
       code: 'BROWSER_DISCONNECTED',
       retryable: true,
-      message: 'Native host disconnected',
+      message: 'Extension client disconnected',
     });
     expect(gateway.pendingCount).toBe(0);
   });

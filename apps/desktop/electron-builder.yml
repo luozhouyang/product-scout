@@ -10,11 +10,13 @@ files:
   # @product-intelligence/database), so copy it explicitly into the app.
   - from: ../../node_modules/better-sqlite3
     to: node_modules/better-sqlite3
+  # `ws` is a runtime dependency of the main bundle (externalized by
+  # electron-vite), and only explicitly listed files are packed into the asar.
+  - from: ../../node_modules/ws
+    to: node_modules/ws
 asarUnpack:
   - node_modules/better-sqlite3/**
 extraResources:
-  - from: ../../resources/native-host/dist
-    to: native-host
   - from: ../../packages/database/src/migrations
     to: drizzle
 mac:
@@ -22,7 +24,7 @@ mac:
   category: public.app-category.business
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
-  # Child processes (the native host) inherit the same sandbox/JIT exceptions.
+  # Child processes inherit the same sandbox/JIT exceptions.
   entitlementsInherit: build/entitlements.mac.plist
   # Notarization is intentionally left to the release environment:
   # set APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID and run

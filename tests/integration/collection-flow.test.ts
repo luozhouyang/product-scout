@@ -7,7 +7,7 @@ import type {
 import { ListingRepository, type DatabaseHandle } from '@product-intelligence/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ExtensionGateway } from '../../apps/desktop/src/main/native-messaging/gateway.ts';
+import { ExtensionGateway } from '../../apps/desktop/src/main/channel/gateway.ts';
 import {
   CollectionService,
   type CollectionTransport,

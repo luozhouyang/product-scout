@@ -15,7 +15,7 @@ export default defineConfig({
     name: 'Product Intelligence Collector',
     description: 'Collect product data for Product Intelligence',
     key: extensionKey,
-    permissions: ['nativeMessaging', 'tabs', 'scripting', 'storage', 'alarms'],
+    permissions: ['tabs', 'scripting', 'storage', 'alarms'],
     host_permissions: [
       'https://www.etsy.com/*',
       'https://www.temu.com/*',

@@ -133,8 +133,8 @@ export function App() {
               ))}
               <p className="pt-2 text-xs text-muted-foreground">
                 Page detection is available now; extraction arrives with the platform adapter work
-                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage and alarms.
-                Page access is limited to Etsy and Temu host permissions.
+                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage and alarms. Page access is
+                limited to Etsy and Temu host permissions.
               </p>
             </CardContent>
           </Card>
@@ -195,7 +195,6 @@ function StatusBadge({ state }: { state: ExtensionState }) {
   if (state.connection === 'connected') {
     return <Badge>{label}</Badge>;
   }
-  const destructive =
-    state.connection === 'desktop-offline' || state.connection === 'unauthorized';
+  const destructive = state.connection === 'desktop-offline' || state.connection === 'unauthorized';
   return <Badge variant={destructive ? 'destructive' : 'secondary'}>{label}</Badge>;
 }

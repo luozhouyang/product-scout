@@ -15,7 +15,7 @@ export type RouteResult =
 export type RoutedListener = (envelope: MessageEnvelope) => void;
 
 /**
- * Message types the extension accepts from the desktop host, and where they go.
+ * Message types the extension accepts from the desktop app, and where they go.
  *
  * Anything outside this table is dropped; the router never forwards an unknown
  * type towards a UI surface.
@@ -36,7 +36,7 @@ export const MESSAGE_ROUTES: Readonly<Record<string, RouteTarget>> = {
 };
 
 /**
- * Validates and routes native messages by type (and preserves `correlationId`
+ * Validates and routes desktop channel messages by type (and preserves `correlationId`
  * for the receiving surface).
  *
  * Drop rules (architecture §6.1): an invalid envelope, a non-desktop source, a

@@ -63,28 +63,11 @@ export const AppSettingsUpdateSchema = AppSettingsSchema.partial();
 
 export type AppSettingsUpdate = z.infer<typeof AppSettingsUpdateSchema>;
 
-export const BrowserSchema = z.enum(['chrome', 'chromium', 'edge', 'brave']);
-
-export type Browser = z.infer<typeof BrowserSchema>;
-
-export const ExtensionBrowserStatusSchema = z.object({
-  browser: BrowserSchema,
-  detected: z.boolean(),
-  installed: z.boolean(),
-});
-
-export type ExtensionBrowserStatus = z.infer<typeof ExtensionBrowserStatusSchema>;
-
 export const ExtensionStatusSchema = z.object({
   installed: z.boolean(),
   connected: z.boolean(),
-  browser: BrowserSchema.optional(),
-  /** Per-browser detection/installation state; `browser` stays for old callers. */
-  browsers: z.array(ExtensionBrowserStatusSchema).optional(),
-  /** Persisted extension id (userData) or the configured build-time id. */
   extensionId: z.string().optional(),
   extensionVersion: z.string().optional(),
-  nativeHostVersion: z.string().optional(),
   lastSeenAt: IsoDateSchema.optional(),
   /** Loopback WebSocket port the browser channel listens on. */
   port: z.number().int().positive().optional(),
@@ -93,47 +76,6 @@ export const ExtensionStatusSchema = z.object({
 });
 
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
-
-export const InstallNativeHostInputSchema = z.object({
-  browser: BrowserSchema,
-  force: z.boolean().optional(),
-});
-
-export type InstallNativeHostInput = z.infer<typeof InstallNativeHostInputSchema>;
-
-export const InstallNativeHostResultSchema = z.object({
-  installed: z.boolean(),
-  manifestPath: z.string().min(1),
-  socketPath: z.string().optional(),
-});
-
-export type InstallNativeHostResult = z.infer<typeof InstallNativeHostResultSchema>;
-
-export const UninstallNativeHostInputSchema = z.object({
-  browser: BrowserSchema,
-});
-
-export type UninstallNativeHostInput = z.infer<typeof UninstallNativeHostInputSchema>;
-
-export const UninstallNativeHostResultSchema = z.object({
-  removed: z.boolean(),
-  manifestPath: z.string().min(1),
-  configRemoved: z.boolean(),
-});
-
-export type UninstallNativeHostResult = z.infer<typeof UninstallNativeHostResultSchema>;
-
-export const SetExtensionIdInputSchema = z.object({
-  extensionId: z.string().regex(/^[a-p]{32}$/u, 'Extension id must be 32 characters in a-p'),
-});
-
-export type SetExtensionIdInput = z.infer<typeof SetExtensionIdInputSchema>;
-
-export const SetExtensionIdResultSchema = z.object({
-  extensionId: z.string().min(1),
-});
-
-export type SetExtensionIdResult = z.infer<typeof SetExtensionIdResultSchema>;
 
 export const RevokePairingResultSchema = z.object({ revoked: z.boolean() });
 export type RevokePairingResult = z.infer<typeof RevokePairingResultSchema>;
@@ -573,18 +515,6 @@ export const IpcMap = {
   'settings.get': { input: z.undefined(), output: AppSettingsSchema },
   'settings.update': { input: AppSettingsUpdateSchema, output: AppSettingsSchema },
   'extension.getStatus': { input: z.undefined(), output: ExtensionStatusSchema },
-  'extension.installNativeHost': {
-    input: InstallNativeHostInputSchema,
-    output: InstallNativeHostResultSchema,
-  },
-  'extension.uninstallNativeHost': {
-    input: UninstallNativeHostInputSchema,
-    output: UninstallNativeHostResultSchema,
-  },
-  'extension.setExtensionId': {
-    input: SetExtensionIdInputSchema,
-    output: SetExtensionIdResultSchema,
-  },
   'extension.revokePairing': { input: z.undefined(), output: RevokePairingResultSchema },
   'extension.respondPairing': {
     input: RespondPairingInputSchema,
@@ -745,9 +675,6 @@ export const M1_IPC_CHANNELS = [
   'settings.get',
   'settings.update',
   'extension.getStatus',
-  'extension.installNativeHost',
-  'extension.uninstallNativeHost',
-  'extension.setExtensionId',
   'extension.revokePairing',
   'extension.respondPairing',
   'database.getInfo',

@@ -37,10 +37,6 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
-import {
-  createDesktopExtensionService,
-  resolveDevelopmentNativeHostPath,
-} from './native-messaging/host-installer';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
@@ -89,7 +85,7 @@ async function bootstrap(): Promise<void> {
   appLogger = logger;
   logger.info({ userData: appPaths.userData }, 'product intelligence starting');
 
-  // One-time removal of the native-messaging configuration written by the
+  // One-time removal of the native messaging configuration written by the
   // pre-WebSocket transport. Idempotent: the version marker is only recorded
   // after a fully successful pass, and any failure (including an unreadable
   // state file) is logged without blocking startup so the next launch retries.
@@ -150,7 +146,6 @@ async function bootstrap(): Promise<void> {
       migrationsFolder,
       appVersion: app.getVersion(),
       onStatusChanged: forwardChannelStatus,
-      ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
     });
   } catch (error) {
     // A migration/schema failure must stop startup instead of continuing with
@@ -305,18 +300,6 @@ async function bootstrap(): Promise<void> {
         databasePath: container.databasePath,
         backupsDir: join(appPaths.database, 'backups'),
       }),
-      extension: createDesktopExtensionService({
-        userDataDir: appPaths.userData,
-        ...(app.isPackaged
-          ? { resourcesPath: process.resourcesPath }
-          : { hostPath: resolveDevelopmentNativeHostPath({ appPath: app.getAppPath() }) }),
-        connectionStatus: () => container.extensionStatus,
-        // Reuse the live token/socket; an install must not invalidate the
-        // already-authenticated native-messaging connection.
-        nativeHostConfig: () => container.getNativeHostConfig(),
-        // The extension id is persisted through the settings UI; the service
-        // falls back to PI_EXTENSION_ID/PI_EXTENSION_IDS for development/CI.
-      }),
       platforms: {
         list: () => container.core.repositories.platforms.list(),
         setEnabled: (id, enabled) => {
@@ -385,7 +368,7 @@ async function bootstrap(): Promise<void> {
   } catch (error) {
     // A busy/stale socket must not make the whole application unusable; the
     // settings screen can retry the connection later.
-    logger.error({ err: error }, 'native messaging server failed to start');
+    logger.error({ err: error }, 'browser channel server failed to start');
   }
 }
 

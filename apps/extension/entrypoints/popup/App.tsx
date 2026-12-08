@@ -198,8 +198,7 @@ function ConnectionBadge({ state }: { state: ExtensionState }) {
   if (state.connection === 'connected') {
     return <Badge>{label}</Badge>;
   }
-  const destructive =
-    state.connection === 'desktop-offline' || state.connection === 'unauthorized';
+  const destructive = state.connection === 'desktop-offline' || state.connection === 'unauthorized';
   return <Badge variant={destructive ? 'destructive' : 'secondary'}>{label}</Badge>;
 }
 

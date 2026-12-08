@@ -8,10 +8,7 @@ import type {
   IpcEventPayload,
   IpcInput,
   IpcOutput,
-  InstallNativeHostInput,
   RespondPairingInput,
-  SetExtensionIdInput,
-  UninstallNativeHostInput,
 } from '@product-intelligence/contracts';
 
 /** Browser-side shape of Electron's `ipcRenderer`; injected for testability. */
@@ -31,18 +28,11 @@ export interface ProductIntelligenceApi {
   app: {
     getInfo: () => Promise<IpcOutput<'app.getInfo'>>;
   };
-  /** Typed extension/native-host helpers; `invoke` remains the generic path. */
+  /** Typed extension/channel helpers; `invoke` remains the generic path. */
   extension: {
     getStatus: () => Promise<IpcOutput<'extension.getStatus'>>;
     revokePairing: () => Promise<IpcOutput<'extension.revokePairing'>>;
     respondPairing: (input: RespondPairingInput) => Promise<IpcOutput<'extension.respondPairing'>>;
-    installNativeHost: (
-      input: InstallNativeHostInput,
-    ) => Promise<IpcOutput<'extension.installNativeHost'>>;
-    uninstallNativeHost: (
-      input: UninstallNativeHostInput,
-    ) => Promise<IpcOutput<'extension.uninstallNativeHost'>>;
-    setExtensionId: (input: SetExtensionIdInput) => Promise<IpcOutput<'extension.setExtensionId'>>;
   };
   /** Typed agent chat helpers; `invoke` remains the generic path. */
   agent: {
@@ -85,9 +75,6 @@ export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi 
       getStatus: () => invoke('extension.getStatus', undefined),
       revokePairing: () => invoke('extension.revokePairing', undefined),
       respondPairing: (input) => invoke('extension.respondPairing', input),
-      installNativeHost: (input) => invoke('extension.installNativeHost', input),
-      uninstallNativeHost: (input) => invoke('extension.uninstallNativeHost', input),
-      setExtensionId: (input) => invoke('extension.setExtensionId', input),
     },
     agent: {
       chat: {

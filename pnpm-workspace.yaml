@@ -2,7 +2,6 @@ packages:
   - apps/*
   - packages/*
   - tools/*
-  - resources/native-host
 
 catalogMode: prefer
 
