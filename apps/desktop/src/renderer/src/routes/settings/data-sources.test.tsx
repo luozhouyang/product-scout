@@ -108,7 +108,9 @@ describe('DataSourcesSettingsPage', () => {
 
     expect(screen.getByText('Delete data source?')).toBeInTheDocument();
     expect(screen.getByText('Delete "Etsy collector"? This cannot be undone.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm delete Etsy collector' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Confirm delete Etsy collector' }),
+    ).toBeInTheDocument();
   });
 
   it('shows a loading skeleton while sources load', () => {

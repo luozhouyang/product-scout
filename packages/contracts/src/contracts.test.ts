@@ -349,7 +349,9 @@ describe('contracts', () => {
         sourceType: 'schedule',
       }),
     ).toEqual({ name: 'New source', sourceType: 'schedule' });
-    expect(() => IpcMap['dataSources.save'].input.parse({ name: '', sourceType: 'schedule' })).toThrow();
+    expect(() =>
+      IpcMap['dataSources.save'].input.parse({ name: '', sourceType: 'schedule' }),
+    ).toThrow();
     expect(() => IpcMap['dataSources.save'].input.parse({ name: 'Source' })).toThrow();
     expect(() =>
       IpcMap['dataSources.save'].input.parse({
