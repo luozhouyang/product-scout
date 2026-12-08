@@ -14,6 +14,8 @@ dist-ssr
 out
 release
 coverage
+test-results
+playwright-report
 *.local
 *.tsbuildinfo
 
