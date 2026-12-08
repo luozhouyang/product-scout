@@ -3,9 +3,9 @@ import type {
   ResearchTask,
   ResearchTaskInput,
   ResearchTaskStep,
-} from '@product-intelligence/contracts';
-import type { ResearchRepository } from '@product-intelligence/database';
-import { isTerminalTaskStatus, type TaskStore } from '@product-intelligence/task-engine';
+} from '@product-scout/contracts';
+import type { ResearchRepository } from '@product-scout/database';
+import { isTerminalTaskStatus, type TaskStore } from '@product-scout/task-engine';
 
 import type { CollectionService } from './collection-service.ts';
 

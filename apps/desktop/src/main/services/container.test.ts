@@ -1,6 +1,6 @@
-import type { CoreContainer } from '@product-intelligence/core/container';
-import { EventBus } from '@product-intelligence/core';
-import type { CollectResultPayload, MessageEnvelope } from '@product-intelligence/contracts';
+import type { CoreContainer } from '@product-scout/core/container';
+import { EventBus } from '@product-scout/core';
+import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExtensionGateway } from '../channel/gateway';

@@ -1,5 +1,5 @@
-import type { CollectResultPayload } from '@product-intelligence/contracts';
-import { ListingRepository, type DatabaseHandle } from '@product-intelligence/database';
+import type { CollectResultPayload } from '@product-scout/contracts';
+import { ListingRepository, type DatabaseHandle } from '@product-scout/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase } from '../../../../tests/fixtures/database/seed.ts';

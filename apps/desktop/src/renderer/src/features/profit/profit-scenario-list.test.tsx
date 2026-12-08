@@ -2,7 +2,7 @@ import type {
   ProfitCalculationInput,
   ProfitCalculationResult,
   ProfitScenario,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,7 +1,7 @@
 import {
   OpportunityScoreSchema,
   type OpportunityScore as ContractOpportunityScore,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { handleMissingDimensions } from './missing-data.ts';

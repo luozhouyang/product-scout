@@ -8,10 +8,10 @@ import {
   createToolApprovalPolicy,
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
-} from '@product-intelligence/agent-runtime';
-import { AgentRepository } from '@product-intelligence/database';
-import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
-import type { IpcEventChannel } from '@product-intelligence/contracts';
+} from '@product-scout/agent-runtime';
+import { AgentRepository } from '@product-scout/database';
+import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
+import type { IpcEventChannel } from '@product-scout/contracts';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';

@@ -1,4 +1,4 @@
-import type { ResearchService } from '@product-intelligence/core';
+import type { ResearchService } from '@product-scout/core';
 import {
   AppSettingsSchema,
   IpcMap,
@@ -10,8 +10,8 @@ import {
   type IpcChannel,
   type ProfitCalculationInput,
   type ProfitCalculationResult,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createEmptyDashboardSummary, EMPTY_DASHBOARD_SUMMARY } from './handlers/dashboard';

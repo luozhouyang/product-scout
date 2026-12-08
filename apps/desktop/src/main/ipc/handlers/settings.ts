@@ -1,5 +1,5 @@
-import type { AppSettings, AppSettingsUpdate } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { AppSettings, AppSettingsUpdate } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Persistent application settings. The M1 container wires a JSON-backed

@@ -4,8 +4,8 @@ import type {
   NormalizedListing,
   NormalizedReview,
   SellerDetail,
-} from '@product-intelligence/contracts';
-import { AppError, canonicalizeUrl, newId, nowIso } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, canonicalizeUrl, newId, nowIso } from '@product-scout/shared';
 
 import type { ExtractionResult, PageContext, PageType, PlatformAdapter } from '../base/adapter';
 import {

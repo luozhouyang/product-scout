@@ -11,10 +11,10 @@
   },
   "iconLibrary": "lucide",
   "aliases": {
-    "components": "@product-intelligence/ui/components",
-    "utils": "@product-intelligence/ui/lib/utils",
-    "hooks": "@product-intelligence/ui/hooks",
-    "lib": "@product-intelligence/ui/lib",
-    "ui": "@product-intelligence/ui/components"
+    "components": "@product-scout/ui/components",
+    "utils": "@product-scout/ui/lib/utils",
+    "hooks": "@product-scout/ui/hooks",
+    "lib": "@product-scout/ui/lib",
+    "ui": "@product-scout/ui/components"
   }
 }

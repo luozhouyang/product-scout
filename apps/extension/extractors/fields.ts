@@ -7,7 +7,7 @@
  * markers, the same decimal-separator decision, and the same refusal to parse
  * text that carries no currency signal.
  */
-import { canonicalizeUrl } from '@product-intelligence/shared';
+import { canonicalizeUrl } from '@product-scout/shared';
 
 import type { FieldSelector } from '../adapters/base/selectors.ts';
 import { absoluteUrl, attr, parseRating, queryFirst, text } from './dom.ts';

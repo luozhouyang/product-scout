@@ -1,6 +1,6 @@
-import type { SupplierQuote } from '@product-intelligence/contracts';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import type { SupplierQuote } from '@product-scout/contracts';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Table,
   TableBody,
@@ -8,7 +8,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@product-intelligence/ui/components/table';
+} from '@product-scout/ui/components/table';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT } from '../../i18n';

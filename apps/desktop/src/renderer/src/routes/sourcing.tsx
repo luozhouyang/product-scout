@@ -3,9 +3,9 @@ import type {
   SupplierQuote,
   SupplierQuoteUpsert,
   SupplierUpsert,
-} from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+} from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 

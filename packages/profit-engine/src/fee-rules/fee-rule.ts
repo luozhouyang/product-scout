@@ -1,4 +1,4 @@
-import type { PlatformFeeRule, ProductCostProfile } from '@product-intelligence/contracts';
+import type { PlatformFeeRule, ProductCostProfile } from '@product-scout/contracts';
 
 /**
  * Fee rule provenance. Rules kept in this package are estimates unless they are

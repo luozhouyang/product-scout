@@ -11,8 +11,8 @@
  * the MCP in-process client), not by importing the MCP server.
  */
 
-import type { AgentEvent, AgentPlan } from '@product-intelligence/contracts';
-import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
+import type { AgentEvent, AgentPlan } from '@product-scout/contracts';
+import { AppError, isAppError, nowIso } from '@product-scout/shared';
 import type { LanguageModel } from 'ai';
 import type { z } from 'zod';
 

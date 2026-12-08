@@ -1,10 +1,10 @@
-import type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-intelligence/contracts';
+import type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-scout/contracts';
 import {
   type DatabaseClient,
   ResearchRepository,
   researchTaskSteps,
   researchTasks,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 
 import { transition } from '../state-machine.ts';

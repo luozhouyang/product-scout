@@ -8,7 +8,7 @@
     "types": ["node"],
     "paths": {
       "@renderer/*": ["./src/renderer/src/*"],
-      "@product-intelligence/ui/*": ["../../packages/ui/src/*"]
+      "@product-scout/ui/*": ["../../packages/ui/src/*"]
     }
   },
   "include": [

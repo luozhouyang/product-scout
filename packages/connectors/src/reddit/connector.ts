@@ -9,8 +9,8 @@ import {
   type ConsumerResearchConnector,
   type Discussion,
   type DiscussionSearchInput,
-} from '@product-intelligence/connector-sdk';
-import type { JsonValue } from '@product-intelligence/contracts';
+} from '@product-scout/connector-sdk';
+import type { JsonValue } from '@product-scout/contracts';
 
 import {
   fetchJson,

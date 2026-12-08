@@ -1,12 +1,12 @@
-import type { TrendObservation } from '@product-intelligence/contracts';
-import { Badge } from '@product-intelligence/ui/components/badge';
+import type { TrendObservation } from '@product-scout/contracts';
+import { Badge } from '@product-scout/ui/components/badge';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
+} from '@product-scout/ui/components/card';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT } from '../../i18n';

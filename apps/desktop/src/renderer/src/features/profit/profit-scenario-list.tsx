@@ -1,6 +1,6 @@
-import type { ProfitScenario } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+import type { ProfitScenario } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Table,
   TableBody,
@@ -8,7 +8,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@product-intelligence/ui/components/table';
+} from '@product-scout/ui/components/table';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 

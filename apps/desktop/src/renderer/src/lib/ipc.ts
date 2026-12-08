@@ -5,12 +5,12 @@ import {
   type IpcEventPayload,
   type IpcInput,
   type IpcOutput,
-} from '@product-intelligence/contracts';
-import type { AppErrorCode } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import type { AppErrorCode } from '@product-scout/shared';
 
 import type { ProductIntelligenceApi } from '../../../preload/api';
 
-export { IPC_ERROR_PREFIX } from '@product-intelligence/contracts';
+export { IPC_ERROR_PREFIX } from '@product-scout/contracts';
 
 declare global {
   interface Window {

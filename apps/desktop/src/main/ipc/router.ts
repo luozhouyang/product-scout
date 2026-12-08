@@ -7,8 +7,8 @@ import {
   type IpcOutput,
   type IpcSerializedError,
   type ResearchListInput,
-} from '@product-intelligence/contracts';
-import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, isAppError, type AppErrorCode } from '@product-scout/shared';
 import type { Logger } from 'pino';
 
 import { redactForLog, redactLogString } from '../logging/logger';
@@ -39,11 +39,11 @@ import { getSettings, updateSettings, type SettingsService } from './handlers/se
 
 /**
  * The renderer-facing IPC contract is the `IpcMap` in
- * `@product-intelligence/contracts`. Every handler validates both its input and
+ * `@product-scout/contracts`. Every handler validates both its input and
  * its output with the contract's Zod schemas, so a buggy service cannot send a
  * shape the renderer never agreed to.
  */
-export { IPC_ERROR_PREFIX } from '@product-intelligence/contracts';
+export { IPC_ERROR_PREFIX } from '@product-scout/contracts';
 
 export type IpcErrorPayload = IpcSerializedError;
 

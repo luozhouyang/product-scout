@@ -1,5 +1,5 @@
-import type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-intelligence/contracts';
-import { AppError, isAppError } from '@product-intelligence/shared';
+import type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-scout/contracts';
+import { AppError, isAppError } from '@product-scout/shared';
 import pRetry from 'p-retry';
 
 import { transition } from './state-machine.ts';

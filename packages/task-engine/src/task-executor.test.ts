@@ -1,4 +1,4 @@
-import { createDatabase } from '@product-intelligence/database';
+import { createDatabase } from '@product-scout/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaskExecutor } from './executor.ts';

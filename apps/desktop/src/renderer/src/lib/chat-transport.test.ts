@@ -2,7 +2,7 @@ import type {
   AgentChatReconnectOutput,
   AgentChatStartInput,
   AgentStreamEvent,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import type { UIMessageChunk } from 'ai';
 import { describe, expect, it } from 'vitest';
 

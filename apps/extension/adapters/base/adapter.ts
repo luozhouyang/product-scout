@@ -3,7 +3,7 @@ import type {
   NormalizedListing,
   NormalizedReview,
   SellerDetail,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 export type PageType = 'search' | 'listing' | 'seller' | 'reviews' | 'unknown';
 

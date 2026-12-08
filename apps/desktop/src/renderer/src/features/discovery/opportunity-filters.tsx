@@ -1,14 +1,14 @@
-import { Button } from '@product-intelligence/ui/components/button';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Label } from '@product-intelligence/ui/components/label';
+import { Button } from '@product-scout/ui/components/button';
+import { Input } from '@product-scout/ui/components/input';
+import { Label } from '@product-scout/ui/components/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@product-intelligence/ui/components/select';
-import type { Opportunity } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/select';
+import type { Opportunity } from '@product-scout/contracts';
 
 import { useT } from '../../i18n';
 

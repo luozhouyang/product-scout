@@ -1,4 +1,4 @@
-import type { IpcEventChannel } from '@product-intelligence/contracts';
+import type { IpcEventChannel } from '@product-scout/contracts';
 
 import type { ChannelService } from './service.ts';
 

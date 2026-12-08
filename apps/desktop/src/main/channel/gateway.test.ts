@@ -4,7 +4,7 @@ import type {
   CollectionEvent,
   CollectResultPayload,
   MessageEnvelope,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import { ExtensionGateway, type CollectResult } from './gateway.ts';
 

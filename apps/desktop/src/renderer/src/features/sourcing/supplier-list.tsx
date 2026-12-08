@@ -1,6 +1,6 @@
-import type { Supplier } from '@product-intelligence/contracts';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import type { Supplier } from '@product-scout/contracts';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT, type TranslateFunction } from '../../i18n';

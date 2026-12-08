@@ -1,4 +1,4 @@
-import type { DataSource } from '@product-intelligence/contracts';
+import type { DataSource } from '@product-scout/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import {

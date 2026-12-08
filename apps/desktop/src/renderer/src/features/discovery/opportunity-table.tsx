@@ -1,4 +1,4 @@
-import { Badge } from '@product-intelligence/ui/components/badge';
+import { Badge } from '@product-scout/ui/components/badge';
 import {
   Table,
   TableBody,
@@ -6,12 +6,12 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@product-intelligence/ui/components/table';
+} from '@product-scout/ui/components/table';
 import type {
   Opportunity,
   OpportunityDimensions,
   OpportunityScore,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT } from '../../i18n';

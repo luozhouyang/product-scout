@@ -3,8 +3,8 @@ import type {
   RespondPairingInput,
   RespondPairingResult,
   RevokePairingResult,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import type { ChannelService } from '../../channel/service.ts';
 

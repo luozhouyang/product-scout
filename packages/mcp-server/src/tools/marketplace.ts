@@ -1,4 +1,4 @@
-import type { ListingObservation, SellerObservation } from '@product-intelligence/contracts';
+import type { ListingObservation, SellerObservation } from '@product-scout/contracts';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';

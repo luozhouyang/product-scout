@@ -2,7 +2,7 @@ import {
   OpportunityDetailSchema,
   type Opportunity,
   type OpportunityEvidence,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import {

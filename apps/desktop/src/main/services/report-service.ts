@@ -6,15 +6,15 @@ import {
   ResearchReportSchema,
   type ReportFormat,
   type ResearchReport,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import {
   generateCsvReport,
   generateHtmlReport,
   generateMarkdownReport,
   generateXlsxReport,
   type ReportDocument,
-} from '@product-intelligence/report-engine';
-import { newId } from '@product-intelligence/shared';
+} from '@product-scout/report-engine';
+import { newId } from '@product-scout/shared';
 
 /**
  * Report export service (architecture §15.6, §16.1).

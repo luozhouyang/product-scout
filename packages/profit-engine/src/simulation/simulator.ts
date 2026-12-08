@@ -1,5 +1,5 @@
-import type { PlatformFeeRule, ProfitCalculationInput } from '@product-intelligence/contracts';
-import { roundCurrency } from '@product-intelligence/shared';
+import type { PlatformFeeRule, ProfitCalculationInput } from '@product-scout/contracts';
+import { roundCurrency } from '@product-scout/shared';
 
 import {
   calculateProfit,

@@ -1,4 +1,4 @@
-import type { MarketplaceCapabilities } from '@product-intelligence/connector-sdk';
+import type { MarketplaceCapabilities } from '@product-scout/connector-sdk';
 
 /**
  * Mirrors `TEMU_CAPABILITIES` in the extension adapter. Temu has no seller page

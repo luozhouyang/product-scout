@@ -1,4 +1,4 @@
-import { Badge } from '@product-intelligence/ui/components/badge';
+import { Badge } from '@product-scout/ui/components/badge';
 import {
   Card,
   CardAction,
@@ -6,8 +6,8 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import type { Opportunity, OpportunityScore } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/card';
+import type { Opportunity, OpportunityScore } from '@product-scout/contracts';
 import type { ReactNode } from 'react';
 
 import { useT } from '../../i18n';

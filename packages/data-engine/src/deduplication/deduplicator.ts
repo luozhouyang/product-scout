@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { NormalizedListing } from '@product-intelligence/contracts';
+import type { NormalizedListing } from '@product-scout/contracts';
 
 /**
  * De-duplicates normalized listings.

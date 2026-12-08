@@ -1,8 +1,4 @@
-import type {
-  ResearchReport,
-  ResearchTask,
-  ResearchTaskStep,
-} from '@product-intelligence/contracts';
+import type { ResearchReport, ResearchTask, ResearchTaskStep } from '@product-scout/contracts';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';

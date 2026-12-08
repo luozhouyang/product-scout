@@ -5,9 +5,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@product-intelligence/ui/components/dialog';
-import { Button } from '@product-intelligence/ui/components/button';
-import type { IpcEventPayload } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/dialog';
+import { Button } from '@product-scout/ui/components/button';
+import type { IpcEventPayload } from '@product-scout/contracts';
 import { useEffect, useState } from 'react';
 
 import { invokeIpc } from '../../lib/ipc';

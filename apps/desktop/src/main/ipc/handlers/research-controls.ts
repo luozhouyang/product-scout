@@ -1,5 +1,5 @@
-import type { ResearchService } from '@product-intelligence/core';
-import type { IpcInput, IpcOutput } from '@product-intelligence/contracts';
+import type { ResearchService } from '@product-scout/core';
+import type { IpcInput, IpcOutput } from '@product-scout/contracts';
 
 /**
  * Lifecycle controls split from `research.ts`.

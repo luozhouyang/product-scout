@@ -1,5 +1,5 @@
-import type { MarketOverview as MarketOverviewData } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import type { MarketOverview as MarketOverviewData } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
 import { CircleAlert } from 'lucide-react';
 
 import { EmptyState } from '../../components/empty-state';

@@ -13,7 +13,7 @@ import {
   type ProductSearchInput,
   type ReviewQuery,
   type SellerDetailInput,
-} from '@product-intelligence/connector-sdk';
+} from '@product-scout/connector-sdk';
 import {
   ListingDetailSchema,
   NormalizedListingSchema,
@@ -25,7 +25,7 @@ import {
   type NormalizedListing,
   type NormalizedReview,
   type SellerDetail,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import {
   mapCollectionGatewayFailure,

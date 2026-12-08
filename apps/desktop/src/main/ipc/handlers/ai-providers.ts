@@ -5,8 +5,8 @@ import {
   type AiProviderUpsert,
   type AiTestProviderInput,
   type AiTestProviderResult,
-} from '@product-intelligence/contracts';
-import { AppError, newId } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, newId } from '@product-scout/shared';
 
 /**
  * `ai.listProviders` / `ai.saveProvider` / `ai.testProvider` IPC handlers.

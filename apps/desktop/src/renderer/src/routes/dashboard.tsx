@@ -1,7 +1,7 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Skeleton } from '@product-intelligence/ui/components/skeleton';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
+import { Skeleton } from '@product-scout/ui/components/skeleton';
 import { CircleAlert } from 'lucide-react';
 
 import { PageHeader } from '../components/page-header';

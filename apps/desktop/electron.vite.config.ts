@@ -17,20 +17,20 @@ import { productionContentSecurityPolicy } from './src/main/security/csp-policy'
  * bundling a parent package does not externalize its imports.
  */
 const WORKSPACE_RUNTIME_PACKAGES = [
-  '@product-intelligence/agent-runtime',
-  '@product-intelligence/connector-sdk',
-  '@product-intelligence/connectors',
-  '@product-intelligence/contracts',
-  '@product-intelligence/core',
-  '@product-intelligence/data-engine',
-  '@product-intelligence/database',
-  '@product-intelligence/intelligence',
-  '@product-intelligence/mcp-server',
-  '@product-intelligence/profit-engine',
-  '@product-intelligence/report-engine',
-  '@product-intelligence/shared',
-  '@product-intelligence/task-engine',
-  '@product-intelligence/ui',
+  '@product-scout/agent-runtime',
+  '@product-scout/connector-sdk',
+  '@product-scout/connectors',
+  '@product-scout/contracts',
+  '@product-scout/core',
+  '@product-scout/data-engine',
+  '@product-scout/database',
+  '@product-scout/intelligence',
+  '@product-scout/mcp-server',
+  '@product-scout/profit-engine',
+  '@product-scout/report-engine',
+  '@product-scout/shared',
+  '@product-scout/task-engine',
+  '@product-scout/ui',
 ];
 
 /**
@@ -56,7 +56,7 @@ const BUNDLED_RUNTIME_PACKAGES = [...WORKSPACE_RUNTIME_PACKAGES, ...AI_RUNTIME_P
  * `require(...)` of a workspace runtime package.
  */
 const WORKSPACE_RUNTIME_IMPORT =
-  /(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)["'](@product-intelligence\/[^"']+)/g;
+  /(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)["'](@product-scout\/[^"']+)/g;
 
 /**
  * Every emitted main bundle, not just the entry: a split chunk can leak a
@@ -75,7 +75,7 @@ function mainBundleFiles(): string[] {
 /**
  * Fails the main build if a workspace package is still an external runtime
  * import. This is the regression guard for the packaged boot failure where
- * `@product-intelligence/database` resolved to `src/index.ts`.
+ * `@product-scout/database` resolved to `src/index.ts`.
  */
 function assertNoWorkspaceRuntimeImports(): Plugin {
   return {
@@ -203,8 +203,8 @@ export default defineConfig({
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
-        '@product-intelligence/ui/globals.css': resolve('../../packages/ui/src/styles/globals.css'),
-        '@product-intelligence/ui': resolve('../../packages/ui/src'),
+        '@product-scout/ui/globals.css': resolve('../../packages/ui/src/styles/globals.css'),
+        '@product-scout/ui': resolve('../../packages/ui/src'),
       },
     },
   },

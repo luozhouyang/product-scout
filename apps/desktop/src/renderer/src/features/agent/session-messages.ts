@@ -1,4 +1,4 @@
-import type { AgentMessage } from '@product-intelligence/contracts';
+import type { AgentMessage } from '@product-scout/contracts';
 
 import type { AgentUIMessage } from './types';
 

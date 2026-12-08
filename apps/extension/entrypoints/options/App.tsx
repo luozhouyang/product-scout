@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-intelligence/ui/components/tabs';
+} from '@product-scout/ui/components/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-scout/ui/components/tabs';
 
 import { adapterRegistry } from '../../adapters/base/registry';
 import {

@@ -2,25 +2,21 @@ import * as React from 'react';
 import { mergeProps } from '@base-ui-components/react/merge-props';
 import { useRender } from '@base-ui-components/react/use-render';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 
-import { useIsMobile } from '@product-intelligence/ui/hooks/use-mobile';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Separator } from '@product-intelligence/ui/components/separator';
+import { useIsMobile } from '@product-scout/ui/hooks/use-mobile';
+import { Button } from '@product-scout/ui/components/button';
+import { Input } from '@product-scout/ui/components/input';
+import { Separator } from '@product-scout/ui/components/separator';
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-} from '@product-intelligence/ui/components/sheet';
-import { Skeleton } from '@product-intelligence/ui/components/skeleton';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@product-intelligence/ui/components/tooltip';
+} from '@product-scout/ui/components/sheet';
+import { Skeleton } from '@product-scout/ui/components/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@product-scout/ui/components/tooltip';
 import { PanelLeftIcon } from 'lucide-react';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';

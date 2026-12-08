@@ -1,4 +1,4 @@
-import { MarketEntryStrategySchema } from '@product-intelligence/contracts';
+import { MarketEntryStrategySchema } from '@product-scout/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { buildMarketEntryStrategy, generateMarketEntryStrategy } from './engine.ts';

@@ -147,7 +147,7 @@ test('extension extracts a fixture Etsy search page and updates its overlay', as
   if (!existsSync(join(EXTENSION_DIR, 'manifest.json'))) {
     test.skip(
       true,
-      'Extension build is missing. Run `pnpm --filter @product-intelligence/extension build` first.',
+      'Extension build is missing. Run `pnpm --filter @product-scout/extension build` first.',
     );
     return;
   }

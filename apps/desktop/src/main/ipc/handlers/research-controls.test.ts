@@ -1,5 +1,5 @@
-import type { ResearchService } from '@product-intelligence/core';
-import type { ResearchTask, ResearchTaskStep } from '@product-intelligence/contracts';
+import type { ResearchService } from '@product-scout/core';
+import type { ResearchTask, ResearchTaskStep } from '@product-scout/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RESEARCH_CONTROL_CHANNELS, createResearchControlIpcHandlers } from './research-controls';

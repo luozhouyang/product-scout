@@ -7,7 +7,7 @@
  * (paths and schema messages, never the raw output).
  */
 
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 import type { z } from 'zod';
 
 export interface AgentOutputIssue {

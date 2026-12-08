@@ -1,14 +1,14 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Card, CardContent } from '@product-intelligence/ui/components/card';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Card, CardContent } from '@product-scout/ui/components/card';
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-} from '@product-intelligence/ui/components/sheet';
-import type { Evidence } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/sheet';
+import type { Evidence } from '@product-scout/contracts';
 import { CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 

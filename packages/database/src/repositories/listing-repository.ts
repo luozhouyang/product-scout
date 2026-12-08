@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
 
-import type { JsonObject } from '@product-intelligence/contracts';
+import type { JsonObject } from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { platformListings } from '../schema/index.ts';

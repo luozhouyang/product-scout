@@ -6,12 +6,8 @@ import type {
   ResearchTask,
   ResearchTaskStep,
   SellerObservation,
-} from '@product-intelligence/contracts';
-import type {
-  ListingRecord,
-  OpportunityScoreRecord,
-  SellerRecord,
-} from '@product-intelligence/core';
+} from '@product-scout/contracts';
+import type { ListingRecord, OpportunityScoreRecord, SellerRecord } from '@product-scout/core';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,
@@ -24,7 +20,7 @@ import {
   resolveFeeRule,
   simulateProfit,
   validateMarket,
-} from '@product-intelligence/core';
+} from '@product-scout/core';
 
 import type { McpServices } from './services.ts';
 

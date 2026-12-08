@@ -1,6 +1,6 @@
-import type { JsonObject, Supplier, SupplierUpsert } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+import type { JsonObject, Supplier, SupplierUpsert } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
@@ -8,10 +8,10 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Label } from '@product-intelligence/ui/components/label';
-import { Textarea } from '@product-intelligence/ui/components/textarea';
+} from '@product-scout/ui/components/card';
+import { Input } from '@product-scout/ui/components/input';
+import { Label } from '@product-scout/ui/components/label';
+import { Textarea } from '@product-scout/ui/components/textarea';
 import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 

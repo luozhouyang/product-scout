@@ -1,4 +1,4 @@
-import type { DataQuality, EvidenceSourceType } from '@product-intelligence/contracts';
+import type { DataQuality, EvidenceSourceType } from '@product-scout/contracts';
 
 /**
  * Per-record quality assessment.

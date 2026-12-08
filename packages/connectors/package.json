@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/connectors",
+  "name": "@product-scout/connectors",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@product-intelligence/connector-sdk": "workspace:*",
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/shared": "workspace:*"
+    "@product-scout/connector-sdk": "workspace:*",
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 import { z } from 'zod';
 
 import { registerResources } from './resources.ts';

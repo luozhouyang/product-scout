@@ -11,7 +11,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
   SidebarSeparator,
-} from '@product-intelligence/ui/components/sidebar';
+} from '@product-scout/ui/components/sidebar';
 import {
   Brain,
   Calculator,

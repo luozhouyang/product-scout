@@ -1,4 +1,4 @@
-@import '@product-intelligence/ui/globals.css';
+@import '@product-scout/ui/globals.css';
 
 :root {
   --success: var(--chart-2);

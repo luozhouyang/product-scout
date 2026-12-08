@@ -7,17 +7,14 @@ import type {
   ResearchTaskInput,
   ResearchTaskStep,
   TaskStatus,
-} from '@product-intelligence/contracts';
-import {
-  CollectResultPayloadSchema,
-  ResearchTaskInputSchema,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
+import { CollectResultPayloadSchema, ResearchTaskInputSchema } from '@product-scout/contracts';
 import {
   runDataPipeline,
   type AdapterListing,
   type PipelineDeps,
   type PipelineResult,
-} from '@product-intelligence/data-engine';
+} from '@product-scout/data-engine';
 import {
   CollectionChunkRepository,
   EvidenceRepository,
@@ -27,9 +24,9 @@ import {
   SellerRepository,
   reviews,
   type DatabaseHandle,
-} from '@product-intelligence/database';
-import { AppError, newId } from '@product-intelligence/shared';
-import { SqliteTaskStore, type TaskStore } from '@product-intelligence/task-engine';
+} from '@product-scout/database';
+import { AppError, newId } from '@product-scout/shared';
+import { SqliteTaskStore, type TaskStore } from '@product-scout/task-engine';
 
 import type { EventBus } from '../events/event-bus.ts';
 

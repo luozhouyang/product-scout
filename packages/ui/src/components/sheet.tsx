@@ -2,9 +2,9 @@
 
 import * as React from 'react';
 import { Dialog as SheetPrimitive } from '@base-ui-components/react/dialog';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 
-import { Button } from '@product-intelligence/ui/components/button';
+import { Button } from '@product-scout/ui/components/button';
 import { XIcon } from 'lucide-react';
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {

@@ -7,8 +7,8 @@ import {
   AiProviderUpsertSchema,
   type AiProvider,
   type AiProviderUpsert,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Persisted AI provider metadata (architecture §17.4).

@@ -3,8 +3,8 @@ import type {
   NormalizedListing,
   NormalizedReview,
   SellerDetail,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import { completeness, mergeTallies, tally, type FieldTally } from '../../extractors/completeness';
 import { attr, parseCount, queryAllPriority, queryFirst, text } from '../../extractors/dom';

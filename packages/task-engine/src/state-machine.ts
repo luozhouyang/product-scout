@@ -1,4 +1,4 @@
-import type { TaskStatus } from '@product-intelligence/contracts';
+import type { TaskStatus } from '@product-scout/contracts';
 import { createMachine } from 'xstate';
 
 type TaskEvent = { type: TaskStatus };

@@ -2,8 +2,8 @@ import type {
   DatabaseBackupInput,
   DatabaseBackupResult,
   DatabaseInfo,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Local SQLite diagnostics and backups. The container implements this over the

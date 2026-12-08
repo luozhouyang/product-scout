@@ -9,8 +9,8 @@ import {
   ChannelHelloSchema,
   MessageEnvelopeSchema,
   type MessageEnvelope,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import type { PairingManager } from './pairing.ts';

@@ -1,4 +1,4 @@
-import { Button } from '@product-intelligence/ui/components/button';
+import { Button } from '@product-scout/ui/components/button';
 import { useState } from 'react';
 
 import { useT } from '../../i18n';

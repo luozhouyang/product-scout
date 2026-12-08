@@ -1,4 +1,4 @@
-import type { Platform } from '@product-intelligence/contracts';
+import type { Platform } from '@product-scout/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import {

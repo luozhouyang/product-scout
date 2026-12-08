@@ -10,8 +10,8 @@ import {
   type SourcingConnector,
   type SupplierQuoteInput,
   type SupplierSearchInput,
-} from '@product-intelligence/connector-sdk';
-import type { JsonValue, Supplier, SupplierQuote } from '@product-intelligence/contracts';
+} from '@product-scout/connector-sdk';
+import type { JsonValue, Supplier, SupplierQuote } from '@product-scout/contracts';
 
 import {
   fetchJson,

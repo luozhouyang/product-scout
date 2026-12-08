@@ -1,5 +1,5 @@
-import type { AppInfo } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { AppInfo } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Read-only application metadata used by `app.getInfo`.

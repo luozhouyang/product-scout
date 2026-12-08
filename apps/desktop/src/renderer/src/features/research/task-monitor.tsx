@@ -1,5 +1,5 @@
-import type { TaskStatus } from '@product-intelligence/contracts';
-import { Badge } from '@product-intelligence/ui/components/badge';
+import type { TaskStatus } from '@product-scout/contracts';
+import { Badge } from '@product-scout/ui/components/badge';
 
 import { formatDuration } from '../../components/task-diagnostics';
 import { translate, useT, type TranslateFunction } from '../../i18n';

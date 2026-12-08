@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Evidence, Opportunity, ResearchReport } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { Evidence, Opportunity, ResearchReport } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {

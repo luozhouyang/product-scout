@@ -1,4 +1,4 @@
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 

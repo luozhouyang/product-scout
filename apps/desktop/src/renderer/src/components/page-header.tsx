@@ -1,4 +1,4 @@
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 import type { ReactNode } from 'react';
 
 import { useT } from '../i18n';

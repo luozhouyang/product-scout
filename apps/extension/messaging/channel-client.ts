@@ -9,7 +9,7 @@ import {
   MessageEnvelopeSchema,
   type ChannelHealth,
   type MessageEnvelope,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { browser } from 'wxt/browser';
 
 export type ConnectionStatus =

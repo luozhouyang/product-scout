@@ -3,7 +3,7 @@ import type {
   ResearchTaskInput,
   ResearchTaskStep,
   TaskStatus,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 export interface CreateTaskInput {
   id: string;

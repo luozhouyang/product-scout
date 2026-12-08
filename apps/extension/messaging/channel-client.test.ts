@@ -1,4 +1,4 @@
-import type { MessageEnvelope } from '@product-intelligence/contracts';
+import type { MessageEnvelope } from '@product-scout/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChannelClient, type ChannelSocketLike, type ChannelTokenStore } from './channel-client.ts';

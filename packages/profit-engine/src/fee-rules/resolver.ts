@@ -1,4 +1,4 @@
-import type { PlatformFeeRule } from '@product-intelligence/contracts';
+import type { PlatformFeeRule } from '@product-scout/contracts';
 
 import {
   type FeeRuleConfidence,

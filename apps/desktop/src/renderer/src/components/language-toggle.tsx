@@ -1,5 +1,5 @@
-import { Button } from '@product-intelligence/ui/components/button';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { Button } from '@product-scout/ui/components/button';
+import { cn } from '@product-scout/ui/lib/utils';
 
 import { useI18n, type Locale } from '../i18n';
 

@@ -1,4 +1,4 @@
-import type { ProfitSimulationResult } from '@product-intelligence/contracts';
+import type { ProfitSimulationResult } from '@product-scout/contracts';
 import {
   Table,
   TableBody,
@@ -6,7 +6,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@product-intelligence/ui/components/table';
+} from '@product-scout/ui/components/table';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT } from '../../i18n';

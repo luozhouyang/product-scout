@@ -1,5 +1,5 @@
 import { Progress as ProgressPrimitive } from '@base-ui-components/react/progress';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 
 function Progress({ className, children, value, ...props }: ProgressPrimitive.Root.Props) {
   return (

@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 
 import {
   Dialog,
@@ -10,8 +10,8 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@product-intelligence/ui/components/dialog';
-import { InputGroup, InputGroupAddon } from '@product-intelligence/ui/components/input-group';
+} from '@product-scout/ui/components/dialog';
+import { InputGroup, InputGroupAddon } from '@product-scout/ui/components/input-group';
 import { SearchIcon, CheckIcon } from 'lucide-react';
 
 function Command({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {

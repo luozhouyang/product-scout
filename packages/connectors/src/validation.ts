@@ -1,8 +1,4 @@
-import {
-  NonNegativeNumberSchema,
-  ScoreSchema,
-  type JsonValue,
-} from '@product-intelligence/contracts';
+import { NonNegativeNumberSchema, ScoreSchema, type JsonValue } from '@product-scout/contracts';
 
 /**
  * Response-shape helpers. Connectors package does not depend on `zod`

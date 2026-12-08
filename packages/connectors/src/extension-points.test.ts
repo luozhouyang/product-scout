@@ -1,4 +1,4 @@
-import { ConnectorRegistry, unsupported } from '@product-intelligence/connector-sdk';
+import { ConnectorRegistry, unsupported } from '@product-scout/connector-sdk';
 import { describe, expect, it } from 'vitest';
 
 /**

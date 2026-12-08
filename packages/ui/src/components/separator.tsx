@@ -1,5 +1,5 @@
 import { Separator as SeparatorPrimitive } from '@base-ui-components/react/separator';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { cn } from '@product-scout/ui/lib/utils';
 
 function Separator({ className, orientation = 'horizontal', ...props }: SeparatorPrimitive.Props) {
   return (

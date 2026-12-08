@@ -1,5 +1,5 @@
-import type { CollectAction } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { CollectAction } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import { etsySelectors } from '../adapters/etsy/selectors';
 import { TEMU_SELECTORS } from '../adapters/temu/selectors';

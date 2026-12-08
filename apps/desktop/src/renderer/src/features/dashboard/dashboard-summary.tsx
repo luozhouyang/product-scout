@@ -1,13 +1,13 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import type { DashboardCounts, Opportunity, ResearchTask } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/card';
+import type { DashboardCounts, Opportunity, ResearchTask } from '@product-scout/contracts';
 import {
   Activity,
   ChartNoAxesCombined,

@@ -10,14 +10,14 @@ import type {
   SellerObservation,
   Supplier,
   SupplierQuote,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import type {
   CoreContainer,
   ListingRecord,
   OpportunityScoreRecord,
   SellerRecord,
   SellerStats,
-} from '@product-intelligence/core';
+} from '@product-scout/core';
 
 /**
  * Narrow application-service ports used by the research tools.

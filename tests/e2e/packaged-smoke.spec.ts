@@ -10,7 +10,7 @@ import { join, relative } from 'node:path';
  *
  * The packaged directory is produced by:
  *
- *   pnpm --filter @product-intelligence/desktop package --dir
+ *   pnpm --filter @product-scout/desktop package --dir
  *
  * electron-builder writes into `apps/desktop/release`; the exact unpacked
  * folder differs per host (mac/mac-arm64, win-unpacked, linux-unpacked), so the
@@ -84,7 +84,7 @@ test('packaged desktop app boots, migrates the database and closes gracefully', 
   if (executablePath === undefined) {
     test.skip(
       true,
-      'No packaged app found. Run `pnpm --filter @product-intelligence/desktop package --dir` first.',
+      'No packaged app found. Run `pnpm --filter @product-scout/desktop package --dir` first.',
     );
     return;
   }

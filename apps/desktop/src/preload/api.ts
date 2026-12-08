@@ -9,7 +9,7 @@ import type {
   IpcInput,
   IpcOutput,
   RespondPairingInput,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 /** Browser-side shape of Electron's `ipcRenderer`; injected for testability. */
 export interface IpcRendererLike {

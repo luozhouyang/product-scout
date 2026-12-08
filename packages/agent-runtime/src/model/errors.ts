@@ -6,7 +6,7 @@
  * into the shared `AppError` contract.
  */
 
-import { AppError, isAppError } from '@product-intelligence/shared';
+import { AppError, isAppError } from '@product-scout/shared';
 
 export interface ModelErrorOptions {
   provider?: string;

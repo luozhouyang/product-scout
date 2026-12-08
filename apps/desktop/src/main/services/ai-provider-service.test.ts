@@ -1,4 +1,4 @@
-import type { AiProvider } from '@product-intelligence/contracts';
+import type { AiProvider } from '@product-scout/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AiProviderService, type AiModelConfig } from './ai-provider-service.ts';

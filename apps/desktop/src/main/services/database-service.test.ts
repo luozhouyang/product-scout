@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { createDatabase, type DatabaseHandle } from '@product-intelligence/database';
+import { createDatabase, type DatabaseHandle } from '@product-scout/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DesktopDatabaseService, resolveMigrationsFolder } from './database-service.ts';

@@ -7,7 +7,7 @@ import type {
   ResearchTaskInput,
   ResearchTaskStep,
   TaskStatus,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { researchReports, researchTaskSteps, researchTasks } from '../schema/index.ts';

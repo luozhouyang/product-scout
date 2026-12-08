@@ -3,7 +3,7 @@ import type {
   RespondPairingInput,
   RespondPairingResult,
   RevokePairingResult,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { PairingManager } from './pairing.ts';
 

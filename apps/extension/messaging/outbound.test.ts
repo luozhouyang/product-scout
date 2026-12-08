@@ -1,4 +1,4 @@
-import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligence/contracts';
+import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-scout/contracts';
 import { describe, expect, it } from 'vitest';
 
 import type { ChannelClient } from './channel-client.ts';
