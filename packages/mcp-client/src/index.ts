@@ -15,6 +15,16 @@ export {
   resolveToolPolicy,
   type ToolClassification,
 } from './approval.ts';
+export { SELLERSPRITE_TOOL_POLICIES } from './presets.ts';
+export {
+  GLOBAL_EXTERNAL_TOOL_BUDGET,
+  planExposure,
+  type ExcludedEntry,
+  type ExclusionReason,
+  type ExposureCatalogEntry,
+  type ExposureEntry,
+  type ExposurePlan,
+} from './exposure.ts';
 export { secretKeyFor, secretKeysFor } from './secrets.ts';
 export {
   MAX_TOOL_NAME_LENGTH,
