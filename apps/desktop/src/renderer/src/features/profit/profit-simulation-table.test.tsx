@@ -4,8 +4,10 @@ import type {
   ProfitSimulationResult,
 } from '@product-intelligence/contracts';
 import { render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { ProfitSimulationTable, formatMoney, formatPercent } from './profit-simulation-table';
 
 const BASE_INPUT: ProfitCalculationInput = {
@@ -46,9 +48,13 @@ function row(label: string, input: ProfitCalculationInput): ProfitSimulationResu
   return { label, input, result: BASE_RESULT };
 }
 
+function renderTable(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
 describe('ProfitSimulationTable', () => {
   it('renders only the rows returned by the simulation', () => {
-    render(
+    renderTable(
       <ProfitSimulationTable
         rows={[
           row('sellingPrice=29.99', { ...BASE_INPUT, sellingPrice: 29.99 }),
@@ -70,22 +76,36 @@ describe('ProfitSimulationTable', () => {
   });
 
   it('shows an explicit empty state when no rows are returned', () => {
-    render(<ProfitSimulationTable rows={[]} />);
+    renderTable(<ProfitSimulationTable rows={[]} />);
 
     expect(screen.getByText('No simulation rows returned')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('shows loading, not-run and error states honestly', () => {
-    const { rerender } = render(<ProfitSimulationTable isLoading />);
+    const { rerender } = renderTable(<ProfitSimulationTable isLoading />);
     expect(screen.getByText('Running simulation…')).toBeInTheDocument();
 
-    rerender(<ProfitSimulationTable />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ProfitSimulationTable />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No simulation yet')).toBeInTheDocument();
 
-    rerender(<ProfitSimulationTable rows={[]} error="Simulation request failed." />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ProfitSimulationTable rows={[]} error="Simulation request failed." />
+      </I18nProvider>,
+    );
     expect(screen.getByText('Simulation unavailable')).toBeInTheDocument();
     expect(screen.getByText('Simulation request failed.')).toBeInTheDocument();
+  });
+
+  it('renders Chinese copy by default', () => {
+    render(<ProfitSimulationTable rows={[]} />);
+
+    expect(screen.getByText('未返回模拟结果')).toBeInTheDocument();
   });
 
   it('formats money and percentages deterministically', () => {

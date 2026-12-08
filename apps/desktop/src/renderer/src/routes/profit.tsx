@@ -1,6 +1,7 @@
 import { PageHeader } from '../components/page-header';
 import { PageShell } from '../components/page-shell';
 import { ProfitCalculator } from '../features/profit/profit-calculator';
+import { useT } from '../i18n';
 
 /**
  * Profit calculator route (§15.1).
@@ -10,12 +11,10 @@ import { ProfitCalculator } from '../features/profit/profit-calculator';
  * from the profit IPC channels.
  */
 export function ProfitCalculatorPage() {
+  const t = useT();
   return (
     <PageShell>
-      <PageHeader
-        title="Profit Calculator"
-        description="Model landed cost, fees, shipping and target margin before committing to a product."
-      />
+      <PageHeader title={t('profit.page.title')} description={t('profit.page.description')} />
       <ProfitCalculator />
     </PageShell>
   );

@@ -3,6 +3,7 @@ import type {
   ProductCostProfile,
   ProfitCalculationInput,
   ProfitCalculationResult,
+  ProfitScenario,
   ProfitSimulationInput,
   ProfitSimulationResult,
 } from '@product-intelligence/contracts';
@@ -20,8 +21,10 @@ import { Label } from '@product-intelligence/ui/components/label';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
-import { redactFailureReason } from '../../components/task-diagnostics';
-import { invokeIpc, isIpcClientError } from '../../lib/ipc';
+import { useT, type TranslateFunction } from '../../i18n';
+import { invokeIpc } from '../../lib/ipc';
+import { describeActionError, type ActionError } from './profit-errors';
+import { ProfitScenarioList } from './profit-scenario-list';
 import { ProfitSimulationTable, formatMoney, formatPercent } from './profit-simulation-table';
 
 type CostFieldKey =
@@ -54,18 +57,18 @@ interface FormState extends Record<CostFieldKey, string> {
   verifiedAt: string;
 }
 
-const COST_FIELDS: readonly { key: CostFieldKey; label: string }[] = [
-  { key: 'purchaseCost', label: 'Purchase cost' },
-  { key: 'productionCost', label: 'Production cost' },
-  { key: 'packagingCost', label: 'Packaging cost' },
-  { key: 'inboundShipping', label: 'Inbound shipping' },
-  { key: 'outboundShipping', label: 'Outbound shipping' },
-  { key: 'platformFees', label: 'Platform fees' },
-  { key: 'paymentFees', label: 'Payment fees' },
-  { key: 'advertisingCost', label: 'Advertising cost' },
-  { key: 'refundAllowance', label: 'Refund allowance' },
-  { key: 'taxCost', label: 'Tax cost' },
-  { key: 'otherCosts', label: 'Other costs' },
+const COST_FIELDS: readonly { key: CostFieldKey; labelKey: string }[] = [
+  { key: 'purchaseCost', labelKey: 'profit.form.cost.purchaseCost' },
+  { key: 'productionCost', labelKey: 'profit.form.cost.productionCost' },
+  { key: 'packagingCost', labelKey: 'profit.form.cost.packagingCost' },
+  { key: 'inboundShipping', labelKey: 'profit.form.cost.inboundShipping' },
+  { key: 'outboundShipping', labelKey: 'profit.form.cost.outboundShipping' },
+  { key: 'platformFees', labelKey: 'profit.form.cost.platformFees' },
+  { key: 'paymentFees', labelKey: 'profit.form.cost.paymentFees' },
+  { key: 'advertisingCost', labelKey: 'profit.form.cost.advertisingCost' },
+  { key: 'refundAllowance', labelKey: 'profit.form.cost.refundAllowance' },
+  { key: 'taxCost', labelKey: 'profit.form.cost.taxCost' },
+  { key: 'otherCosts', labelKey: 'profit.form.cost.otherCosts' },
 ];
 
 function todayDateInput(): string {
@@ -102,44 +105,65 @@ function createEmptyForm(): FormState {
   };
 }
 
-interface ActionError {
-  code?: string | undefined;
-  message: string;
+/** Render a 0–1 fee rate as the percentage string the form expects. */
+function percentInput(value: number | undefined): string {
+  if (value === undefined) {
+    return '';
+  }
+  return String(Math.round(value * 10000) / 100);
+}
+
+function dateInput(value: string | undefined): string {
+  return value === undefined ? '' : value.slice(0, 10);
+}
+
+/** Populate the editable form from a persisted scenario input. */
+function formFromInput(input: ProfitCalculationInput): FormState {
+  const { costs, feeRule } = input;
+  return {
+    sellingPrice: String(input.sellingPrice),
+    quantity: String(input.quantity),
+    currency: costs.currency,
+    platform: feeRule.platform,
+    market: feeRule.market,
+    effectiveFrom: dateInput(feeRule.effectiveFrom),
+    effectiveTo: dateInput(feeRule.effectiveTo),
+    transactionFeeRate: percentInput(feeRule.transactionFeeRate),
+    paymentFeeRate: percentInput(feeRule.paymentFeeRate),
+    referralFeeRate: percentInput(feeRule.referralFeeRate),
+    fixedPaymentFee: feeRule.fixedPaymentFee === undefined ? '' : String(feeRule.fixedPaymentFee),
+    listingFee: feeRule.listingFee === undefined ? '' : String(feeRule.listingFee),
+    sourceUrl: feeRule.sourceUrl ?? '',
+    verifiedAt: dateInput(feeRule.verifiedAt),
+    purchaseCost: String(costs.purchaseCost),
+    productionCost: String(costs.productionCost),
+    packagingCost: String(costs.packagingCost),
+    inboundShipping: String(costs.inboundShipping),
+    outboundShipping: String(costs.outboundShipping),
+    platformFees: String(costs.platformFees),
+    paymentFees: String(costs.paymentFees),
+    advertisingCost: String(costs.advertisingCost),
+    refundAllowance: String(costs.refundAllowance),
+    taxCost: String(costs.taxCost),
+    otherCosts: String(costs.otherCosts),
+  };
 }
 
 type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 type BuildResult = { ok: true; input: ProfitCalculationInput } | { ok: false; error: string };
 
-function describeActionError(error: unknown, fallback: string): ActionError {
-  const rawMessage =
-    isIpcClientError(error) || error instanceof Error
-      ? error.message
-      : typeof error === 'object' &&
-          error !== null &&
-          'message' in error &&
-          typeof (error as { message?: unknown }).message === 'string'
-        ? ((error as { message: string }).message ?? '')
-        : '';
-  const message = redactFailureReason(rawMessage === '' ? undefined : rawMessage) ?? fallback;
-
-  if (isIpcClientError(error)) {
-    return { code: error.code, message };
-  }
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  return {
-    ...(typeof code === 'string' && code.length > 0 ? { code } : {}),
-    message,
-  };
-}
-
-function requiredNonNegative(value: string, label: string): ParseResult<number> {
+function requiredNonNegative(
+  value: string,
+  label: string,
+  t: TranslateFunction,
+): ParseResult<number> {
   const trimmed = value.trim();
   if (trimmed === '') {
-    return { ok: false, error: `${label} is required.` };
+    return { ok: false, error: t('profit.validation.required', { field: label }) };
   }
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    return { ok: false, error: `${label} must be a non-negative number.` };
+    return { ok: false, error: t('profit.validation.nonNegative', { field: label }) };
   }
   return { ok: true, value: parsed };
 }
@@ -148,6 +172,7 @@ function optionalNonNegative(
   value: string,
   label: string,
   emptyValue: number,
+  t: TranslateFunction,
 ): ParseResult<number> {
   const trimmed = value.trim();
   if (trimmed === '') {
@@ -155,32 +180,40 @@ function optionalNonNegative(
   }
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    return { ok: false, error: `${label} must be a non-negative number.` };
+    return { ok: false, error: t('profit.validation.nonNegative', { field: label }) };
   }
   return { ok: true, value: parsed };
 }
 
-function optionalAmount(value: string, label: string): ParseResult<number | undefined> {
+function optionalAmount(
+  value: string,
+  label: string,
+  t: TranslateFunction,
+): ParseResult<number | undefined> {
   const trimmed = value.trim();
   if (trimmed === '') {
     return { ok: true, value: undefined };
   }
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    return { ok: false, error: `${label} must be a non-negative number.` };
+    return { ok: false, error: t('profit.validation.nonNegative', { field: label }) };
   }
   return { ok: true, value: parsed };
 }
 
 /** Fee-rule rates are entered as percentages and sent as 0–1 fractions. */
-function optionalPercent(value: string, label: string): ParseResult<number | undefined> {
+function optionalPercent(
+  value: string,
+  label: string,
+  t: TranslateFunction,
+): ParseResult<number | undefined> {
   const trimmed = value.trim();
   if (trimmed === '') {
     return { ok: true, value: undefined };
   }
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
-    return { ok: false, error: `${label} must be between 0 and 100.` };
+    return { ok: false, error: t('profit.validation.between0And100', { field: label }) };
   }
   return { ok: true, value: parsed / 100 };
 }
@@ -194,106 +227,168 @@ function dateInputToIso(value: string): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-function buildInput(form: FormState): BuildResult {
-  const sellingPrice = requiredNonNegative(form.sellingPrice, 'Selling price');
+function buildInput(form: FormState, t: TranslateFunction): BuildResult {
+  const sellingPrice = requiredNonNegative(form.sellingPrice, t('profit.form.sellingPrice'), t);
   if (!sellingPrice.ok) {
     return sellingPrice;
   }
 
   const quantity = Number(form.quantity.trim());
   if (!Number.isInteger(quantity) || quantity <= 0) {
-    return { ok: false, error: 'Quantity must be a positive whole number.' };
+    return { ok: false, error: t('profit.validation.positiveInteger') };
   }
 
   const platform = form.platform.trim();
   if (platform === '') {
-    return { ok: false, error: 'Platform is required.' };
+    return {
+      ok: false,
+      error: t('profit.validation.required', { field: t('profit.form.platform') }),
+    };
   }
   const market = form.market.trim();
   if (market === '') {
-    return { ok: false, error: 'Market is required.' };
+    return {
+      ok: false,
+      error: t('profit.validation.required', { field: t('profit.form.market') }),
+    };
   }
 
   const currency = form.currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
-    return { ok: false, error: 'Currency must be a three-letter ISO 4217 code.' };
+    return { ok: false, error: t('profit.validation.currency') };
   }
 
   const effectiveFrom = dateInputToIso(form.effectiveFrom);
   if (effectiveFrom === undefined) {
-    return { ok: false, error: 'Effective from is required.' };
+    return {
+      ok: false,
+      error: t('profit.validation.required', { field: t('profit.form.effectiveFrom') }),
+    };
   }
   const effectiveTo = dateInputToIso(form.effectiveTo);
   if (form.effectiveTo.trim() !== '' && effectiveTo === undefined) {
-    return { ok: false, error: 'Effective to must be a valid date.' };
+    return { ok: false, error: t('profit.validation.effectiveTo') };
   }
   const verifiedAt = dateInputToIso(form.verifiedAt);
   if (form.verifiedAt.trim() !== '' && verifiedAt === undefined) {
-    return { ok: false, error: 'Verified at must be a valid date.' };
+    return { ok: false, error: t('profit.validation.verifiedAt') };
   }
 
-  const purchaseCost = optionalNonNegative(form.purchaseCost, 'Purchase cost', 0);
+  const purchaseCost = optionalNonNegative(
+    form.purchaseCost,
+    t('profit.form.cost.purchaseCost'),
+    0,
+    t,
+  );
   if (!purchaseCost.ok) {
     return purchaseCost;
   }
-  const productionCost = optionalNonNegative(form.productionCost, 'Production cost', 0);
+  const productionCost = optionalNonNegative(
+    form.productionCost,
+    t('profit.form.cost.productionCost'),
+    0,
+    t,
+  );
   if (!productionCost.ok) {
     return productionCost;
   }
-  const packagingCost = optionalNonNegative(form.packagingCost, 'Packaging cost', 0);
+  const packagingCost = optionalNonNegative(
+    form.packagingCost,
+    t('profit.form.cost.packagingCost'),
+    0,
+    t,
+  );
   if (!packagingCost.ok) {
     return packagingCost;
   }
-  const inboundShipping = optionalNonNegative(form.inboundShipping, 'Inbound shipping', 0);
+  const inboundShipping = optionalNonNegative(
+    form.inboundShipping,
+    t('profit.form.cost.inboundShipping'),
+    0,
+    t,
+  );
   if (!inboundShipping.ok) {
     return inboundShipping;
   }
-  const outboundShipping = optionalNonNegative(form.outboundShipping, 'Outbound shipping', 0);
+  const outboundShipping = optionalNonNegative(
+    form.outboundShipping,
+    t('profit.form.cost.outboundShipping'),
+    0,
+    t,
+  );
   if (!outboundShipping.ok) {
     return outboundShipping;
   }
-  const platformFees = optionalNonNegative(form.platformFees, 'Platform fees', 0);
+  const platformFees = optionalNonNegative(
+    form.platformFees,
+    t('profit.form.cost.platformFees'),
+    0,
+    t,
+  );
   if (!platformFees.ok) {
     return platformFees;
   }
-  const paymentFees = optionalNonNegative(form.paymentFees, 'Payment fees', 0);
+  const paymentFees = optionalNonNegative(
+    form.paymentFees,
+    t('profit.form.cost.paymentFees'),
+    0,
+    t,
+  );
   if (!paymentFees.ok) {
     return paymentFees;
   }
-  const advertisingCost = optionalNonNegative(form.advertisingCost, 'Advertising cost', 0);
+  const advertisingCost = optionalNonNegative(
+    form.advertisingCost,
+    t('profit.form.cost.advertisingCost'),
+    0,
+    t,
+  );
   if (!advertisingCost.ok) {
     return advertisingCost;
   }
-  const refundAllowance = optionalNonNegative(form.refundAllowance, 'Refund allowance', 0);
+  const refundAllowance = optionalNonNegative(
+    form.refundAllowance,
+    t('profit.form.cost.refundAllowance'),
+    0,
+    t,
+  );
   if (!refundAllowance.ok) {
     return refundAllowance;
   }
-  const taxCost = optionalNonNegative(form.taxCost, 'Tax cost', 0);
+  const taxCost = optionalNonNegative(form.taxCost, t('profit.form.cost.taxCost'), 0, t);
   if (!taxCost.ok) {
     return taxCost;
   }
-  const otherCosts = optionalNonNegative(form.otherCosts, 'Other costs', 0);
+  const otherCosts = optionalNonNegative(form.otherCosts, t('profit.form.cost.otherCosts'), 0, t);
   if (!otherCosts.ok) {
     return otherCosts;
   }
 
-  const transactionFeeRate = optionalPercent(form.transactionFeeRate, 'Transaction fee rate');
+  const transactionFeeRate = optionalPercent(
+    form.transactionFeeRate,
+    t('profit.form.transactionFeeRate'),
+    t,
+  );
   if (!transactionFeeRate.ok) {
     return transactionFeeRate;
   }
-  const paymentFeeRate = optionalPercent(form.paymentFeeRate, 'Payment fee rate');
+  const paymentFeeRate = optionalPercent(form.paymentFeeRate, t('profit.form.paymentFeeRate'), t);
   if (!paymentFeeRate.ok) {
     return paymentFeeRate;
   }
-  const referralFeeRate = optionalPercent(form.referralFeeRate, 'Referral fee rate');
+  const referralFeeRate = optionalPercent(
+    form.referralFeeRate,
+    t('profit.form.referralFeeRate'),
+    t,
+  );
   if (!referralFeeRate.ok) {
     return referralFeeRate;
   }
-  const fixedPaymentFee = optionalAmount(form.fixedPaymentFee, 'Fixed payment fee');
+  const fixedPaymentFee = optionalAmount(form.fixedPaymentFee, t('profit.form.fixedPaymentFee'), t);
   if (!fixedPaymentFee.ok) {
     return fixedPaymentFee;
   }
-  const listingFee = optionalAmount(form.listingFee, 'Listing fee');
+  const listingFee = optionalAmount(form.listingFee, t('profit.form.listingFee'), t);
   if (!listingFee.ok) {
     return listingFee;
   }
@@ -304,7 +399,7 @@ function buildInput(form: FormState): BuildResult {
       // The contract requires a URL; reject unusable input before the IPC call.
       new URL(sourceUrl);
     } catch {
-      return { ok: false, error: 'Source URL must be a valid URL.' };
+      return { ok: false, error: t('profit.validation.sourceUrl') };
     }
   }
 
@@ -354,6 +449,7 @@ function parseNumberList(
   value: string,
   label: string,
   options: { min: number; max?: number; divideBy100?: boolean; positive?: boolean },
+  t: TranslateFunction,
 ): ParseResult<number[]> {
   const parts = value
     .split(',')
@@ -369,15 +465,19 @@ function parseNumberList(
       (options.positive === true && parsed <= options.min) ||
       (options.max !== undefined && parsed > options.max);
     if (outOfBounds) {
-      const bounds =
+      const key =
         options.positive === true
-          ? `greater than ${options.min}`
+          ? 'profit.validation.list.greaterThan'
           : options.max === undefined
-            ? `at least ${options.min}`
-            : `between ${options.min} and ${options.max}`;
+            ? 'profit.validation.list.atLeast'
+            : 'profit.validation.list.between';
       return {
         ok: false,
-        error: `${label} must be a comma-separated list of numbers ${bounds}.`,
+        error: t(key, {
+          field: label,
+          min: options.min,
+          ...(options.max === undefined ? {} : { max: options.max }),
+        }),
       };
     }
     values.push(options.divideBy100 === true ? parsed / 100 : parsed);
@@ -453,27 +553,38 @@ function createEmptySimulationForm(): SimulationFormState {
 function resultMetrics(
   result: ProfitCalculationResult | undefined,
   currency: string,
+  t: TranslateFunction,
 ): ResultMetric[] {
+  const labels = {
+    revenue: t('profit.metric.revenue'),
+    totalVariableCost: t('profit.metric.totalVariableCost'),
+    grossProfit: t('profit.metric.grossProfit'),
+    netProfit: t('profit.metric.netProfit'),
+    grossMargin: t('profit.metric.grossMargin'),
+    netMargin: t('profit.metric.netMargin'),
+    breakEvenPrice: t('profit.metric.breakEvenPrice'),
+  };
+
   if (result === undefined) {
     return [
-      { label: 'Revenue', value: '—' },
-      { label: 'Total variable cost', value: '—' },
-      { label: 'Gross profit', value: '—' },
-      { label: 'Net profit', value: '—' },
-      { label: 'Gross margin', value: '—' },
-      { label: 'Net margin', value: '—' },
-      { label: 'Break-even price', value: '—' },
+      { label: labels.revenue, value: '—' },
+      { label: labels.totalVariableCost, value: '—' },
+      { label: labels.grossProfit, value: '—' },
+      { label: labels.netProfit, value: '—' },
+      { label: labels.grossMargin, value: '—' },
+      { label: labels.netMargin, value: '—' },
+      { label: labels.breakEvenPrice, value: '—' },
     ];
   }
 
   return [
-    { label: 'Revenue', value: formatMoney(result.revenue, currency) },
-    { label: 'Total variable cost', value: formatMoney(result.totalVariableCost, currency) },
-    { label: 'Gross profit', value: formatMoney(result.grossProfit, currency) },
-    { label: 'Net profit', value: formatMoney(result.netProfit, currency) },
-    { label: 'Gross margin', value: formatPercent(result.grossMargin) },
-    { label: 'Net margin', value: formatPercent(result.netMargin) },
-    { label: 'Break-even price', value: formatMoney(result.breakEvenPrice, currency) },
+    { label: labels.revenue, value: formatMoney(result.revenue, currency) },
+    { label: labels.totalVariableCost, value: formatMoney(result.totalVariableCost, currency) },
+    { label: labels.grossProfit, value: formatMoney(result.grossProfit, currency) },
+    { label: labels.netProfit, value: formatMoney(result.netProfit, currency) },
+    { label: labels.grossMargin, value: formatPercent(result.grossMargin) },
+    { label: labels.netMargin, value: formatPercent(result.netMargin) },
+    { label: labels.breakEvenPrice, value: formatMoney(result.breakEvenPrice, currency) },
   ];
 }
 
@@ -486,6 +597,7 @@ function resultMetrics(
  * so no fee rate or cost is invented before the user enters one.
  */
 export function ProfitCalculator() {
+  const t = useT();
   const [form, setForm] = useState<FormState>(createEmptyForm);
   const [result, setResult] = useState<ProfitCalculationResult | undefined>(undefined);
   const [resultCurrency, setResultCurrency] = useState('USD');
@@ -502,6 +614,8 @@ export function ProfitCalculator() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ActionError | undefined>(undefined);
   const [savedScenarioName, setSavedScenarioName] = useState<string | undefined>(undefined);
+  const [loadedScenarioName, setLoadedScenarioName] = useState<string | undefined>(undefined);
+  const [scenarioListVersion, setScenarioListVersion] = useState(0);
 
   const setField = (key: keyof FormState, value: string): void => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -509,7 +623,7 @@ export function ProfitCalculator() {
 
   const handleCalculate = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    const built = buildInput(form);
+    const built = buildInput(form, t);
     if (!built.ok) {
       setCalculateError({ message: built.error });
       return;
@@ -523,7 +637,7 @@ export function ProfitCalculator() {
         setResult(calculated);
         setResultCurrency(input.costs.currency);
       } catch (error) {
-        setCalculateError(describeActionError(error, 'The profit calculation failed.'));
+        setCalculateError(describeActionError(error, t('profit.error.calculateFailed')));
       } finally {
         setCalculating(false);
       }
@@ -531,31 +645,43 @@ export function ProfitCalculator() {
   };
 
   const handleSimulate = (): void => {
-    const built = buildInput(form);
+    const built = buildInput(form, t);
     if (!built.ok) {
       setSimulationError(built.error);
       setSimulationRows(undefined);
       return;
     }
 
-    const sellingPrices = parseNumberList(simulationForm.sellingPrices, 'Selling prices', {
-      min: 0,
-    });
-    const purchaseCosts = parseNumberList(simulationForm.purchaseCosts, 'Purchase costs', {
-      min: 0,
-    });
-    const advertisingCosts = parseNumberList(simulationForm.advertisingCosts, 'Advertising costs', {
-      min: 0,
-    });
-    const refundRates = parseNumberList(simulationForm.refundRates, 'Refund rates', {
-      min: 0,
-      max: 100,
-      divideBy100: true,
-    });
-    const exchangeRates = parseNumberList(simulationForm.exchangeRates, 'Exchange rates', {
-      min: 0,
-      positive: true,
-    });
+    const sellingPrices = parseNumberList(
+      simulationForm.sellingPrices,
+      t('profit.simulation.sellingPrices'),
+      { min: 0 },
+      t,
+    );
+    const purchaseCosts = parseNumberList(
+      simulationForm.purchaseCosts,
+      t('profit.simulation.purchaseCosts'),
+      { min: 0 },
+      t,
+    );
+    const advertisingCosts = parseNumberList(
+      simulationForm.advertisingCosts,
+      t('profit.simulation.advertisingCosts'),
+      { min: 0 },
+      t,
+    );
+    const refundRates = parseNumberList(
+      simulationForm.refundRates,
+      t('profit.simulation.refundRates'),
+      { min: 0, max: 100, divideBy100: true },
+      t,
+    );
+    const exchangeRates = parseNumberList(
+      simulationForm.exchangeRates,
+      t('profit.simulation.exchangeRates'),
+      { min: 0, positive: true },
+      t,
+    );
     if (!sellingPrices.ok) {
       setSimulationError(sellingPrices.error);
       return;
@@ -594,7 +720,7 @@ export function ProfitCalculator() {
         const rows = await invokeIpc('profit.simulate', input);
         setSimulationRows(rows);
       } catch (error) {
-        setSimulationError(describeActionError(error, 'The simulation failed.').message);
+        setSimulationError(describeActionError(error, t('profit.error.simulationFailed')).message);
       } finally {
         setSimulating(false);
       }
@@ -604,10 +730,10 @@ export function ProfitCalculator() {
   const handleSave = (): void => {
     const name = scenarioName.trim();
     if (name === '') {
-      setSaveError({ message: 'Scenario name is required.' });
+      setSaveError({ message: t('profit.validation.scenarioNameRequired') });
       return;
     }
-    const built = buildInput(form);
+    const built = buildInput(form, t);
     if (!built.ok) {
       setSaveError({ message: built.error });
       return;
@@ -620,35 +746,44 @@ export function ProfitCalculator() {
       try {
         const scenario = await invokeIpc('profit.saveScenario', { name, input: built.input });
         setSavedScenarioName(scenario.name);
+        setScenarioListVersion((current) => current + 1);
       } catch (error) {
-        setSaveError(describeActionError(error, 'Saving the scenario failed.'));
+        setSaveError(describeActionError(error, t('profit.error.saveFailed')));
       } finally {
         setSaving(false);
       }
     })();
   };
 
-  const metrics = resultMetrics(result, resultCurrency);
+  const handleLoadScenario = (scenario: ProfitScenario): void => {
+    setForm(formFromInput(scenario.input));
+    setResult(undefined);
+    setCalculateError(undefined);
+    setSimulationRows(undefined);
+    setSimulationError(undefined);
+    setSaveError(undefined);
+    setSavedScenarioName(undefined);
+    setLoadedScenarioName(scenario.name);
+  };
+
+  const metrics = resultMetrics(result, resultCurrency, t);
 
   return (
     <div className="flex flex-col gap-6">
       <form
-        aria-label="Profit calculation form"
+        aria-label={t('profit.form.ariaLabel')}
         className="flex flex-col gap-4"
         onSubmit={handleCalculate}
       >
         <Card>
           <CardHeader>
-            <CardTitle>Price and volume</CardTitle>
-            <CardDescription>
-              Enter your selling price and quantity. Results use the fee rule below and are
-              calculated by the main process.
-            </CardDescription>
+            <CardTitle>{t('profit.form.price.title')}</CardTitle>
+            <CardDescription>{t('profit.form.price.description')}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Field
               id="profit-selling-price"
-              label="Selling price"
+              label={t('profit.form.sellingPrice')}
               type="number"
               min="0"
               step="0.01"
@@ -657,7 +792,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-quantity"
-              label="Quantity"
+              label={t('profit.form.quantity')}
               type="number"
               min="1"
               step="1"
@@ -666,7 +801,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-currency"
-              label="Currency"
+              label={t('profit.form.currency')}
               value={form.currency}
               placeholder="USD"
               onChange={(value) => setField('currency', value)}
@@ -676,18 +811,15 @@ export function ProfitCalculator() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Product cost profile</CardTitle>
-            <CardDescription>
-              Amounts are per unit in the selected currency. Leave a field empty when the cost does
-              not apply.
-            </CardDescription>
+            <CardTitle>{t('profit.form.cost.title')}</CardTitle>
+            <CardDescription>{t('profit.form.cost.description')}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {COST_FIELDS.map((field) => (
               <Field
                 key={field.key}
                 id={`profit-${field.key}`}
-                label={field.label}
+                label={t(field.labelKey)}
                 type="number"
                 min="0"
                 step="0.01"
@@ -700,44 +832,41 @@ export function ProfitCalculator() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Platform fee rule</CardTitle>
-            <CardDescription>
-              Rates are percentages of the selling price; fixed fees and the listing fee are
-              amounts. Leave a rate empty when the rule does not define it.
-            </CardDescription>
+            <CardTitle>{t('profit.form.fee.title')}</CardTitle>
+            <CardDescription>{t('profit.form.fee.description')}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Field
               id="profit-platform"
-              label="Platform"
+              label={t('profit.form.platform')}
               value={form.platform}
-              placeholder="Etsy or Temu"
+              placeholder={t('profit.placeholder.platform')}
               onChange={(value) => setField('platform', value)}
             />
             <Field
               id="profit-market"
-              label="Market"
+              label={t('profit.form.market')}
               value={form.market}
-              placeholder="US"
+              placeholder={t('profit.placeholder.market')}
               onChange={(value) => setField('market', value)}
             />
             <Field
               id="profit-effective-from"
-              label="Effective from"
+              label={t('profit.form.effectiveFrom')}
               type="date"
               value={form.effectiveFrom}
               onChange={(value) => setField('effectiveFrom', value)}
             />
             <Field
               id="profit-effective-to"
-              label="Effective to"
+              label={t('profit.form.effectiveTo')}
               type="date"
               value={form.effectiveTo}
               onChange={(value) => setField('effectiveTo', value)}
             />
             <Field
               id="profit-transaction-fee-rate"
-              label="Transaction fee rate (%)"
+              label={t('profit.form.transactionFeeRate')}
               type="number"
               min="0"
               step="0.01"
@@ -746,7 +875,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-payment-fee-rate"
-              label="Payment fee rate (%)"
+              label={t('profit.form.paymentFeeRate')}
               type="number"
               min="0"
               step="0.01"
@@ -755,7 +884,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-referral-fee-rate"
-              label="Referral fee rate (%)"
+              label={t('profit.form.referralFeeRate')}
               type="number"
               min="0"
               step="0.01"
@@ -764,7 +893,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-fixed-payment-fee"
-              label="Fixed payment fee"
+              label={t('profit.form.fixedPaymentFee')}
               type="number"
               min="0"
               step="0.01"
@@ -773,7 +902,7 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-listing-fee"
-              label="Listing fee"
+              label={t('profit.form.listingFee')}
               type="number"
               min="0"
               step="0.01"
@@ -782,15 +911,15 @@ export function ProfitCalculator() {
             />
             <Field
               id="profit-source-url"
-              label="Source URL"
+              label={t('profit.form.sourceUrl')}
               type="url"
               value={form.sourceUrl}
-              placeholder="https://example.com/fee-schedule"
+              placeholder={t('profit.placeholder.sourceUrl')}
               onChange={(value) => setField('sourceUrl', value)}
             />
             <Field
               id="profit-verified-at"
-              label="Verified at"
+              label={t('profit.form.verifiedAt')}
               type="date"
               value={form.verifiedAt}
               onChange={(value) => setField('verifiedAt', value)}
@@ -800,7 +929,7 @@ export function ProfitCalculator() {
 
         <div>
           <Button type="submit" disabled={calculating}>
-            {calculating ? 'Calculating…' : 'Calculate profit'}
+            {calculating ? t('profit.form.calculating') : t('profit.form.calculate')}
           </Button>
         </div>
       </form>
@@ -810,8 +939,8 @@ export function ProfitCalculator() {
           <CircleAlert />
           <AlertTitle>
             {calculateError.code === 'NOT_IMPLEMENTED'
-              ? 'Profit calculator is not available yet'
-              : 'Could not calculate profit'}
+              ? t('profit.form.error.notImplemented')
+              : t('profit.form.error.title')}
           </AlertTitle>
           <AlertDescription>{calculateError.message}</AlertDescription>
         </Alert>
@@ -819,37 +948,43 @@ export function ProfitCalculator() {
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Fee rule source</CardTitle>
-          <CardDescription>
-            Read-only provenance for the fee rule sent with each calculation.
-          </CardDescription>
+          <CardTitle>{t('profit.form.feeSource.title')}</CardTitle>
+          <CardDescription>{t('profit.form.feeSource.description')}</CardDescription>
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Platform</dt>
-              <dd className="truncate text-sm">{form.platform.trim() || 'Not specified'}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Market</dt>
-              <dd className="truncate text-sm">{form.market.trim() || 'Not specified'}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Effective</dt>
+              <dt className="text-xs text-muted-foreground">{t('profit.form.platform')}</dt>
               <dd className="truncate text-sm">
-                {form.effectiveFrom || 'Not specified'}
+                {form.platform.trim() || t('profit.value.notSpecified')}
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t('profit.form.market')}</dt>
+              <dd className="truncate text-sm">
+                {form.market.trim() || t('profit.value.notSpecified')}
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">
+                {t('profit.form.feeSource.effective')}
+              </dt>
+              <dd className="truncate text-sm">
+                {form.effectiveFrom || t('profit.value.notSpecified')}
                 {form.effectiveTo === '' ? '' : ` – ${form.effectiveTo}`}
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Verified at</dt>
-              <dd className="truncate text-sm">{form.verifiedAt || 'Not verified'}</dd>
+              <dt className="text-xs text-muted-foreground">{t('profit.form.verifiedAt')}</dt>
+              <dd className="truncate text-sm">
+                {form.verifiedAt || t('profit.value.notVerified')}
+              </dd>
             </div>
             <div className="min-w-0 sm:col-span-2 xl:col-span-4">
-              <dt className="text-xs text-muted-foreground">Source URL</dt>
+              <dt className="text-xs text-muted-foreground">{t('profit.form.sourceUrl')}</dt>
               <dd className="truncate text-sm">
                 {form.sourceUrl.trim() === '' ? (
-                  'Not provided'
+                  t('profit.value.notProvided')
                 ) : (
                   <a
                     className="underline underline-offset-3"
@@ -866,16 +1001,14 @@ export function ProfitCalculator() {
         </CardContent>
       </Card>
 
-      <section aria-label="Profit results" className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Results</h2>
+      <section aria-label={t('profit.results.ariaLabel')} className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">{t('profit.results.title')}</h2>
         <p className="text-sm text-muted-foreground">
-          {result === undefined
-            ? 'Enter the price and cost profile, then calculate to see the figures returned by the main process.'
-            : 'Figures from the last successful calculation. They are not recomputed in this view.'}
+          {result === undefined ? t('profit.results.empty') : t('profit.results.last')}
         </p>
         <div
           role="list"
-          aria-label="Profit result cards"
+          aria-label={t('profit.results.listAriaLabel')}
           className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
         >
           {metrics.map((metric) => (
@@ -893,68 +1026,65 @@ export function ProfitCalculator() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Simulation</CardTitle>
-          <CardDescription>
-            Comma-separated values are sent to the simulation channel. Refund rates are percentages;
-            exchange rates are revenue multipliers. Empty fields are omitted.
-          </CardDescription>
+          <CardTitle>{t('profit.simulation.title')}</CardTitle>
+          <CardDescription>{t('profit.simulation.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Field
               id="profit-simulation-selling-prices"
-              label="Selling prices"
+              label={t('profit.simulation.sellingPrices')}
               value={simulationForm.sellingPrices}
-              placeholder="e.g. 19.99, 24.99"
+              placeholder={t('profit.placeholder.sellingPrices')}
               onChange={(value) =>
                 setSimulationForm((current) => ({ ...current, sellingPrices: value }))
               }
-              hint="Comma-separated alternative selling prices."
+              hint={t('profit.simulation.sellingPricesHint')}
             />
             <Field
               id="profit-simulation-purchase-costs"
-              label="Purchase costs"
+              label={t('profit.simulation.purchaseCosts')}
               value={simulationForm.purchaseCosts}
-              placeholder="e.g. 6, 8"
+              placeholder={t('profit.placeholder.purchaseCosts')}
               onChange={(value) =>
                 setSimulationForm((current) => ({ ...current, purchaseCosts: value }))
               }
-              hint="Comma-separated alternative purchase costs."
+              hint={t('profit.simulation.purchaseCostsHint')}
             />
             <Field
               id="profit-simulation-advertising"
-              label="Advertising costs"
+              label={t('profit.simulation.advertisingCosts')}
               value={simulationForm.advertisingCosts}
-              placeholder="e.g. 1, 2"
+              placeholder={t('profit.placeholder.advertisingCosts')}
               onChange={(value) =>
                 setSimulationForm((current) => ({ ...current, advertisingCosts: value }))
               }
-              hint="Comma-separated per-unit advertising costs."
+              hint={t('profit.simulation.advertisingCostsHint')}
             />
             <Field
               id="profit-simulation-refund-rates"
-              label="Refund rates (%)"
+              label={t('profit.simulation.refundRates')}
               value={simulationForm.refundRates}
-              placeholder="e.g. 2, 5"
+              placeholder={t('profit.placeholder.refundRates')}
               onChange={(value) =>
                 setSimulationForm((current) => ({ ...current, refundRates: value }))
               }
-              hint="Comma-separated percentages."
+              hint={t('profit.simulation.refundRatesHint')}
             />
             <Field
               id="profit-simulation-exchange-rates"
-              label="Exchange rates"
+              label={t('profit.simulation.exchangeRates')}
               value={simulationForm.exchangeRates}
-              placeholder="e.g. 0.9, 1.1"
+              placeholder={t('profit.placeholder.exchangeRates')}
               onChange={(value) =>
                 setSimulationForm((current) => ({ ...current, exchangeRates: value }))
               }
-              hint="Comma-separated positive revenue multipliers."
+              hint={t('profit.simulation.exchangeRatesHint')}
             />
           </div>
           <div>
             <Button type="button" variant="outline" disabled={simulating} onClick={handleSimulate}>
-              {simulating ? 'Running…' : 'Run simulation'}
+              {simulating ? t('profit.simulation.running') : t('profit.simulation.run')}
             </Button>
           </div>
           <ProfitSimulationTable
@@ -967,24 +1097,22 @@ export function ProfitCalculator() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Save scenario</CardTitle>
-          <CardDescription>
-            Persist the current input and its calculated result under a name.
-          </CardDescription>
+          <CardTitle>{t('profit.save.title')}</CardTitle>
+          <CardDescription>{t('profit.save.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5 sm:max-w-sm">
-            <Label htmlFor="profit-scenario-name">Scenario name</Label>
+            <Label htmlFor="profit-scenario-name">{t('profit.save.nameLabel')}</Label>
             <Input
               id="profit-scenario-name"
               value={scenarioName}
-              placeholder="e.g. Q4 Etsy plan"
+              placeholder={t('profit.placeholder.scenarioName')}
               onChange={(event) => setScenarioName(event.target.value)}
             />
           </div>
           <div>
             <Button type="button" disabled={saving} onClick={handleSave}>
-              {saving ? 'Saving…' : 'Save scenario'}
+              {saving ? t('profit.save.saving') : t('profit.save.save')}
             </Button>
           </div>
 
@@ -993,8 +1121,8 @@ export function ProfitCalculator() {
               <CircleAlert />
               <AlertTitle>
                 {saveError.code === 'NOT_IMPLEMENTED'
-                  ? 'Saving scenarios is not available yet'
-                  : 'Could not save scenario'}
+                  ? t('profit.save.error.notImplemented')
+                  : t('profit.save.error.title')}
               </AlertTitle>
               <AlertDescription>{saveError.message}</AlertDescription>
             </Alert>
@@ -1003,12 +1131,26 @@ export function ProfitCalculator() {
           {savedScenarioName === undefined ? null : (
             <Alert>
               <CircleCheck />
-              <AlertTitle>Scenario saved</AlertTitle>
-              <AlertDescription>Saved &quot;{savedScenarioName}&quot;.</AlertDescription>
+              <AlertTitle>{t('profit.save.success.title')}</AlertTitle>
+              <AlertDescription>
+                {t('profit.save.success.description', { name: savedScenarioName })}
+              </AlertDescription>
             </Alert>
           )}
         </CardContent>
       </Card>
+
+      <ProfitScenarioList key={scenarioListVersion} onLoad={handleLoadScenario} />
+
+      {loadedScenarioName === undefined ? null : (
+        <Alert>
+          <CircleCheck />
+          <AlertTitle>{t('profit.scenarios.loaded.title')}</AlertTitle>
+          <AlertDescription>
+            {t('profit.scenarios.loaded.description', { name: loadedScenarioName })}
+          </AlertDescription>
+        </Alert>
+      )}
     </div>
   );
 }

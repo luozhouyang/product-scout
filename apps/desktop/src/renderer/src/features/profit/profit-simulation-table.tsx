@@ -9,6 +9,7 @@ import {
 } from '@product-intelligence/ui/components/table';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 
 export function formatMoney(value: number, currency: string): string {
   return `${currency} ${value.toFixed(2)}`;
@@ -34,19 +35,21 @@ export interface ProfitSimulationTableProps {
  * failed is absent from the response and therefore absent here.
  */
 export function ProfitSimulationTable({ rows, isLoading, error }: ProfitSimulationTableProps) {
+  const t = useT();
+
   if (isLoading === true) {
-    return <EmptyState title="Running simulation…" />;
+    return <EmptyState title={t('profit.simulationTable.running')} />;
   }
 
   if (error !== undefined && error !== null) {
-    return <EmptyState title="Simulation unavailable" description={error} />;
+    return <EmptyState title={t('profit.simulationTable.error.title')} description={error} />;
   }
 
   if (rows === undefined) {
     return (
       <EmptyState
-        title="No simulation yet"
-        description="Run a simulation to compare selling price, purchase cost, advertising, refund rate and exchange rate scenarios."
+        title={t('profit.simulationTable.empty.title')}
+        description={t('profit.simulationTable.empty.description')}
       />
     );
   }
@@ -54,23 +57,23 @@ export function ProfitSimulationTable({ rows, isLoading, error }: ProfitSimulati
   if (rows.length === 0) {
     return (
       <EmptyState
-        title="No simulation rows returned"
-        description="The simulation returned no scenarios for the requested values."
+        title={t('profit.simulationTable.noRows.title')}
+        description={t('profit.simulationTable.noRows.description')}
       />
     );
   }
 
   return (
-    <Table aria-label="Profit simulation results">
+    <Table aria-label={t('profit.simulationTable.ariaLabel')}>
       <TableHeader>
         <TableRow>
-          <TableHead>Scenario</TableHead>
-          <TableHead>Selling price</TableHead>
-          <TableHead>Purchase cost</TableHead>
-          <TableHead>Advertising</TableHead>
-          <TableHead>Refund allowance</TableHead>
-          <TableHead>Net profit</TableHead>
-          <TableHead>Net margin</TableHead>
+          <TableHead>{t('profit.simulationTable.scenario')}</TableHead>
+          <TableHead>{t('profit.simulationTable.sellingPrice')}</TableHead>
+          <TableHead>{t('profit.simulationTable.purchaseCost')}</TableHead>
+          <TableHead>{t('profit.simulationTable.advertising')}</TableHead>
+          <TableHead>{t('profit.simulationTable.refundAllowance')}</TableHead>
+          <TableHead>{t('profit.simulationTable.netProfit')}</TableHead>
+          <TableHead>{t('profit.simulationTable.netMargin')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>

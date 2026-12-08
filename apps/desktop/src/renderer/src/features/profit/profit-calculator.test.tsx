@@ -8,16 +8,22 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { ProfitCalculator } from './profit-calculator';
 
-const { invokeIpcMock } = vi.hoisted(() => ({
+const { invokeIpcMock, useIpcQueryMock } = vi.hoisted(() => ({
   invokeIpcMock: vi.fn(),
+  useIpcQueryMock: vi.fn(),
 }));
 
 vi.mock('../../lib/ipc', () => ({
   invokeIpc: (...args: unknown[]) => invokeIpcMock(...args),
   isIpcClientError: (value: unknown) =>
     typeof value === 'object' && value !== null && 'code' in value,
+}));
+
+vi.mock('../../hooks/use-ipc-query', () => ({
+  useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
 }));
 
 const RESULT: ProfitCalculationResult = {
@@ -67,7 +73,10 @@ const INPUT: ProfitCalculationInput = {
 const SCENARIO: ProfitScenario = {
   id: 'scenario-1',
   name: 'Q4 plan',
-  input: INPUT,
+  input: {
+    ...INPUT,
+    feeRule: { ...INPUT.feeRule, transactionFeeRate: 0.065 },
+  },
   result: RESULT,
   createdAt: '2026-12-08T10:00:00.000Z',
 };
@@ -89,13 +98,32 @@ async function fillRequiredBase(user: User): Promise<void> {
   await user.type(screen.getByLabelText('Market'), 'US');
 }
 
+function mockScenarioList(data: unknown[]): void {
+  useIpcQueryMock.mockReturnValue({
+    data,
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  });
+}
+
+function renderCalculator() {
+  return render(
+    <I18nProvider initialLocale="en">
+      <ProfitCalculator />
+    </I18nProvider>,
+  );
+}
+
 describe('ProfitCalculator', () => {
   beforeEach(() => {
     invokeIpcMock.mockReset();
+    useIpcQueryMock.mockReset();
+    mockScenarioList([]);
   });
 
   it('renders every cost field and labels margins without fake defaults', () => {
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     for (const label of [
       'Selling price',
@@ -137,7 +165,7 @@ describe('ProfitCalculator', () => {
   it('maps profit.calculate output into the result cards', async () => {
     const user = userEvent.setup();
     invokeIpcMock.mockResolvedValueOnce(RESULT);
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.type(screen.getByLabelText('Transaction fee rate (%)'), '6.5');
@@ -192,7 +220,7 @@ describe('ProfitCalculator', () => {
         RESULT,
       ),
     ]);
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.type(screen.getByLabelText('Selling prices'), '29.99');
@@ -225,7 +253,7 @@ describe('ProfitCalculator', () => {
   it('reports an empty simulation honestly instead of inventing rows', async () => {
     const user = userEvent.setup();
     invokeIpcMock.mockResolvedValueOnce([]);
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.click(screen.getByRole('button', { name: 'Run simulation' }));
@@ -237,7 +265,7 @@ describe('ProfitCalculator', () => {
   it('saves a named scenario through profit.saveScenario', async () => {
     const user = userEvent.setup();
     invokeIpcMock.mockResolvedValueOnce(SCENARIO);
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.type(screen.getByLabelText('Scenario name'), 'Q4 plan');
@@ -260,9 +288,28 @@ describe('ProfitCalculator', () => {
     expect(screen.getByText('Saved "Q4 plan".')).toBeInTheDocument();
   });
 
+  it('loads a saved scenario into the form from its persisted input', async () => {
+    const user = userEvent.setup();
+    mockScenarioList([SCENARIO]);
+    renderCalculator();
+
+    await user.click(screen.getByRole('button', { name: 'Load scenario Q4 plan' }));
+
+    expect(screen.getByLabelText('Selling price')).toHaveValue(24.99);
+    expect(screen.getByLabelText('Quantity')).toHaveValue(1);
+    expect(screen.getByLabelText('Currency')).toHaveValue('USD');
+    expect(screen.getByLabelText('Purchase cost')).toHaveValue(8);
+    expect(screen.getByLabelText('Platform')).toHaveValue('Etsy');
+    expect(screen.getByLabelText('Market')).toHaveValue('US');
+    expect(screen.getByLabelText('Transaction fee rate (%)')).toHaveValue(6.5);
+    expect(await screen.findByText('Scenario loaded')).toBeInTheDocument();
+    expect(screen.getByText('Loaded "Q4 plan".')).toBeInTheDocument();
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
   it('requires a scenario name before calling IPC', async () => {
     const user = userEvent.setup();
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.click(screen.getByRole('button', { name: 'Save scenario' }));
@@ -277,7 +324,7 @@ describe('ProfitCalculator', () => {
       code: 'INTERNAL_ERROR',
       message: 'Bearer super-secret-token was rejected',
     });
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.type(screen.getByLabelText('Scenario name'), 'Q4 plan');
@@ -295,7 +342,7 @@ describe('ProfitCalculator', () => {
       code: 'NOT_IMPLEMENTED',
       message: 'Profit engine is not available yet.',
     });
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await fillRequiredBase(user);
     await user.click(screen.getByRole('button', { name: 'Calculate profit' }));
@@ -307,7 +354,7 @@ describe('ProfitCalculator', () => {
 
   it('validates the form locally and shows a disabled pending calculate button', async () => {
     const user = userEvent.setup();
-    render(<ProfitCalculator />);
+    renderCalculator();
 
     await user.click(screen.getByRole('button', { name: 'Calculate profit' }));
     expect(screen.getByText('Selling price is required.')).toBeInTheDocument();

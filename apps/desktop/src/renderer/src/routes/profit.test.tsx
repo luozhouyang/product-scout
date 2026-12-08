@@ -3,16 +3,22 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../i18n';
 import { ProfitCalculatorPage } from './profit';
 
-const { invokeIpcMock } = vi.hoisted(() => ({
+const { invokeIpcMock, useIpcQueryMock } = vi.hoisted(() => ({
   invokeIpcMock: vi.fn(),
+  useIpcQueryMock: vi.fn(),
 }));
 
 vi.mock('../lib/ipc', () => ({
   invokeIpc: (...args: unknown[]) => invokeIpcMock(...args),
   isIpcClientError: (value: unknown) =>
     typeof value === 'object' && value !== null && 'code' in value,
+}));
+
+vi.mock('../hooks/use-ipc-query', () => ({
+  useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
 }));
 
 const RESULT: ProfitCalculationResult = {
@@ -25,13 +31,35 @@ const RESULT: ProfitCalculationResult = {
   breakEvenPrice: 13.5,
 };
 
+beforeEach(() => {
+  invokeIpcMock.mockReset();
+  useIpcQueryMock.mockReset();
+  useIpcQueryMock.mockReturnValue({
+    data: [],
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  });
+});
+
 describe('ProfitCalculatorPage', () => {
-  beforeEach(() => {
-    invokeIpcMock.mockReset();
+  it('renders Chinese copy and the calculator form by default', () => {
+    render(<ProfitCalculatorPage />);
+
+    expect(screen.getByRole('heading', { name: '利润计算器' })).toBeInTheDocument();
+    expect(
+      screen.getByText('在确定产品前，测算到岸成本、费用、运费和目标利润率。'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('数量')).toBeInTheDocument();
+    expect(screen.getByLabelText('交易手续费率（%）')).toBeInTheDocument();
   });
 
-  it('describes the page and renders the calculator form', () => {
-    render(<ProfitCalculatorPage />);
+  it('renders English copy with the i18n provider', () => {
+    render(
+      <I18nProvider initialLocale="en">
+        <ProfitCalculatorPage />
+      </I18nProvider>,
+    );
 
     expect(screen.getByRole('heading', { name: 'Profit Calculator' })).toBeInTheDocument();
     expect(
@@ -46,7 +74,11 @@ describe('ProfitCalculatorPage', () => {
   it('wires the page to profit.calculate through IPC', async () => {
     const user = userEvent.setup();
     invokeIpcMock.mockResolvedValueOnce(RESULT);
-    render(<ProfitCalculatorPage />);
+    render(
+      <I18nProvider initialLocale="en">
+        <ProfitCalculatorPage />
+      </I18nProvider>,
+    );
 
     await user.type(screen.getByLabelText('Selling price'), '24.99');
     await user.type(screen.getByLabelText('Purchase cost'), '8');
