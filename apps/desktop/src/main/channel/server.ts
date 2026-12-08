@@ -20,6 +20,16 @@ const HELLO_TIMEOUT_MS = 5_000;
 const PING_INTERVAL_MS = 20_000;
 const EXTENSION_ORIGIN = /^chrome-extension:\/\/([a-p]{32})\/?$/u;
 
+// Close codes for sockets the server rejects or tears down:
+//   4000 Replaced         — a newer authenticated socket took over.
+//   4001 AUTH_FAILED      — a missing/wrong token or an occupied pairing.
+//   4002 Protocol/frame   — invalid frame or hello/protocol error (incl. timeout).
+//   4003 PAIRING_DENIED   — approval refused or another approval is pending.
+//   4004 Revoked          — the desktop revoked the pairing; terminal, and the
+//                           client must not reconnect. Distinct from 4001 so a
+//                           revoked close is never mistaken for a bad token.
+//   4009 RATE_LIMITED     — too many pairing requests.
+
 export interface ChannelServerOptions {
   pairing: PairingManager;
   onEnvelope: (envelope: MessageEnvelope) => void | Promise<void>;
@@ -335,11 +345,19 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
         port,
       };
     },
-    disconnectActive(code = 4001, reason = 'Revoked'): boolean {
+    disconnectActive(code = 4004, reason = 'Revoked'): boolean {
       const websocket = active;
       if (websocket === undefined) {
         return false;
       }
+      // Signal revocation with an explicit frame so the extension forgets its
+      // token and stops reconnecting instead of treating the close as a
+      // transient transport drop and retrying the revoked token.
+      safeSend(websocket, {
+        type: 'channel.error',
+        code: 'REVOKED',
+        message: 'Authorization was revoked',
+      });
       // Run the disconnect path first so the hooks fire once and synchronously,
       // then close the socket; the later `close` event is ignored because the
       // socket already marked itself as disconnecting.

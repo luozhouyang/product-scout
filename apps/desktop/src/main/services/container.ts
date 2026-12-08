@@ -113,7 +113,7 @@ export class DesktopContainer {
   }
 
   /** Closes the authenticated socket, if any. Returns whether one was open. */
-  disconnectChannel(code = 4001, reason = 'Revoked'): boolean {
+  disconnectChannel(code = 4004, reason = 'Revoked'): boolean {
     return this.server?.disconnectActive(code, reason) ?? false;
   }
 
@@ -126,7 +126,7 @@ export class DesktopContainer {
     // Clear the pairing first so a reconnect racing the close cannot
     // re-authenticate with the just-revoked token, then terminate the socket.
     const revoked = await this.pairing.revoke();
-    this.disconnectChannel(4001, 'Revoked');
+    this.disconnectChannel(4004, 'Revoked');
     return revoked;
   }
 

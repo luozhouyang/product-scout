@@ -59,6 +59,8 @@ export type StatusListener = (status: ChannelClientStatus) => void;
 const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
 const MAX_OUTBOX_SIZE = 200;
+/** Desktop close code for a revoked pairing (see the server's close-code table). */
+const REVOKED_CLOSE_CODE = 4004;
 
 function defaultTokenStore(): ChannelTokenStore {
   return {
@@ -349,6 +351,15 @@ export class ChannelClient {
             this.dropSocket();
             return;
           }
+          if (control.data.code === 'REVOKED') {
+            // A revoked authorization is terminal: forget the token, report
+            // `unauthorized`, and do not reconnect (which would otherwise
+            // re-pair ~1s later and re-open the desktop's pairing dialog).
+            await this.forgetToken();
+            this.setStatus({ status: 'unauthorized', lastError: control.data.message });
+            this.dropSocket();
+            return;
+          }
           this.setStatus({ status: 'disconnected', lastError: control.data.message });
           this.dropSocket();
           this.scheduleReconnect();
@@ -471,6 +482,19 @@ export class ChannelClient {
   private handleClose(code: number): void {
     this.dropSocket();
     if (this.stopped) {
+      return;
+    }
+
+    if (code === REVOKED_CLOSE_CODE) {
+      // The desktop revoked the pairing and closed the socket with 4004. Treat
+      // it like a REVOKED error frame: forget the token, report `unauthorized`,
+      // and do not reconnect, so the desktop does not re-open its pairing
+      // dialog a second later.
+      void this.forgetToken();
+      this.setStatus({
+        status: 'unauthorized',
+        lastError: 'Desktop channel revoked (4004)',
+      });
       return;
     }
 

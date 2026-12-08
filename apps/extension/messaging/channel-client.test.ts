@@ -179,6 +179,43 @@ describe('ChannelClient', () => {
     client.disconnect();
   });
 
+  it('reports unauthorized on a REVOKED error and does not reconnect', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({
+      type: 'channel.error',
+      code: 'REVOKED',
+      message: 'Authorization was revoked',
+    });
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+    // A terminal revoke must not schedule a reconnect.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('treats a 4004 close as a terminal revoke without reconnecting', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.serverClose(4004);
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(1);
+    client.disconnect();
+  });
+
   it('does not flush queued envelopes during the pairing window', async () => {
     const client = createClient();
     await client.connect();

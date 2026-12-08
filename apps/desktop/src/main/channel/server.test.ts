@@ -179,7 +179,7 @@ describe('ChannelServer', () => {
     expect(server?.send(envelope())).toBe(0);
   });
 
-  it('disconnects the authenticated socket on demand with 4001', async () => {
+  it('disconnects the authenticated socket on demand with a REVOKED frame and 4004', async () => {
     const onDisconnect = vi.fn();
     const onStatusChanged = vi.fn();
     await server?.close();
@@ -208,10 +208,16 @@ describe('ChannelServer', () => {
       expect(server?.getStatus().connected).toBe(true);
     });
 
+    const revokedFrame = nextMessage(socket);
     onStatusChanged.mockClear();
     expect(server?.disconnectActive()).toBe(true);
 
-    await expect(closed).resolves.toBe(4001);
+    await expect(revokedFrame).resolves.toEqual({
+      type: 'channel.error',
+      code: 'REVOKED',
+      message: 'Authorization was revoked',
+    });
+    await expect(closed).resolves.toBe(4004);
     expect(server?.getStatus().connected).toBe(false);
     expect(onDisconnect).toHaveBeenCalledTimes(1);
     expect(onStatusChanged).toHaveBeenCalledTimes(1);

@@ -253,7 +253,7 @@ describe('DesktopContainer', () => {
     try {
       const revokeSpy = vi.spyOn(local.container, 'disconnectChannel');
       await expect(local.container.revokePairing()).resolves.toBe(false);
-      expect(revokeSpy).toHaveBeenCalledWith(4001, 'Revoked');
+      expect(revokeSpy).toHaveBeenCalledWith(4004, 'Revoked');
     } finally {
       await local.container.stop();
     }

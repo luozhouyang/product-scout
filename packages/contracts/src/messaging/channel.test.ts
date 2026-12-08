@@ -52,6 +52,16 @@ describe('channel protocol', () => {
     ).toThrow();
   });
 
+  it('accepts the REVOKED error code', () => {
+    expect(
+      ChannelControlSchema.parse({
+        type: 'channel.error',
+        code: 'REVOKED',
+        message: 'Authorization was revoked',
+      }),
+    ).toMatchObject({ type: 'channel.error', code: 'REVOKED' });
+  });
+
   it('validates the health payload', () => {
     expect(
       ChannelHealthSchema.parse({

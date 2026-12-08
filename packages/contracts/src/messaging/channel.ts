@@ -38,6 +38,7 @@ export const ChannelErrorCodeSchema = z.enum([
   'PAIRING_DENIED',
   'RATE_LIMITED',
   'INVALID_MESSAGE',
+  'REVOKED',
 ]);
 
 export const ChannelErrorSchema = z.object({
