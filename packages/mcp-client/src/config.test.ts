@@ -209,6 +209,50 @@ describe('normalizeServerEntry', () => {
     expect(server.requestsPerMinute).toBe(11);
   });
 
+  it('moves every sensitive query param into secrets, leaving none in the stored url (round 2)', () => {
+    const parsed = normalizeServerEntry('ss', {
+      type: 'http',
+      url: 'https://a.com/mcp?secret-key=abc&authorization=xyz',
+    });
+
+    expect(parsed.secrets).toEqual({ 'secret-key': 'abc', authorization: 'xyz' });
+    expect(parsed.config!.url).toBe('https://a.com/mcp');
+    expect(parsed.config!.url).not.toContain('abc');
+    expect(parsed.config!.url).not.toContain('xyz');
+    expect(parsed.config!.url).not.toContain('secret-key');
+    expect(parsed.config!.url).not.toContain('authorization');
+  });
+
+  it('does not resolve prototype-chain names like ${constructor} (round 2)', () => {
+    const parsed = normalizeServerEntry(
+      'ss',
+      {
+        type: 'http',
+        url: 'https://a.com/mcp',
+        headers: { 'secret-key': '${constructor}' },
+      },
+      { env: {} },
+    );
+
+    expect(parsed.secrets).toEqual({});
+    expect(parsed.needsSecret).toEqual([{ serverId: 'ss', header: 'secret-key' }]);
+  });
+
+  it('reports a url param and header naming the same secret only once (round 2)', () => {
+    const parsed = normalizeServerEntry(
+      'ss',
+      {
+        type: 'http',
+        url: 'https://a.com/mcp?secret-key=${SELLERSPRITE_KEY}',
+        headers: { 'secret-key': '${SELLERSPRITE_KEY}' },
+      },
+      { env: {} },
+    );
+
+    expect(parsed.secrets).toEqual({});
+    expect(parsed.needsSecret).toEqual([{ serverId: 'ss', header: 'secret-key' }]);
+  });
+
   it('reads product fields from x-productIntelligence', () => {
     const parsed = normalizeServerEntry('ss', {
       type: 'http',

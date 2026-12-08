@@ -53,7 +53,14 @@ function resolvePlaceholder(
     return { isPlaceholder: false, value: text };
   }
 
-  return { isPlaceholder: true, value: env[placeholder[1] ?? ''] };
+  const name = placeholder[1] ?? '';
+  // Only own properties count: `${constructor}` or `${toString}` must not resolve
+  // to Object.prototype members.
+  if (!Object.hasOwn(env, name)) {
+    return { isPlaceholder: true, value: undefined };
+  }
+
+  return { isPlaceholder: true, value: env[name] };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -130,10 +137,13 @@ function splitUrlSecrets(
   const secrets: Record<string, string> = {};
   const needsSecret: string[] = [];
 
-  for (const key of parsed.searchParams.keys()) {
-    if (!SENSITIVE_HEADER_PATTERN.test(key)) {
-      continue;
-    }
+  // Snapshot the keys: deleting from searchParams while iterating its iterator
+  // skips entries, which would leave later secrets in the persisted url.
+  const sensitiveKeys = [...parsed.searchParams.keys()].filter((key) =>
+    SENSITIVE_HEADER_PATTERN.test(key),
+  );
+
+  for (const key of sensitiveKeys) {
     const value = parsed.searchParams.get(key);
     if (value === null || value.length === 0) {
       continue;
@@ -142,11 +152,12 @@ function splitUrlSecrets(
     const resolved = resolvePlaceholder(value, env);
     if (resolved.isPlaceholder && (resolved.value === undefined || resolved.value === '')) {
       needsSecret.push(key);
-      parsed.searchParams.delete(key);
-      continue;
+    } else {
+      secrets[key] = resolved.value ?? value;
     }
+  }
 
-    secrets[key] = resolved.value ?? value;
+  for (const key of sensitiveKeys) {
     parsed.searchParams.delete(key);
   }
 
@@ -167,6 +178,15 @@ export function normalizeServerEntry(
   const warnings: string[] = [];
   const secrets: Record<string, string> = {};
   const needsSecret: Array<{ serverId: string; header: string }> = [];
+  const neededSecrets = new Set<string>();
+  const addNeedsSecret = (header: string): void => {
+    const key = `${slug}\u0000${header}`;
+    if (neededSecrets.has(key)) {
+      return;
+    }
+    neededSecrets.add(key);
+    needsSecret.push({ serverId: slug, header });
+  };
 
   if (!isPlainObject(entry)) {
     warnings.push('server entry is not an object');
@@ -205,7 +225,7 @@ export function normalizeServerEntry(
   const split = splitUrlSecrets(rawUrl, env);
   Object.assign(secrets, split.secrets);
   for (const header of split.needsSecret) {
-    needsSecret.push({ serverId: slug, header });
+    addNeedsSecret(header);
   }
   if (split.hasCredentials) {
     warnings.push(
@@ -226,7 +246,7 @@ export function normalizeServerEntry(
     }
 
     if (resolved.isPlaceholder && (resolved.value === undefined || resolved.value === '')) {
-      needsSecret.push({ serverId: slug, header: name });
+      addNeedsSecret(name);
       secretHeaders.add(name);
       continue;
     }
