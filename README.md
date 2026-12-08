@@ -85,7 +85,10 @@ pnpm build
 1. 构建扩展：`pnpm --filter @product-intelligence/extension build`。
 2. Chrome/Edge 打开 `chrome://extensions`，启用开发者模式。
 3. “加载已解压的扩展程序”，选择 `apps/extension/.output/chrome-mv3`。
-4. 在桌面设置 → Extension 中安装 Native Host，并填写扩展 ID。
+4. 开发模式还需构建本机 Native Host：`pnpm --filter @product-intelligence/native-host build`。
+5. 在桌面设置 → Extension 中填写扩展 ID 并 **Save ID**，再点 **Install for Chrome**。
+
+扩展 ID 由加载目录的绝对路径决定。重新构建后请覆盖同一目录再点“重新加载”，不要换目录加载，否则 ID 会变化，需要重新保存 ID 并安装 Native Host。
 
 桌面与扩展通过本地 Socket + Native Messaging 通信；采集失败、验证码、403/429 会显式停止并提示，不实现绕过。
 

@@ -174,6 +174,28 @@ describe('NativeClient', () => {
     expect(ports[0]?.messages).toHaveLength(1);
   });
 
+  it('reports host-missing from runtime.lastError when connectNative returns a port', async () => {
+    const ports: FakePort[] = [];
+    const client = new NativeClient({
+      baseReconnectDelayMs: 10,
+      createPort: () => {
+        const port = new FakePort();
+        ports.push(port);
+        return port;
+      },
+      readRuntimeLastError: () => 'Specified native messaging host not found.',
+    });
+    connected = client;
+
+    await client.connect();
+    ports[0]?.closeFromHost();
+
+    expect(client.status).toMatchObject({
+      status: 'host-missing',
+      lastError: 'Specified native messaging host not found.',
+    });
+  });
+
   it('reports host-missing separately from an exited host', async () => {
     const client = new NativeClient({
       baseReconnectDelayMs: 10,

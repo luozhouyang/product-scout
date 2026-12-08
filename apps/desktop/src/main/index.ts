@@ -31,7 +31,10 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
-import { createDesktopExtensionService } from './native-messaging/host-installer';
+import {
+  createDesktopExtensionService,
+  resolveDevelopmentNativeHostPath,
+} from './native-messaging/host-installer';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
@@ -249,7 +252,9 @@ async function bootstrap(): Promise<void> {
       }),
       extension: createDesktopExtensionService({
         userDataDir: appPaths.userData,
-        ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+        ...(app.isPackaged
+          ? { resourcesPath: process.resourcesPath }
+          : { hostPath: resolveDevelopmentNativeHostPath({ appPath: app.getAppPath() }) }),
         connectionStatus: () => container.extensionStatus,
         // Reuse the live token/socket; an install must not invalidate the
         // already-authenticated native-messaging connection.

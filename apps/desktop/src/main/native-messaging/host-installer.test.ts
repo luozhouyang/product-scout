@@ -8,6 +8,7 @@ import {
   DesktopExtensionService,
   detectNativeHostBrowsers,
   installNativeHostForBrowser,
+  resolveDevelopmentNativeHostPath,
   resolvePackagedNativeHostPath,
   uninstallNativeHostForBrowser,
 } from './host-installer.ts';
@@ -36,6 +37,19 @@ describe('resolvePackagedNativeHostPath', () => {
     expect(() =>
       resolvePackagedNativeHostPath({ resourcesPath: '/tmp', platform: 'aix', arch: 'x64' }),
     ).toThrow('Unsupported platform');
+  });
+});
+
+describe('resolveDevelopmentNativeHostPath', () => {
+  it('points at the pkg output under the repo resources folder', () => {
+    const appPath = path.join('/repo', 'apps', 'desktop');
+
+    expect(resolveDevelopmentNativeHostPath({ appPath, platform: 'darwin', arch: 'arm64' })).toBe(
+      path.join('/repo', 'resources', 'native-host', 'dist', 'native-host-macos-arm64'),
+    );
+    expect(resolveDevelopmentNativeHostPath({ appPath, platform: 'win32', arch: 'x64' })).toBe(
+      path.join('/repo', 'resources', 'native-host', 'dist', 'native-host-win-x64.exe'),
+    );
   });
 });
 

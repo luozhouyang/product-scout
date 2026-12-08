@@ -92,6 +92,29 @@ export function resolvePackagedNativeHostPath(
   return path.join(options.resourcesPath, 'native-host', executable);
 }
 
+export interface ResolveDevelopmentNativeHostPathOptions {
+  /** `app.getAppPath()` in development, i.e. `apps/desktop`. */
+  appPath: string;
+  platform?: NodeJS.Platform;
+  arch?: NodeJS.Architecture;
+}
+
+/**
+ * Development builds keep the pkg output in the repo (`resources/native-host/dist`)
+ * instead of Electron's `resources` folder, so the packaged-path convention
+ * cannot find it. `electron-vite dev` runs with `app.getAppPath() === apps/desktop`.
+ */
+export function resolveDevelopmentNativeHostPath(
+  options: ResolveDevelopmentNativeHostPathOptions,
+): string {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const executable = `native-host-${platformTag(platform)}-${arch}${
+    platform === 'win32' ? '.exe' : ''
+  }`;
+  return path.join(options.appPath, '..', '..', 'resources', 'native-host', 'dist', executable);
+}
+
 /**
  * Resolves the packaged binary, writes the token/config pair (0600) and
  * installs the browser manifest(s). The extension ID is supplied by the

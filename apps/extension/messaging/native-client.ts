@@ -39,6 +39,8 @@ export interface NativeClientOptions {
   /** A connection that stays open this long is considered ready. */
   stableConnectionMs?: number;
   createPort?: (hostName: string) => NativePortLike;
+  /** Injected for tests; reads `runtime.lastError` inside `onDisconnect`. */
+  readRuntimeLastError?: () => string | undefined;
 }
 
 const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
@@ -48,6 +50,16 @@ const MAX_OUTBOX_SIZE = 200;
 
 function defaultCreatePort(hostName: string): NativePortLike {
   return browser.runtime.connectNative(hostName) as unknown as NativePortLike;
+}
+
+/**
+ * Reads the browser's last connection error. Chrome reports a missing host
+ * here when `connectNative` still returns a port; not reading it inside the
+ * disconnect handler leaves an "Unchecked runtime.lastError" entry behind.
+ */
+function defaultReadRuntimeLastError(): string | undefined {
+  const maybeBrowser = browser as typeof browser | undefined;
+  return maybeBrowser?.runtime?.lastError?.message;
 }
 
 function errorMessage(error: unknown): string {
@@ -87,6 +99,7 @@ export class NativeClient {
   private readonly maxReconnectDelayMs: number;
   private readonly stableConnectionMs: number;
   private readonly createPort: (hostName: string) => NativePortLike;
+  private readonly readRuntimeLastError: () => string | undefined;
   private readonly envelopeListeners = new Set<EnvelopeListener>();
   private readonly statusListeners = new Set<StatusListener>();
   private readonly outbox: MessageEnvelope[] = [];
@@ -104,6 +117,7 @@ export class NativeClient {
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
     this.stableConnectionMs = options.stableConnectionMs ?? DEFAULT_STABLE_CONNECTION_MS;
     this.createPort = options.createPort ?? ((hostName: string) => defaultCreatePort(hostName));
+    this.readRuntimeLastError = options.readRuntimeLastError ?? defaultReadRuntimeLastError;
   }
 
   get status(): NativeClientStatus {
@@ -236,18 +250,26 @@ export class NativeClient {
   };
 
   private readonly handleDisconnect = (): void => {
+    // `runtime.lastError` must be read synchronously inside the disconnect
+    // callback, both to classify a missing host and to clear the browser's
+    // "Unchecked runtime.lastError" console entry.
+    const runtimeError = this.readRuntimeLastError();
     const portError = this.port?.error?.message;
     this.dropPort();
     if (this.stopped) {
       return;
     }
 
+    const lastError = runtimeError ?? portError;
     this.setStatus({
-      status: 'disconnected',
+      status:
+        runtimeError !== undefined && isHostMissingError(runtimeError)
+          ? 'host-missing'
+          : 'disconnected',
       lastError:
-        portError === undefined || portError.length === 0
+        lastError === undefined || lastError.length === 0
           ? 'Native host closed the connection'
-          : portError,
+          : lastError,
     });
     this.scheduleReconnect();
   };
