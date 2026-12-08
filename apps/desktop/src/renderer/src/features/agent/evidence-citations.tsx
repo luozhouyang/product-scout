@@ -7,6 +7,7 @@ import {
   CardTitle,
 } from '@product-intelligence/ui/components/card';
 
+import { useT } from '../../i18n/hooks';
 import type { AgentDataParts } from './types';
 
 /** Evidence data part payload emitted by the research runtime. */
@@ -19,23 +20,24 @@ export type AgentEvidence = AgentDataParts['evidence'];
  * empty card.
  */
 export function EvidenceCitations({ evidence }: { evidence: AgentEvidence }) {
+  const t = useT();
   // Persisted/streamed JSON can be malformed; treat a missing list as empty.
   const ids = Array.isArray(evidence?.ids) ? evidence.ids : [];
 
   if (ids.length === 0) {
-    return <p className="text-sm text-muted-foreground">No evidence collected yet.</p>;
+    return <p className="text-sm text-muted-foreground">{t('agent.evidence.empty')}</p>;
   }
 
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>Evidence</CardTitle>
+        <CardTitle>{t('agent.evidence.title')}</CardTitle>
         {evidence.summary === undefined ? null : (
           <CardDescription>{evidence.summary}</CardDescription>
         )}
       </CardHeader>
       <CardContent>
-        <ul className="flex flex-wrap gap-2" aria-label="Evidence ids">
+        <ul className="flex flex-wrap gap-2" aria-label={t('agent.evidence.idsAria')}>
           {ids.map((id) => (
             <li key={id}>
               <Badge variant="outline" className="font-mono">

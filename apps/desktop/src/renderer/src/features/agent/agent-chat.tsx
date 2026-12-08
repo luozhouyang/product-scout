@@ -8,35 +8,36 @@ import { CircleAlert, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
+import { useT, type TranslateFunction } from '../../i18n/hooks';
 import { IpcChatTransport } from '../../lib/chat-transport';
 import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
 import { MessageParts } from './message-parts';
 import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-call-card';
 import type { AgentUIMessage } from './types';
 
-function statusHint(status: string, approvalPending: boolean): string {
+function statusHint(status: string, approvalPending: boolean, t: TranslateFunction): string {
   if (approvalPending) {
-    return 'Approve or deny the tool call above to continue.';
+    return t('agent.chat.status.approvalPending');
   }
 
   switch (status) {
     case 'submitted':
-      return 'Thinking…';
+      return t('agent.chat.status.thinking');
     case 'streaming':
-      return 'Responding…';
+      return t('agent.chat.status.responding');
     default:
-      return 'The agent runs locally and streams its progress here.';
+      return t('agent.chat.status.idle');
   }
 }
 
-function roleLabel(role: AgentUIMessage['role']): string {
+function roleLabel(role: AgentUIMessage['role'], t: TranslateFunction): string {
   switch (role) {
     case 'user':
-      return 'You';
+      return t('agent.chat.role.user');
     case 'assistant':
-      return 'Assistant';
+      return t('agent.chat.role.assistant');
     case 'system':
-      return 'System';
+      return t('agent.chat.role.system');
   }
 }
 
@@ -47,10 +48,12 @@ function AgentMessage({
   message: AgentUIMessage;
   onApprovalResponse: ToolApprovalHandler;
 }) {
+  const t = useT();
+
   return (
     <article className="flex flex-col gap-2 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10">
       <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-        {roleLabel(message.role)}
+        {roleLabel(message.role, t)}
       </p>
       <MessageParts message={message} onApprovalResponse={onApprovalResponse} />
     </article>
@@ -99,6 +102,7 @@ export function AgentChat({
   transport,
   resume = true,
 }: AgentChatProps) {
+  const t = useT();
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   // Synchronous guard: `status`/`sending` only update after a render, so two
@@ -247,12 +251,10 @@ export function AgentChat({
   };
 
   return (
-    <section className="flex flex-col gap-4" aria-label="Agent conversation">
-      <div className="flex flex-col gap-3" role="log" aria-label="Conversation">
+    <section className="flex flex-col gap-4" aria-label={t('agent.chat.aria.conversation')}>
+      <div className="flex flex-col gap-3" role="log" aria-label={t('agent.chat.aria.transcript')}>
         {messages.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No messages yet. Describe the opportunity you want researched to start the agent.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('agent.chat.empty')}</p>
         ) : (
           messages.map((message) => (
             <AgentMessage
@@ -267,9 +269,9 @@ export function AgentChat({
       {chat.error === undefined ? null : (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>Agent request failed</AlertTitle>
+          <AlertTitle>{t('agent.chat.error.title')}</AlertTitle>
           <AlertDescription>
-            {chat.error.message === '' ? 'The assistant request failed.' : chat.error.message}
+            {chat.error.message === '' ? t('agent.chat.error.fallback') : chat.error.message}
           </AlertDescription>
         </Alert>
       )}
@@ -279,8 +281,8 @@ export function AgentChat({
         onSubmit={submit}
       >
         <Textarea
-          aria-label="Message"
-          placeholder="Describe the product opportunity to research…"
+          aria-label={t('agent.chat.composer.label')}
+          placeholder={t('agent.chat.composer.placeholder')}
           value={input}
           disabled={busy || sending || approvalPending}
           onChange={(event) => {
@@ -289,13 +291,13 @@ export function AgentChat({
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-xs text-muted-foreground">
-            {statusHint(status, approvalPending)}
+            {statusHint(status, approvalPending, t)}
           </p>
           <div className="flex items-center gap-2">
             {busy ? (
               <Button type="button" variant="outline" size="sm" onClick={() => chat.stop()}>
                 <Square aria-hidden="true" />
-                Stop
+                {t('agent.chat.stop')}
               </Button>
             ) : null}
             <Button
@@ -303,7 +305,7 @@ export function AgentChat({
               size="sm"
               disabled={busy || sending || approvalPending || input.trim() === ''}
             >
-              Send
+              {t('agent.chat.send')}
             </Button>
           </div>
         </div>

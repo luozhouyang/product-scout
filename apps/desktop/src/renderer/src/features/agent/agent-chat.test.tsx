@@ -2,14 +2,21 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import type { ChatTransport, UIMessageChunk } from 'ai';
 import { isToolUIPart } from 'ai';
+import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { AgentChat } from './agent-chat';
 import { EvidenceCitations } from './evidence-citations';
 import { MessageParts } from './message-parts';
 import { PlanTimeline } from './plan-timeline';
 import { ToolCallCard } from './tool-call-card';
 import type { AgentDataParts, AgentUIMessage } from './types';
+
+/** Render with English copy for assertions on translated labels. */
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
 
 function closedStream(): ReadableStream<UIMessageChunk> {
   return new ReadableStream<UIMessageChunk>({
@@ -119,7 +126,7 @@ function openTransport() {
 
 describe('MessageParts', () => {
   it('renders text, the tool card and plan data', () => {
-    render(
+    renderEn(
       <MessageParts
         message={{
           id: 'm1',
@@ -150,7 +157,7 @@ describe('MessageParts', () => {
 
     // Scope the tool-card assertions so deleting the card fails the test even
     // though the plan step also shows the tool name.
-    const toolCard = screen.getByText('output-available').closest('[data-slot="card"]');
+    const toolCard = screen.getByText('Completed').closest('[data-slot="card"]');
     expect(toolCard).not.toBeNull();
 
     const card = within(toolCard as HTMLElement);
@@ -162,7 +169,7 @@ describe('MessageParts', () => {
   });
 
   it('renders reasoning, evidence and only links http(s) sources', () => {
-    render(
+    renderEn(
       <MessageParts
         message={{
           id: 'm2',
@@ -205,7 +212,7 @@ describe('MessageParts', () => {
   });
 
   it('survives malformed plan and evidence data', () => {
-    render(
+    renderEn(
       <MessageParts
         message={{
           id: 'm3',
@@ -233,7 +240,7 @@ describe('MessageParts', () => {
 
 describe('ToolCallCard', () => {
   it('renders output-available results with an Output block', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-search_marketplace_products',
@@ -251,7 +258,7 @@ describe('ToolCallCard', () => {
   });
 
   it('renders the error text for output-error parts', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-search_marketplace_products',
@@ -264,11 +271,11 @@ describe('ToolCallCard', () => {
     );
 
     expect(screen.getByRole('alert')).toHaveTextContent('Connector unavailable');
-    expect(screen.getByText('output-error')).toBeInTheDocument();
+    expect(screen.getByText('Error')).toBeInTheDocument();
   });
 
   it('omits an absent input for output-error parts', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-search_marketplace_products',
@@ -286,7 +293,7 @@ describe('ToolCallCard', () => {
   });
 
   it('shows streamed raw input for input-streaming parts', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-search_marketplace_products',
@@ -297,12 +304,12 @@ describe('ToolCallCard', () => {
       />,
     );
 
-    expect(screen.getByText('input-streaming')).toBeInTheDocument();
+    expect(screen.getByText('Streaming input')).toBeInTheDocument();
     expect(screen.getByText('{"query":"wa')).toBeInTheDocument();
   });
 
   it('announces approval-requested tool calls without approval actions', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-open_listing',
@@ -323,7 +330,7 @@ describe('ToolCallCard', () => {
     const user = userEvent.setup();
     const onApprovalResponse = vi.fn();
 
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-open_listing',
@@ -345,7 +352,7 @@ describe('ToolCallCard', () => {
     const user = userEvent.setup();
     const onApprovalResponse = vi.fn();
 
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-open_listing',
@@ -373,7 +380,7 @@ describe('ToolCallCard', () => {
         }),
     );
 
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-open_listing',
@@ -404,7 +411,7 @@ describe('ToolCallCard', () => {
   });
 
   it('reports approval-responded outcomes', () => {
-    render(
+    renderEn(
       <>
         <ToolCallCard
           part={{
@@ -432,7 +439,7 @@ describe('ToolCallCard', () => {
   });
 
   it('reports output-denied parts', () => {
-    render(
+    renderEn(
       <ToolCallCard
         part={{
           type: 'tool-open_listing',
@@ -444,14 +451,14 @@ describe('ToolCallCard', () => {
       />,
     );
 
-    expect(screen.getByText('output-denied')).toBeInTheDocument();
+    expect(screen.getByText('Denied')).toBeInTheDocument();
     expect(screen.getByText('The tool call was denied.')).toBeInTheDocument();
   });
 });
 
 describe('PlanTimeline', () => {
   it('renders step names, tools and statuses', () => {
-    render(
+    renderEn(
       <PlanTimeline
         plan={{
           planId: 'plan-2',
@@ -470,12 +477,12 @@ describe('PlanTimeline', () => {
 
     expect(screen.getByText('Search Etsy')).toBeInTheDocument();
     expect(screen.getByText('Score listings')).toBeInTheDocument();
-    expect(screen.getByText('pending')).toBeInTheDocument();
-    expect(screen.getByText('completed')).toBeInTheDocument();
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+    expect(screen.getByText('Completed')).toBeInTheDocument();
   });
 
   it('shows a single empty-state message', () => {
-    render(<PlanTimeline plan={{ planId: 'plan-empty', steps: [] }} />);
+    renderEn(<PlanTimeline plan={{ planId: 'plan-empty', steps: [] }} />);
 
     expect(screen.getByText('The agent has not outlined its steps yet.')).toBeInTheDocument();
     expect(screen.queryByText('No plan steps yet.')).not.toBeInTheDocument();
@@ -484,7 +491,7 @@ describe('PlanTimeline', () => {
 
 describe('EvidenceCitations', () => {
   it('treats a malformed ids list as empty', () => {
-    render(
+    renderEn(
       <EvidenceCitations evidence={{ ids: undefined } as unknown as AgentDataParts['evidence']} />,
     );
 
@@ -493,6 +500,20 @@ describe('EvidenceCitations', () => {
 });
 
 describe('AgentChat', () => {
+  it('renders Chinese shell copy for the default locale', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <AgentChat sessionId="session-zh" transport={emptyTransport()} resume={false} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('textbox', { name: '消息' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('描述要研究的产品机会…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    expect(screen.getByText('智能体在本地运行，并在此流式显示进度。')).toBeInTheDocument();
+    expect(screen.getByText('暂无消息。描述你想研究的机会，即可启动智能体。')).toBeInTheDocument();
+  });
+
   it('resumes an in-flight run on mount and renders the replayed text', async () => {
     const reconnectToStream = vi.fn(async () => replayStream('Recovered conversation text.'));
     const transport: ChatTransport<AgentUIMessage> = {
@@ -500,7 +521,7 @@ describe('AgentChat', () => {
       reconnectToStream,
     };
 
-    render(<AgentChat sessionId="session-resume" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-resume" transport={transport} />);
 
     expect(await screen.findByText('Recovered conversation text.')).toBeInTheDocument();
     expect(reconnectToStream).toHaveBeenCalledTimes(1);
@@ -513,7 +534,7 @@ describe('AgentChat', () => {
       reconnectToStream,
     };
 
-    render(<AgentChat sessionId="session-no-resume" transport={transport} resume={false} />);
+    renderEn(<AgentChat sessionId="session-no-resume" transport={transport} resume={false} />);
 
     await waitFor(() => {
       expect(reconnectToStream).not.toHaveBeenCalled();
@@ -534,7 +555,7 @@ describe('AgentChat', () => {
       },
     ];
 
-    render(
+    renderEn(
       <AgentChat
         sessionId="session-1"
         initialMessages={initialMessages}
@@ -550,7 +571,7 @@ describe('AgentChat', () => {
 
   it('applies history that arrives after mount', async () => {
     const transport = emptyTransport();
-    const { rerender } = render(<AgentChat sessionId="session-late" transport={transport} />);
+    const { rerender } = renderEn(<AgentChat sessionId="session-late" transport={transport} />);
 
     expect(screen.queryByText('Late history message.')).not.toBeInTheDocument();
 
@@ -583,7 +604,7 @@ describe('AgentChat', () => {
       reconnectToStream: async () => null,
     };
 
-    const { rerender } = render(
+    const { rerender } = renderEn(
       <AgentChat
         sessionId="session-initial"
         transport={transport}
@@ -622,7 +643,7 @@ describe('AgentChat', () => {
       reconnectToStream: async () => null,
     };
 
-    render(
+    renderEn(
       <AgentChat
         sessionId="session-history"
         transport={transport}
@@ -654,7 +675,7 @@ describe('AgentChat', () => {
       reconnectToStream: async () => null,
     };
 
-    render(<AgentChat sessionId="session-send" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-send" transport={transport} />);
 
     const composer = screen.getByRole('textbox', { name: 'Message' });
     await user.type(composer, 'Research wall art');
@@ -677,7 +698,7 @@ describe('AgentChat', () => {
   it('blocks a second submit fired before the status changes', async () => {
     const { transport, sendMessages } = openTransport();
 
-    render(<AgentChat sessionId="session-double" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-double" transport={transport} />);
 
     const composer = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(composer, { target: { value: 'Research wall art' } });
@@ -696,7 +717,7 @@ describe('AgentChat', () => {
     const user = userEvent.setup();
     const { transport, signals } = openTransport();
 
-    render(<AgentChat sessionId="session-stop" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-stop" transport={transport} />);
 
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
     await user.click(screen.getByRole('button', { name: 'Send' }));
@@ -723,7 +744,7 @@ describe('AgentChat', () => {
       'Continuing after approval.',
     );
 
-    render(
+    renderEn(
       <AgentChat
         sessionId="session-approval"
         transport={transport}
@@ -749,7 +770,7 @@ describe('AgentChat', () => {
   });
 
   it('disables the composer while an approval is pending', () => {
-    render(
+    renderEn(
       <AgentChat
         sessionId="session-approval-wait"
         transport={emptyTransport()}
@@ -774,7 +795,7 @@ describe('AgentChat', () => {
       reconnectToStream: async () => null,
     };
 
-    const { rerender } = render(
+    const { rerender } = renderEn(
       <AgentChat sessionId="session-a" transport={transport} initialPrompt="First goal" />,
     );
 
@@ -799,7 +820,7 @@ describe('AgentChat', () => {
       reconnectToStream: async () => null,
     };
 
-    render(<AgentChat sessionId="session-error" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-error" transport={transport} />);
 
     const composer = screen.getByRole('textbox', { name: 'Message' });
     await user.type(composer, 'Research wall art');

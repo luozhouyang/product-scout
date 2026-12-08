@@ -7,6 +7,7 @@ import {
   CardTitle,
 } from '@product-intelligence/ui/components/card';
 
+import { useT, type TranslateFunction } from '../../i18n/hooks';
 import type { AgentDataParts, AgentPlanStep } from './types';
 
 /** Plan data part payload emitted by the research runtime. */
@@ -30,7 +31,27 @@ function stepStatusVariant(status: string): PlanBadgeVariant {
   }
 }
 
+/** Map the runtime status onto a translated label, keeping unknown values raw. */
+function stepStatusLabel(status: string, t: TranslateFunction): string {
+  switch (status) {
+    case 'pending':
+      return t('agent.plan.status.pending');
+    case 'running':
+    case 'in-progress':
+      return t('agent.plan.status.running');
+    case 'completed':
+    case 'done':
+      return t('agent.plan.status.completed');
+    case 'failed':
+    case 'error':
+      return t('agent.plan.status.failed');
+    default:
+      return status;
+  }
+}
+
 function PlanStep({ step, index }: { step: AgentPlanStep; index: number }) {
+  const t = useT();
   const status = step.status ?? 'pending';
   return (
     <li className="flex items-center justify-between gap-3 text-sm">
@@ -46,7 +67,7 @@ function PlanStep({ step, index }: { step: AgentPlanStep; index: number }) {
           {step.tool}
         </code>
       </span>
-      <Badge variant={stepStatusVariant(status)}>{status}</Badge>
+      <Badge variant={stepStatusVariant(status)}>{stepStatusLabel(status, t)}</Badge>
     </li>
   );
 }
@@ -57,6 +78,7 @@ function PlanStep({ step, index }: { step: AgentPlanStep; index: number }) {
  * list reflects the latest known status per step id.
  */
 export function PlanTimeline({ plan }: { plan: AgentPlan }) {
+  const t = useT();
   // Persisted/streamed JSON can be malformed; never fail the transcript.
   const steps = Array.isArray(plan?.steps) ? plan.steps : [];
   const empty = steps.length === 0;
@@ -64,11 +86,13 @@ export function PlanTimeline({ plan }: { plan: AgentPlan }) {
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>Plan</CardTitle>
+        <CardTitle>{t('agent.plan.title')}</CardTitle>
         <CardDescription>
           {empty
-            ? 'The agent has not outlined its steps yet.'
-            : `${steps.length} planned step${steps.length === 1 ? '' : 's'}.`}
+            ? t('agent.plan.empty')
+            : steps.length === 1
+              ? t('agent.plan.steps.one')
+              : t('agent.plan.steps.other', { count: steps.length })}
         </CardDescription>
       </CardHeader>
       {empty ? null : (

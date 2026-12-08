@@ -9,6 +9,7 @@ import {
 } from '@product-intelligence/ui/components/card';
 import { useState } from 'react';
 
+import { useT, type TranslateFunction } from '../../i18n/hooks';
 import type { AgentUIMessage } from './types';
 
 /** Callback the chat hands to a pending tool card. */
@@ -44,6 +45,26 @@ function stateBadgeVariant(state: ToolState): ToolBadgeVariant {
   }
 }
 
+/** Human-readable lifecycle label; the underlying state stays in the badge variant. */
+function toolStateLabel(state: ToolState, t: TranslateFunction): string {
+  switch (state) {
+    case 'input-streaming':
+      return t('agent.tool.state.inputStreaming');
+    case 'input-available':
+      return t('agent.tool.state.inputAvailable');
+    case 'output-available':
+      return t('agent.tool.state.outputAvailable');
+    case 'output-error':
+      return t('agent.tool.state.outputError');
+    case 'output-denied':
+      return t('agent.tool.state.outputDenied');
+    case 'approval-requested':
+      return t('agent.tool.state.approvalRequested');
+    case 'approval-responded':
+      return t('agent.tool.state.approvalResponded');
+  }
+}
+
 /** Tool names are encoded in the part type for static tools. */
 function toolName(part: AgentToolPart): string {
   return part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length);
@@ -61,12 +82,14 @@ function formatJson(value: unknown): string {
 }
 
 function ToolInput({ part }: { part: AgentToolPart }) {
+  const t = useT();
+
   if (part.state === 'input-streaming') {
     return (
       <div className="flex flex-col gap-1">
-        <p className="font-medium text-foreground">Input</p>
+        <p className="font-medium text-foreground">{t('agent.tool.input')}</p>
         <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
-          {part.rawInput ?? 'Input streaming…'}
+          {part.rawInput ?? t('agent.tool.inputStreaming')}
         </pre>
       </div>
     );
@@ -82,7 +105,7 @@ function ToolInput({ part }: { part: AgentToolPart }) {
     if (rawInput !== undefined) {
       return (
         <div className="flex flex-col gap-1">
-          <p className="font-medium text-foreground">Input</p>
+          <p className="font-medium text-foreground">{t('agent.tool.input')}</p>
           <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
             {formatJson(rawInput)}
           </pre>
@@ -95,7 +118,7 @@ function ToolInput({ part }: { part: AgentToolPart }) {
 
   return (
     <div className="flex flex-col gap-1">
-      <p className="font-medium text-foreground">Input</p>
+      <p className="font-medium text-foreground">{t('agent.tool.input')}</p>
       <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
         {formatJson(part.input)}
       </pre>
@@ -104,10 +127,12 @@ function ToolInput({ part }: { part: AgentToolPart }) {
 }
 
 function ToolOutput({ part }: { part: AgentToolPart }) {
+  const t = useT();
+
   if (part.state === 'output-available') {
     return (
       <div className="flex flex-col gap-1">
-        <p className="font-medium text-foreground">Output</p>
+        <p className="font-medium text-foreground">{t('agent.tool.output')}</p>
         <pre className="overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
           {formatJson(part.output)}
         </pre>
@@ -124,7 +149,7 @@ function ToolOutput({ part }: { part: AgentToolPart }) {
   }
 
   if (part.state === 'output-denied') {
-    return <p className="text-muted-foreground">The tool call was denied.</p>;
+    return <p className="text-muted-foreground">{t('agent.tool.outputDenied')}</p>;
   }
 
   return null;
@@ -137,6 +162,7 @@ function ApprovalActions({
   part: Extract<AgentToolPart, { state: 'approval-requested' }>;
   onApprovalResponse: ToolApprovalHandler;
 }) {
+  const t = useT();
   const [responding, setResponding] = useState(false);
 
   const respond = (approved: boolean): void => {
@@ -160,14 +186,14 @@ function ApprovalActions({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" disabled={responding} onClick={() => respond(true)}>
-        Approve
+        {t('agent.tool.approve')}
       </Button>
       <Button size="sm" variant="outline" disabled={responding} onClick={() => respond(false)}>
-        Deny
+        {t('agent.tool.deny')}
       </Button>
       {responding ? (
         <span role="status" className="text-muted-foreground">
-          Waiting for the agent…
+          {t('agent.tool.waiting')}
         </span>
       ) : null}
     </div>
@@ -181,6 +207,8 @@ function ApprovalNotice({
   part: AgentToolPart;
   onApprovalResponse?: ToolApprovalHandler | undefined;
 }) {
+  const t = useT();
+
   if (part.state === 'approval-requested') {
     return (
       <div
@@ -188,10 +216,8 @@ function ApprovalNotice({
         className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-2 py-1.5"
       >
         <div>
-          <p className="font-medium text-foreground">Approval required</p>
-          <p className="text-muted-foreground">
-            This tool call is waiting for approval before it can run.
-          </p>
+          <p className="font-medium text-foreground">{t('agent.tool.approval.title')}</p>
+          <p className="text-muted-foreground">{t('agent.tool.approval.description')}</p>
           {part.approval.requestReason === undefined ? null : (
             <p className="mt-1 text-muted-foreground">{part.approval.requestReason}</p>
           )}
@@ -206,7 +232,9 @@ function ApprovalNotice({
   if (part.state === 'approval-responded') {
     return (
       <p role="status" className="text-muted-foreground">
-        {part.approval.approved ? 'Approval granted.' : 'Approval denied.'}
+        {part.approval.approved
+          ? t('agent.tool.approval.granted')
+          : t('agent.tool.approval.denied')}
       </p>
     );
   }
@@ -226,12 +254,14 @@ export function ToolCallCard({
   part: AgentToolPart;
   onApprovalResponse?: ToolApprovalHandler | undefined;
 }) {
+  const t = useT();
+
   return (
     <Card size="sm">
       <CardHeader>
         <CardTitle className="min-w-0 truncate font-mono text-xs">{toolName(part)}</CardTitle>
         <CardAction>
-          <Badge variant={stateBadgeVariant(part.state)}>{part.state}</Badge>
+          <Badge variant={stateBadgeVariant(part.state)}>{toolStateLabel(part.state, t)}</Badge>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-xs">
