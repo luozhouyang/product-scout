@@ -22,8 +22,14 @@ export function createStatusForwarder(options: StatusForwarderOptions): () => vo
     if (service === undefined) {
       return;
     }
-    void service.getStatus().then((status) => {
-      options.send('extension.statusChanged', status);
-    });
+    void service
+      .getStatus()
+      .then((status) => {
+        options.send('extension.statusChanged', status);
+      })
+      .catch(() => {
+        // A status read is best-effort; a rejection here must not surface as an
+        // unhandled promise rejection.
+      });
   };
 }

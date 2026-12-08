@@ -50,16 +50,6 @@ export interface DesktopContainerOptions {
   onServerChanged?: (server: ChannelServer | undefined) => void;
 }
 
-export interface ExtensionConnectionStatus {
-  connected: boolean;
-  connectionCount: number;
-  port: number;
-  auth: 'paired' | 'unpaired';
-  extensionId?: string;
-  extensionVersion?: string;
-  lastSeenAt?: string;
-}
-
 export class DesktopContainer {
   readonly appPaths: AppPaths;
   readonly core: CoreContainer;
@@ -122,20 +112,22 @@ export class DesktopContainer {
     );
   }
 
-  get extensionStatus(): ExtensionConnectionStatus {
-    const status = this.channelStatus;
-    const pairing = this.pairing.status();
-    return {
-      connected: status.connected,
-      connectionCount: status.connected ? 1 : 0,
-      port: status.port,
-      auth: pairing.auth,
-      ...(pairing.extensionId === undefined ? {} : { extensionId: pairing.extensionId }),
-      ...(pairing.extensionVersion === undefined
-        ? {}
-        : { extensionVersion: pairing.extensionVersion }),
-      ...(pairing.lastSeenAt === undefined ? {} : { lastSeenAt: pairing.lastSeenAt }),
-    };
+  /** Closes the authenticated socket, if any. Returns whether one was open. */
+  disconnectChannel(code = 4001, reason = 'Revoked'): boolean {
+    return this.server?.disconnectActive(code, reason) ?? false;
+  }
+
+  /**
+   * Revokes the current pairing and immediately terminates the live
+   * authenticated socket, so a revoked extension cannot keep exchanging
+   * envelopes until the transport drops on its own.
+   */
+  async revokePairing(): Promise<boolean> {
+    // Clear the pairing first so a reconnect racing the close cannot
+    // re-authenticate with the just-revoked token, then terminate the socket.
+    const revoked = await this.pairing.revoke();
+    this.disconnectChannel(4001, 'Revoked');
+    return revoked;
   }
 
   /**
@@ -297,6 +289,25 @@ function defaultDatabasePath(appPaths: AppPaths): string {
   return join(appPaths.database, 'product-intelligence.sqlite');
 }
 
+/**
+ * Writes one envelope to the channel server, failing fast when no authenticated
+ * extension socket can accept it. `ChannelServer.send` reports `0` for that
+ * case; turning it into a retryable `BROWSER_DISCONNECTED` lets the gateway
+ * settle the dispatch immediately instead of waiting out the accept timeout.
+ */
+export function sendToChannel(server: ChannelServer | undefined, envelope: MessageEnvelope): void {
+  if (server === undefined) {
+    throw new AppError('BROWSER_DISCONNECTED', 'Browser channel server is not running', {
+      retryable: true,
+    });
+  }
+  if (server.send(envelope) === 0) {
+    throw new AppError('BROWSER_DISCONNECTED', 'Browser extension is not connected', {
+      retryable: true,
+    });
+  }
+}
+
 function readTaskId(envelope: MessageEnvelope): string | undefined {
   const payload = envelope.payload;
   if (typeof payload === 'object' && payload !== null && !Array.isArray(payload)) {
@@ -325,14 +336,7 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
   const holder: { server: ChannelServer | undefined } = { server: undefined };
 
   const gateway = new ExtensionGateway({
-    send: (envelope) => {
-      if (holder.server === undefined) {
-        throw new AppError('BROWSER_DISCONNECTED', 'Browser channel server is not running', {
-          retryable: true,
-        });
-      }
-      holder.server.send(envelope);
-    },
+    send: (envelope) => sendToChannel(holder.server, envelope),
   });
 
   const transport: CollectionTransport = {

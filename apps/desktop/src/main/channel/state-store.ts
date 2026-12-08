@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { AppError } from '@product-intelligence/shared';
@@ -44,6 +44,8 @@ export class ChannelStateStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return { ...DEFAULT_CHANNEL_STATE };
       }
+      // Permission and other I/O errors are real failures: do not silently
+      // discard a state file we cannot read.
       throw new AppError('INVALID_DATA', `Unable to read channel state at ${this.filePath}`, {
         cause: error,
       });
@@ -52,13 +54,13 @@ export class ChannelStateStore {
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw) as unknown;
-    } catch (error) {
-      throw new AppError('INVALID_DATA', `Channel state at ${this.filePath} is not JSON`, {
-        cause: error,
-      });
+    } catch {
+      await this.quarantineCorruptFile();
+      return { ...DEFAULT_CHANNEL_STATE };
     }
     if (!isChannelState(parsed)) {
-      throw new AppError('INVALID_DATA', `Channel state at ${this.filePath} is invalid`);
+      await this.quarantineCorruptFile();
+      return { ...DEFAULT_CHANNEL_STATE };
     }
     return parsed;
   }
@@ -67,13 +69,43 @@ export class ChannelStateStore {
     const directory = path.dirname(this.filePath);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await chmod(directory, 0o700);
-    await writeFile(this.filePath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-    await chmod(this.filePath, 0o600);
+
+    // Write beside the target, tighten permissions, then rename over it so a
+    // crash mid-write cannot leave a truncated or world-readable state file.
+    const temporaryPath = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      await writeFile(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+      await chmod(temporaryPath, 0o600);
+      await rename(temporaryPath, this.filePath);
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   async update(patch: Partial<ChannelState>): Promise<ChannelState> {
     const next = { ...(await this.read()), ...patch, version: 1 as const };
     await this.write(next);
     return next;
+  }
+
+  /**
+   * Moves an unparseable/invalid state file aside so the next launch starts
+   * clean instead of failing forever on the same bytes.
+   */
+  private async quarantineCorruptFile(): Promise<void> {
+    const backupPath = `${this.filePath}.corrupt-${Date.now()}`;
+    try {
+      await rename(this.filePath, backupPath);
+    } catch (error) {
+      // If the file vanished between read and rename there is nothing to move.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new AppError(
+          'INVALID_DATA',
+          `Unable to quarantine corrupt channel state at ${this.filePath}`,
+          { cause: error },
+        );
+      }
+    }
   }
 }

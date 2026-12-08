@@ -37,6 +37,7 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
+import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
@@ -61,6 +62,17 @@ let desktopContainer: DesktopContainer | undefined;
 let unsubscribeEvents: (() => void) | undefined;
 let appLogger: Logger | undefined;
 let shuttingDown = false;
+// Assigned inside `bootstrap` once the main window exists. A second launch
+// focuses this window instead of running a second copy against the same port.
+let focusExistingWindow: (() => void) | undefined;
+
+// Only one instance may own the loopback channel port. A second launch quits
+// immediately (rather than binding a dead channel) and instead surfaces the
+// already-running window.
+const hasSingleInstanceLock = acquireSingleInstanceLock({
+  app,
+  focusExistingWindow: () => focusExistingWindow?.(),
+});
 
 app.on('before-quit', (event) => {
   if (shuttingDown || desktopContainer === undefined) {
@@ -245,11 +257,12 @@ async function bootstrap(): Promise<void> {
 
   // The browser channel service exposes pairing status and revocation to the
   // renderer over the extension.* IPC channels. Its `status` reads the live
-  // container each call, so the port and pending state stay current.
+  // container each call, so the port and pending state stay current. Revocation
+  // goes through the container so the authenticated socket is closed too.
   channel = createDesktopChannelService({
     pairing: container.pairing,
-    port: container.channelStatus.port,
     status: () => container.channelStatus,
+    revoke: () => container.revokePairing(),
   });
 
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED
@@ -348,6 +361,10 @@ async function bootstrap(): Promise<void> {
     mainWindow.focus();
   }
 
+  // Expose the window-reveal helper to the `second-instance` handler registered
+  // before the app was ready.
+  focusExistingWindow = revealMainWindow;
+
   // Pairing events are forwarded directly (not via container.events) because
   // they also reveal/focus the window and re-read the channel status.
   container.pairing.on('pairingRequest', (request) => {
@@ -367,15 +384,20 @@ async function bootstrap(): Promise<void> {
     await container.start();
   } catch (error) {
     // A busy/stale socket must not make the whole application unusable; the
-    // settings screen can retry the connection later.
+    // settings screen can retry the connection later. The contract has no
+    // error field for the extension status, so log it and report the channel
+    // as disconnected rather than crashing.
     logger.error({ err: error }, 'browser channel server failed to start');
+    forwardChannelStatus();
   }
 }
 
-app
-  .whenReady()
-  .then(bootstrap)
-  .catch((error: unknown) => {
-    console.error('Failed to start Product Intelligence', error);
-    app.quit();
-  });
+if (hasSingleInstanceLock) {
+  app
+    .whenReady()
+    .then(bootstrap)
+    .catch((error: unknown) => {
+      console.error('Failed to start Product Intelligence', error);
+      app.quit();
+    });
+}

@@ -178,4 +178,100 @@ describe('ChannelServer', () => {
   it('sends envelopes only to the authenticated socket', async () => {
     expect(server?.send(envelope())).toBe(0);
   });
+
+  it('disconnects the authenticated socket on demand with 4001', async () => {
+    const onDisconnect = vi.fn();
+    const onStatusChanged = vi.fn();
+    await server?.close();
+    server = await startChannelServer({
+      port: 0,
+      pairing,
+      appVersion: '0.1.0',
+      onEnvelope: () => undefined,
+      onDisconnect,
+      onStatusChanged,
+    });
+
+    const socket = await openSocket();
+    pairing.on('pairingRequest', (request: { requestId: string }) => {
+      void pairing.respondToPairing(request.requestId, true);
+    });
+    const closed = new Promise<number>((resolve) => {
+      socket.once('close', (code) => resolve(code));
+    });
+    socket.send(
+      JSON.stringify({ type: 'channel.hello', protocolVersion: 1, extensionVersion: '0.1.0' }),
+    );
+    await nextMessage(socket); // pairing
+    await nextMessage(socket); // paired
+    await vi.waitFor(() => {
+      expect(server?.getStatus().connected).toBe(true);
+    });
+
+    onStatusChanged.mockClear();
+    expect(server?.disconnectActive()).toBe(true);
+
+    await expect(closed).resolves.toBe(4001);
+    expect(server?.getStatus().connected).toBe(false);
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(onStatusChanged).toHaveBeenCalledTimes(1);
+    // Nothing left to disconnect.
+    expect(server?.disconnectActive()).toBe(false);
+  });
+
+  it('keeps the newest socket when an older authentication resolves late', async () => {
+    const settle: Array<() => void> = [];
+    const slowPairing = {
+      status: () => ({ auth: 'paired' as const, extensionId: EXTENSION_ID }),
+      get pendingRequest() {
+        return undefined;
+      },
+      authenticate: () =>
+        new Promise((resolve) => {
+          settle.push(() => resolve({ kind: 'ok' }));
+        }),
+    } as unknown as PairingManager;
+
+    await server?.close();
+    server = await startChannelServer({
+      port: 0,
+      pairing: slowPairing,
+      appVersion: '0.1.0',
+      onEnvelope: () => undefined,
+    });
+
+    const hello = JSON.stringify({
+      type: 'channel.hello',
+      protocolVersion: 1,
+      extensionVersion: '0.1.0',
+      token: 'a'.repeat(64),
+    });
+
+    const older = await openSocket();
+    older.send(hello);
+    await vi.waitFor(() => {
+      expect(settle).toHaveLength(1);
+    });
+
+    const newer = await openSocket();
+    newer.send(hello);
+    await vi.waitFor(() => {
+      expect(settle).toHaveLength(2);
+    });
+
+    const olderClosed = new Promise<number>((resolve) => {
+      older.once('close', (code) => resolve(code));
+    });
+
+    // The newer socket authenticates first, then the older one resolves late.
+    settle[1]?.();
+    await vi.waitFor(() => {
+      expect(server?.getStatus().connected).toBe(true);
+    });
+    settle[0]?.();
+
+    await expect(olderClosed).resolves.toBe(4000);
+    expect(newer.readyState).toBe(WebSocket.OPEN);
+    newer.close();
+  });
 });

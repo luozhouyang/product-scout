@@ -42,6 +42,11 @@ export interface ChannelServer {
   readonly connectionCount: number;
   send(message: unknown): number;
   getStatus(): ChannelStatus;
+  /**
+   * Closes the authenticated socket, if any, and runs the disconnect hooks
+   * synchronously. Returns whether a socket was closed.
+   */
+  disconnectActive(code?: number, reason?: string): boolean;
   close(): Promise<void>;
 }
 
@@ -56,7 +61,14 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
   };
 
   let active: WebSocket | undefined;
+  /** Runs the active socket's disconnect path once, without waiting for `close`. */
+  let activeDisconnect: (() => void) | undefined;
   let closed = false;
+  // Monotonic per-socket sequence, assigned at upgrade. It lets a socket that
+  // finishes authentication late detect that a newer connection already
+  // authenticated and must not clobber it.
+  let connectionSequence = 0;
+  let latestAuthenticatedSequence = 0;
   const alive = new WeakMap<WebSocket, boolean>();
 
   const httpServer = http.createServer((request, response) => {
@@ -100,7 +112,8 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     }
 
     wss.handleUpgrade(request, socket, head, (websocket) => {
-      handleConnection(websocket, extensionId);
+      const sequence = (connectionSequence += 1);
+      handleConnection(websocket, extensionId, sequence);
     });
   });
 
@@ -121,7 +134,7 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     websocket.close(closeCode, code);
   }
 
-  function handleConnection(websocket: WebSocket, extensionId: string): void {
+  function handleConnection(websocket: WebSocket, extensionId: string, sequence: number): void {
     let authenticated = false;
     let disconnecting = false;
     let envelopeQueue: Promise<void> = Promise.resolve();
@@ -136,10 +149,18 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     });
 
     const markAuthenticated = (): void => {
+      // A socket that finishes authenticating after a newer one already
+      // authenticated is stale: keep the newer connection and drop this one.
+      if (sequence < latestAuthenticatedSequence) {
+        websocket.close(4000, 'Replaced');
+        return;
+      }
+      latestAuthenticatedSequence = sequence;
       if (active !== undefined && active !== websocket) {
         active.close(4000, 'Replaced');
       }
       active = websocket;
+      activeDisconnect = handleFailure;
       authenticated = true;
       options.onStatusChanged?.();
     };
@@ -151,6 +172,7 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
       disconnecting = true;
       if (active === websocket) {
         active = undefined;
+        activeDisconnect = undefined;
         options.onDisconnect?.();
       }
       options.onStatusChanged?.();
@@ -312,6 +334,18 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
         pending: options.pairing.pendingRequest !== undefined,
         port,
       };
+    },
+    disconnectActive(code = 4001, reason = 'Revoked'): boolean {
+      const websocket = active;
+      if (websocket === undefined) {
+        return false;
+      }
+      // Run the disconnect path first so the hooks fire once and synchronously,
+      // then close the socket; the later `close` event is ignored because the
+      // socket already marked itself as disconnecting.
+      activeDisconnect?.();
+      websocket.close(code, reason);
+      return true;
     },
     async close(): Promise<void> {
       if (closed) {

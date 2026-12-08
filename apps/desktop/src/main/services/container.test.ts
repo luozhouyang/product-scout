@@ -4,8 +4,9 @@ import type { CollectResultPayload, MessageEnvelope } from '@product-intelligenc
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExtensionGateway } from '../channel/gateway';
+import type { ChannelServer } from '../channel/server.ts';
 import type { AppPaths } from '../app-paths';
-import { DesktopContainer } from './container';
+import { DesktopContainer, sendToChannel } from './container';
 
 // `app-paths` imports Electron; the container itself is Electron-free.
 vi.mock('electron', () => ({
@@ -228,7 +229,31 @@ describe('DesktopContainer', () => {
         service: 'product-intelligence',
         auth: 'unpaired',
       });
-      expect(local.container.extensionStatus).toMatchObject({ connected: false, auth: 'unpaired' });
+      expect(local.container.channelStatus).toMatchObject({ connected: false });
+      expect(local.container.pairing.status()).toMatchObject({ auth: 'unpaired' });
+    } finally {
+      await local.container.stop();
+    }
+  });
+
+  it('treats a send with no connected socket as a retryable BROWSER_DISCONNECTED', () => {
+    expect(() => sendToChannel(undefined, envelope('collect.task', {}))).toThrow(
+      expect.objectContaining({ code: 'BROWSER_DISCONNECTED', retryable: true }),
+    );
+
+    const disconnectedServer = { send: () => 0 } as unknown as ChannelServer;
+    expect(() => sendToChannel(disconnectedServer, envelope('collect.task', {}))).toThrow(
+      expect.objectContaining({ code: 'BROWSER_DISCONNECTED', retryable: true }),
+    );
+  });
+
+  it('revokes the pairing and disconnects the live socket', async () => {
+    const local = createHarness({ channelPort: 0, appVersion: '0.1.0' });
+    await local.container.start();
+    try {
+      const revokeSpy = vi.spyOn(local.container, 'disconnectChannel');
+      await expect(local.container.revokePairing()).resolves.toBe(false);
+      expect(revokeSpy).toHaveBeenCalledWith(4001, 'Revoked');
     } finally {
       await local.container.stop();
     }

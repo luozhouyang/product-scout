@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -63,5 +63,45 @@ describe('ChannelStateStore', () => {
       token: 'a'.repeat(64),
       legacyCleanupVersion: 1,
     });
+  });
+
+  it('returns defaults and quarantines invalid JSON instead of throwing', async () => {
+    const { store, filePath } = await createStore();
+    await store.write({ ...DEFAULT_CHANNEL_STATE, token: 'a'.repeat(64) });
+    await writeFile(filePath, '{ not json', 'utf8');
+
+    await expect(store.read()).resolves.toEqual(DEFAULT_CHANNEL_STATE);
+
+    const backups = (await readdir(path.dirname(filePath))).filter((name) =>
+      name.startsWith('state.json.corrupt-'),
+    );
+    expect(backups).toHaveLength(1);
+    expect(await readFile(path.join(path.dirname(filePath), backups[0] ?? ''), 'utf8')).toBe(
+      '{ not json',
+    );
+  });
+
+  it('returns defaults and quarantines a well-formed but invalid shape', async () => {
+    const { store, filePath } = await createStore();
+    await store.write(DEFAULT_CHANNEL_STATE);
+    await writeFile(filePath, JSON.stringify({ version: 2 }), 'utf8');
+
+    await expect(store.read()).resolves.toEqual(DEFAULT_CHANNEL_STATE);
+    const backups = (await readdir(path.dirname(filePath))).filter((name) =>
+      name.startsWith('state.json.corrupt-'),
+    );
+    expect(backups).toHaveLength(1);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('still throws on a permission error', async () => {
+    const { store, filePath } = await createStore();
+    await store.write({ ...DEFAULT_CHANNEL_STATE, token: 'a'.repeat(64) });
+    const { chmod } = await import('node:fs/promises');
+    await chmod(filePath, 0o000);
+
+    await expect(store.read()).rejects.toMatchObject({ code: 'INVALID_DATA' });
+
+    // Restore so cleanup can remove the tree.
+    await chmod(filePath, 0o600);
   });
 });
