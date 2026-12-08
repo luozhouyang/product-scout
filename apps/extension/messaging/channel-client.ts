@@ -1,0 +1,533 @@
+import {
+  CHANNEL_HEALTH_PATH,
+  CHANNEL_PATH,
+  CHANNEL_PORT,
+  CHANNEL_PROTOCOL_VERSION,
+  CHANNEL_SERVICE_NAME,
+  ChannelControlSchema,
+  ChannelHealthSchema,
+  MessageEnvelopeSchema,
+  type ChannelHealth,
+  type MessageEnvelope,
+} from '@product-intelligence/contracts';
+import { browser } from 'wxt/browser';
+
+export type ConnectionStatus =
+  | 'connected'
+  | 'connecting'
+  | 'desktop-offline'
+  | 'pairing'
+  | 'unauthorized'
+  | 'disconnected';
+
+export interface ChannelClientStatus {
+  status: ConnectionStatus;
+  lastError?: string;
+  lastErrorCode?: string;
+}
+
+export interface ChannelSocketLike {
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((event: Event) => void) | null;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
+  onerror: ((event: Event) => void) | null;
+}
+
+export interface ChannelTokenStore {
+  read(): Promise<string | undefined>;
+  write(token: string): Promise<void>;
+  clear(): Promise<void>;
+}
+
+export interface ChannelClientOptions {
+  port?: number;
+  /** First reconnect delay; doubled per failed attempt. */
+  baseReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  /** A socket that stays open this long is considered ready. */
+  stableConnectionMs?: number;
+  tokenStore?: ChannelTokenStore;
+  createSocket?: (url: string) => ChannelSocketLike;
+  fetchHealth?: (port: number) => Promise<unknown>;
+  extensionVersion?: string;
+}
+
+export type EnvelopeListener = (envelope: MessageEnvelope) => void;
+export type StatusListener = (status: ChannelClientStatus) => void;
+
+const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
+const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
+const DEFAULT_STABLE_CONNECTION_MS = 500;
+const MAX_OUTBOX_SIZE = 200;
+
+function defaultTokenStore(): ChannelTokenStore {
+  return {
+    async read() {
+      const stored = await browser.storage.local.get('channel.token');
+      const token = stored['channel.token'];
+      return typeof token === 'string' ? token : undefined;
+    },
+    async write(token) {
+      await browser.storage.local.set({ 'channel.token': token });
+    },
+    async clear() {
+      await browser.storage.local.remove('channel.token');
+    },
+  };
+}
+
+function defaultCreateSocket(url: string): ChannelSocketLike {
+  return new WebSocket(url) as ChannelSocketLike;
+}
+
+async function defaultFetchHealth(port: number): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2_000);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${CHANNEL_HEALTH_PATH}`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Health check failed with ${response.status}`);
+    }
+    return (await response.json()) as unknown;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function defaultExtensionVersion(): string {
+  const maybeBrowser = browser as typeof browser | undefined;
+  return maybeBrowser?.runtime?.getManifest?.().version ?? '0.0.0';
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorCodeOf(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) {
+    return undefined;
+  }
+  const value = (payload as Record<string, unknown>)['errorCode'];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/**
+ * Owns the extension's local websocket connection to the desktop app.
+ *
+ * - The desktop is discovered through its loopback health endpoint before the
+ *   socket is opened; a failed check reports `desktop-offline` and retries.
+ * - The pairing token is kept in `storage.local` only and is cached for the
+ *   duration of a connection so `channel.hello` is sent synchronously on open.
+ * - Messages sent before the channel is ready are queued and replayed once the
+ *   desktop acknowledges readiness (`channel.ready` / `channel.paired`).
+ * - Reconnect delay grows exponentially and is reset on readiness, so a
+ *   desktop that accepts and immediately closes cannot spin at 1s forever.
+ * - `disconnect()` is a clean shutdown: it stops reconnection timers and
+ *   detaches listeners, unlike a transport-level disconnect.
+ */
+export class ChannelClient {
+  private readonly port: number;
+  private readonly baseReconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+  private readonly stableConnectionMs: number;
+  private readonly tokenStore: ChannelTokenStore;
+  private readonly createSocket: (url: string) => ChannelSocketLike;
+  private readonly fetchHealth: (port: number) => Promise<unknown>;
+  private readonly extensionVersion: string;
+  private readonly envelopeListeners = new Set<EnvelopeListener>();
+  private readonly statusListeners = new Set<StatusListener>();
+  private readonly outbox: MessageEnvelope[] = [];
+  private socket: ChannelSocketLike | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private stabilityTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private token: string | undefined;
+  private ready = false;
+  private stopped = true;
+  private currentStatus: ChannelClientStatus = { status: 'disconnected' };
+
+  constructor(options: ChannelClientOptions = {}) {
+    this.port = options.port ?? CHANNEL_PORT;
+    this.baseReconnectDelayMs = options.baseReconnectDelayMs ?? DEFAULT_BASE_RECONNECT_DELAY_MS;
+    this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
+    this.stableConnectionMs = options.stableConnectionMs ?? DEFAULT_STABLE_CONNECTION_MS;
+    this.tokenStore = options.tokenStore ?? defaultTokenStore();
+    this.createSocket = options.createSocket ?? defaultCreateSocket;
+    this.fetchHealth = options.fetchHealth ?? defaultFetchHealth;
+    this.extensionVersion = options.extensionVersion ?? defaultExtensionVersion();
+  }
+
+  get status(): ChannelClientStatus {
+    return this.currentStatus;
+  }
+
+  get connected(): boolean {
+    return this.socket !== null;
+  }
+
+  get isReady(): boolean {
+    return this.ready;
+  }
+
+  async connect(): Promise<void> {
+    this.stopped = false;
+    if (this.socket !== null) {
+      return;
+    }
+
+    this.setStatus({ status: 'connecting' });
+
+    let health: ChannelHealth;
+    try {
+      const parsed = ChannelHealthSchema.safeParse(await this.fetchHealth(this.port));
+      if (!parsed.success || parsed.data.service !== CHANNEL_SERVICE_NAME) {
+        throw new Error('The desktop channel health response is not recognized');
+      }
+      if (parsed.data.protocolVersion !== CHANNEL_PROTOCOL_VERSION) {
+        throw new Error(
+          `Channel protocol mismatch: desktop ${parsed.data.protocolVersion}, extension ${CHANNEL_PROTOCOL_VERSION}`,
+        );
+      }
+      health = parsed.data;
+    } catch (error) {
+      this.setStatus({ status: 'desktop-offline', lastError: errorMessage(error) });
+      this.scheduleReconnect();
+      return;
+    }
+
+    if (this.stopped) {
+      return;
+    }
+
+    // Read the token before opening the socket so the hello frame can be sent
+    // synchronously inside `onopen`.
+    try {
+      this.token = await this.tokenStore.read();
+    } catch (error) {
+      this.token = undefined;
+      this.setStatus({
+        status: 'connecting',
+        lastError: `Could not read the channel token: ${errorMessage(error)}`,
+      });
+    }
+
+    if (this.stopped) {
+      return;
+    }
+
+    let socket: ChannelSocketLike;
+    try {
+      socket = this.createSocket(`ws://127.0.0.1:${this.port}${CHANNEL_PATH}`);
+    } catch (error) {
+      this.setStatus({ status: 'desktop-offline', lastError: errorMessage(error) });
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.socket = socket;
+    this.ready = false;
+    this.setStatus({ status: 'connecting' });
+
+    socket.onopen = () => {
+      this.sendHello();
+    };
+    socket.onmessage = (event) => {
+      this.handleMessage(event.data);
+    };
+    socket.onclose = (event) => {
+      this.handleClose(event.code);
+    };
+    socket.onerror = () => {
+      this.setStatus({ status: 'disconnected', lastError: 'Channel connection error' });
+    };
+
+    this.stabilityTimer = setTimeout(() => {
+      this.stabilityTimer = null;
+      if (this.socket !== null) {
+        // The desktop accepted and kept the socket open; treat it as ready even
+        // if no acknowledgement frame arrives.
+        this.markReady();
+      }
+    }, this.stableConnectionMs);
+
+    // Kept for diagnostics: `health.auth` tells the UI whether to expect a
+    // pairing dialog before the first envelope.
+    if (health.auth === 'unpaired') {
+      this.setStatus({ status: 'connecting' });
+    }
+  }
+
+  /** Sends an envelope, queueing it until the channel is ready. */
+  send(envelope: MessageEnvelope): void {
+    if (this.socket !== null && this.ready) {
+      try {
+        this.socket.send(JSON.stringify(envelope));
+        return;
+      } catch (error) {
+        this.setStatus({ status: 'disconnected', lastError: errorMessage(error) });
+        this.dropSocket();
+        this.scheduleReconnect();
+      }
+    }
+
+    this.enqueue(envelope);
+    if (this.socket === null && this.stopped) {
+      void this.connect();
+    }
+  }
+
+  onEnvelope(listener: EnvelopeListener): () => void {
+    this.envelopeListeners.add(listener);
+    return () => {
+      this.envelopeListeners.delete(listener);
+    };
+  }
+
+  onStatus(listener: StatusListener): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  /** Clean shutdown used when the extension suspends or tests tear down. */
+  disconnect(): void {
+    this.stopped = true;
+    this.ready = false;
+    this.clearReconnectTimer();
+    this.clearStabilityTimer();
+    this.dropSocket();
+    this.envelopeListeners.clear();
+    this.statusListeners.clear();
+    this.reconnectAttempts = 0;
+    this.setStatus({ status: 'disconnected' });
+  }
+
+  private sendHello(): void {
+    if (this.socket === null) {
+      return;
+    }
+    const token = this.token;
+    this.socket.send(
+      JSON.stringify({
+        type: 'channel.hello',
+        protocolVersion: CHANNEL_PROTOCOL_VERSION,
+        extensionVersion: this.extensionVersion,
+        ...(token === undefined ? {} : { token }),
+      }),
+    );
+  }
+
+  private handleMessage(raw: unknown): void {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(String(raw));
+    } catch {
+      this.setStatus({ status: this.currentStatus.status, lastError: 'Dropped a non-JSON frame' });
+      return;
+    }
+
+    const control = ChannelControlSchema.safeParse(parsed);
+    if (control.success) {
+      switch (control.data.type) {
+        case 'channel.paired':
+          this.persistToken(control.data.token);
+          this.markReady();
+          return;
+        case 'channel.ready':
+          this.markReady();
+          return;
+        case 'channel.pairing':
+          this.setStatus({ status: 'pairing' });
+          return;
+        case 'channel.error':
+          if (control.data.code === 'AUTH_FAILED') {
+            // A rejected token is terminal until the user re-pairs: reconnect
+            // only when the caller asks, instead of retrying the same token.
+            this.forgetToken();
+            this.setStatus({ status: 'unauthorized', lastError: control.data.message });
+            this.dropSocket();
+            return;
+          }
+          this.setStatus({ status: 'disconnected', lastError: control.data.message });
+          this.dropSocket();
+          this.scheduleReconnect();
+          return;
+        case 'channel.hello':
+          return;
+      }
+    }
+
+    const envelope = MessageEnvelopeSchema.safeParse(parsed);
+    if (!envelope.success) {
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: 'Dropped an inbound message with an invalid envelope',
+      });
+      return;
+    }
+
+    this.markReady();
+    if (envelope.data.type === 'task.failed') {
+      const errorCode = errorCodeOf(envelope.data.payload);
+      if (errorCode !== undefined) {
+        this.setStatus({ status: this.currentStatus.status, lastErrorCode: errorCode });
+      }
+    }
+    for (const listener of this.envelopeListeners) {
+      try {
+        listener(envelope.data as MessageEnvelope);
+      } catch (error) {
+        console.error('[channel-client] envelope listener failed', error);
+      }
+    }
+  }
+
+  /**
+   * Caches the token synchronously so a reconnect can send it immediately, then
+   * persists it without blocking the control frame handling.
+   */
+  private persistToken(token: string): void {
+    this.token = token;
+    void this.tokenStore.write(token).catch((error: unknown) => {
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: `Could not store the channel token: ${errorMessage(error)}`,
+      });
+    });
+  }
+
+  private forgetToken(): void {
+    this.token = undefined;
+    void this.tokenStore.clear().catch((error: unknown) => {
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: `Could not clear the channel token: ${errorMessage(error)}`,
+      });
+    });
+  }
+
+  private markReady(): void {
+    this.ready = true;
+    this.reconnectAttempts = 0;
+    this.clearStabilityTimer();
+    this.setStatus({ status: 'connected' });
+    this.flushOutbox();
+  }
+
+  private enqueue(envelope: MessageEnvelope): void {
+    this.outbox.push(envelope);
+    if (this.outbox.length > MAX_OUTBOX_SIZE) {
+      this.outbox.shift();
+      this.setStatus({
+        status: this.currentStatus.status,
+        lastError: `Outbox exceeded ${MAX_OUTBOX_SIZE} messages; dropped the oldest`,
+      });
+    }
+  }
+
+  private flushOutbox(): void {
+    if (this.socket === null || !this.ready) {
+      return;
+    }
+
+    while (this.outbox.length > 0) {
+      const envelope = this.outbox.shift();
+      if (envelope === undefined) {
+        return;
+      }
+      try {
+        this.socket.send(JSON.stringify(envelope));
+      } catch (error) {
+        this.outbox.unshift(envelope);
+        this.setStatus({ status: 'disconnected', lastError: errorMessage(error) });
+        this.dropSocket();
+        this.scheduleReconnect();
+        return;
+      }
+    }
+  }
+
+  private handleClose(code: number): void {
+    const wasUnauthorized = this.currentStatus.status === 'unauthorized';
+    this.dropSocket();
+    if (this.stopped) {
+      return;
+    }
+
+    this.setStatus({
+      status: wasUnauthorized ? 'unauthorized' : 'disconnected',
+      lastError: wasUnauthorized
+        ? (this.currentStatus.lastError ?? 'Desktop rejected the channel token')
+        : `Desktop channel closed (${code})`,
+    });
+    this.scheduleReconnect();
+  }
+
+  private dropSocket(): void {
+    this.ready = false;
+    this.clearStabilityTimer();
+
+    const socket = this.socket;
+    this.socket = null;
+    if (socket === null) {
+      return;
+    }
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    try {
+      socket.close();
+    } catch {
+      // The socket is already gone.
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.reconnectTimer !== null) {
+      return;
+    }
+
+    const delay = Math.min(
+      this.baseReconnectDelayMs * 2 ** this.reconnectAttempts,
+      this.maxReconnectDelayMs,
+    );
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.connect();
+    }, delay);
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private clearStabilityTimer(): void {
+    if (this.stabilityTimer !== null) {
+      clearTimeout(this.stabilityTimer);
+      this.stabilityTimer = null;
+    }
+  }
+
+  private setStatus(status: ChannelClientStatus): void {
+    const lastErrorCode = status.lastErrorCode ?? this.currentStatus.lastErrorCode;
+    this.currentStatus = lastErrorCode === undefined ? status : { ...status, lastErrorCode };
+    for (const listener of this.statusListeners) {
+      try {
+        listener(this.currentStatus);
+      } catch (error) {
+        console.error('[channel-client] status listener failed', error);
+      }
+    }
+  }
+}
