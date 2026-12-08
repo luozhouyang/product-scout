@@ -1,6 +1,7 @@
 import { cn } from '@product-intelligence/ui/lib/utils';
 import type { ReactNode } from 'react';
 
+import { useT } from '../i18n';
 import { EmptyState } from './empty-state';
 import { PageHeader } from './page-header';
 
@@ -27,13 +28,14 @@ interface RoutePlaceholderProps {
 
 /** Page header plus an honest "not wired yet" body for M3/M4 routes. */
 export function RoutePlaceholder({ title, description, children }: RoutePlaceholderProps) {
+  const t = useT();
   return (
     <PageShell>
       <PageHeader title={title} description={description} />
       {children}
       <EmptyState
-        title="Not connected yet"
-        description="This workspace is routed and ready; its data pipeline arrives in a later milestone."
+        title={t('common.pageShell.placeholder.title')}
+        description={t('common.pageShell.placeholder.description')}
       />
     </PageShell>
   );

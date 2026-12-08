@@ -1,6 +1,8 @@
 import { REDACTED } from '@product-intelligence/shared';
 import { Badge } from '@product-intelligence/ui/components/badge';
 
+import { useT } from '../i18n';
+
 export type TaskStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
 export interface TaskStepDiagnostics {
@@ -112,25 +114,41 @@ function statusVariant(status: TaskStepStatus): 'destructive' | 'secondary' | 'o
  * invents missing values.
  */
 export function TaskDiagnostics({ task }: { task: TaskDiagnosticsData }) {
+  const t = useT();
   return (
-    <section className="space-y-4" aria-label="Task diagnostics">
+    <section className="space-y-4" aria-label={t('common.taskDiagnostics.ariaLabel')}>
       <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 sm:grid-cols-3">
-        <Field label="Status" value={task.status ?? EMPTY} />
-        <Field label="Current step" value={task.currentStep ?? EMPTY} />
-        <Field label="Elapsed" value={formatDuration(task.durationMs)} />
-        <Field label="Inputs" value={count(task.inputCount)} />
-        <Field label="Outputs" value={count(task.outputCount)} />
-        <Field label="Data sources" value={task.sources?.join(', ') ?? EMPTY} />
-        <Field label="Retries" value={count(task.retryCount)} />
-        <Field label="Confidence" value={formatConfidence(task.confidence)} />
-        <Field label="Failure reason" value={safeReason(task.failureReason)} />
-        <Field label="Task" value={task.taskId} />
+        <Field label={t('common.taskDiagnostics.field.status')} value={task.status ?? EMPTY} />
+        <Field
+          label={t('common.taskDiagnostics.field.currentStep')}
+          value={task.currentStep ?? EMPTY}
+        />
+        <Field
+          label={t('common.taskDiagnostics.field.elapsed')}
+          value={formatDuration(task.durationMs)}
+        />
+        <Field label={t('common.taskDiagnostics.field.inputs')} value={count(task.inputCount)} />
+        <Field label={t('common.taskDiagnostics.field.outputs')} value={count(task.outputCount)} />
+        <Field
+          label={t('common.taskDiagnostics.field.sources')}
+          value={task.sources?.join(', ') ?? EMPTY}
+        />
+        <Field label={t('common.taskDiagnostics.field.retries')} value={count(task.retryCount)} />
+        <Field
+          label={t('common.taskDiagnostics.field.confidence')}
+          value={formatConfidence(task.confidence)}
+        />
+        <Field
+          label={t('common.taskDiagnostics.field.failureReason')}
+          value={safeReason(task.failureReason)}
+        />
+        <Field label={t('common.taskDiagnostics.field.task')} value={task.taskId} />
       </dl>
 
       {task.steps === undefined || task.steps.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No step records yet.</p>
+        <p className="text-sm text-muted-foreground">{t('common.taskDiagnostics.empty')}</p>
       ) : (
-        <ol className="space-y-2" aria-label="Task steps">
+        <ol className="space-y-2" aria-label={t('common.taskDiagnostics.stepsAriaLabel')}>
           {task.steps.map((step) => (
             <li key={step.id} className="rounded-lg border border-border p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -138,13 +156,34 @@ export function TaskDiagnostics({ task }: { task: TaskDiagnosticsData }) {
                 <Badge variant={statusVariant(step.status)}>{step.status}</Badge>
               </div>
               <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <Field label="Duration" value={formatDuration(step.durationMs)} />
-                <Field label="Inputs" value={count(step.inputCount)} />
-                <Field label="Outputs" value={count(step.outputCount)} />
-                <Field label="Source" value={step.source ?? EMPTY} />
-                <Field label="Error" value={step.errorCode ?? EMPTY} />
-                <Field label="Retries" value={count(step.retryCount)} />
-                <Field label="Confidence" value={formatConfidence(step.confidence)} />
+                <Field
+                  label={t('common.taskDiagnostics.field.duration')}
+                  value={formatDuration(step.durationMs)}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.inputs')}
+                  value={count(step.inputCount)}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.outputs')}
+                  value={count(step.outputCount)}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.source')}
+                  value={step.source ?? EMPTY}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.error')}
+                  value={step.errorCode ?? EMPTY}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.retries')}
+                  value={count(step.retryCount)}
+                />
+                <Field
+                  label={t('common.taskDiagnostics.field.confidence')}
+                  value={formatConfidence(step.confidence)}
+                />
               </dl>
             </li>
           ))}

@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { I18nProvider, type Locale } from '../i18n';
 import {
   TaskDiagnostics,
   formatConfidence,
@@ -8,9 +10,14 @@ import {
   redactFailureReason,
 } from './task-diagnostics';
 
+function renderWithLocale(locale: Locale, ui: ReactNode): ReturnType<typeof render> {
+  return render(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
+
 describe('TaskDiagnostics', () => {
   it('renders every §18.3 task field and per-step observability field', () => {
-    render(
+    renderWithLocale(
+      'en',
       <TaskDiagnostics
         task={{
           taskId: 'task-1',
@@ -52,6 +59,10 @@ describe('TaskDiagnostics', () => {
       />,
     );
 
+    expect(screen.getByRole('region', { name: 'Task diagnostics' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Task steps' })).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.getByText('Current step')).toBeInTheDocument();
     expect(screen.getByText('verify results')).toBeInTheDocument();
     expect(screen.getByText('running')).toBeInTheDocument();
     expect(screen.getByText('1m 5s')).toBeInTheDocument();
@@ -67,15 +78,27 @@ describe('TaskDiagnostics', () => {
     expect(screen.getByText('40%')).toBeInTheDocument();
   });
 
+  it('renders the Chinese diagnostic labels and empty state', () => {
+    renderWithLocale('zh-CN', <TaskDiagnostics task={{ taskId: 'task-2' }} />);
+
+    expect(screen.getByRole('region', { name: '任务诊断' })).toBeInTheDocument();
+    expect(screen.getByText('状态')).toBeInTheDocument();
+    expect(screen.getByText('当前步骤')).toBeInTheDocument();
+    expect(screen.getByText('失败原因')).toBeInTheDocument();
+    expect(screen.getByText('暂无步骤记录。')).toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+  });
+
   it('shows honest placeholders instead of inventing missing values', () => {
-    render(<TaskDiagnostics task={{ taskId: 'task-2' }} />);
+    renderWithLocale('en', <TaskDiagnostics task={{ taskId: 'task-2' }} />);
 
     expect(screen.getByText('No step records yet.')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
   });
 
   it('redacts credential-shaped failure reasons before rendering', () => {
-    render(
+    renderWithLocale(
+      'zh-CN',
       <TaskDiagnostics
         task={{
           taskId: 'task-3',

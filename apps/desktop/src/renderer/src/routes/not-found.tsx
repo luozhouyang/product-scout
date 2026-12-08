@@ -1,23 +1,25 @@
 import { EmptyState } from '../components/empty-state';
 import { PageHeader } from '../components/page-header';
 import { PageShell } from '../components/page-shell';
+import { useT } from '../i18n';
 
 export function NotFoundPage() {
+  const t = useT();
   return (
     <PageShell>
       <PageHeader
-        title="Page not found"
-        description="The requested workspace route does not exist."
+        title={t('common.notFound.title')}
+        description={t('common.notFound.description')}
       />
       <EmptyState
-        title="Nothing is routed here"
-        description="Use the sidebar to open a workspace. The address is kept in the URL hash, so it can be shared within this app."
+        title={t('common.notFound.emptyTitle')}
+        description={t('common.notFound.emptyDescription')}
         action={
           <a
             href="#/dashboard"
             className="text-sm font-medium text-primary underline-offset-4 hover:underline"
           >
-            Go to Dashboard
+            {t('common.notFound.goToDashboard')}
           </a>
         }
       />

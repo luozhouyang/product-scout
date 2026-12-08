@@ -3,6 +3,8 @@ import { Button } from '@product-intelligence/ui/components/button';
 import { CircleAlert } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
+import { useT } from '../i18n';
+
 interface ErrorBoundaryProps {
   children: ReactNode;
   /** Changing this value remounts the boundary, e.g. on navigation. */
@@ -40,6 +42,48 @@ export function buildErrorDiagnostics(
     route: options.route ?? null,
     timestamp: (options.now ?? new Date()).toISOString(),
   });
+}
+
+interface ErrorFallbackProps {
+  error: Error;
+  copied: boolean;
+  copyFailed: boolean;
+  onCopy: () => void;
+  onReset: () => void;
+}
+
+/** Functional fallback so the translated copy can use the i18n hook. */
+function ErrorFallback({ error, copied, copyFailed, onCopy, onReset }: ErrorFallbackProps) {
+  const t = useT();
+  return (
+    <div className="flex flex-1 items-center justify-center p-6">
+      <Alert variant="destructive" className="max-w-xl">
+        <CircleAlert />
+        <AlertTitle>{t('common.errorBoundary.title')}</AlertTitle>
+        <AlertDescription>
+          <p>
+            {t('common.errorBoundary.errorCode')}:{' '}
+            <code className="font-mono">{errorCodeOf(error)}</code>
+          </p>
+          <p className="text-muted-foreground">{t('common.errorBoundary.description')}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onCopy}>
+              {t('common.errorBoundary.copyDiagnostics')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={onReset}>
+              {t('common.errorBoundary.tryAgain')}
+            </Button>
+            {copied ? <span role="status">{t('common.errorBoundary.copied')}</span> : null}
+            {copyFailed ? (
+              <span role="status" className="text-destructive">
+                {t('common.errorBoundary.copyFailed')}
+              </span>
+            ) : null}
+          </div>
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
 }
 
 /**
@@ -99,35 +143,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <Alert variant="destructive" className="max-w-xl">
-          <CircleAlert />
-          <AlertTitle>Something went wrong on this page</AlertTitle>
-          <AlertDescription>
-            <p>
-              Error code: <code className="font-mono">{errorCodeOf(error)}</code>
-            </p>
-            <p className="text-muted-foreground">
-              The page could not be rendered. Copy the diagnostics when reporting this issue; no
-              page content or credentials are included.
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void this.copyDiagnostics()}>
-                Copy diagnostics
-              </Button>
-              <Button variant="outline" size="sm" onClick={this.reset}>
-                Try again
-              </Button>
-              {copied ? <span role="status">Diagnostics copied.</span> : null}
-              {copyFailed ? (
-                <span role="status" className="text-destructive">
-                  Could not copy diagnostics.
-                </span>
-              ) : null}
-            </div>
-          </AlertDescription>
-        </Alert>
-      </div>
+      <ErrorFallback
+        error={error}
+        copied={copied}
+        copyFailed={copyFailed}
+        onCopy={() => void this.copyDiagnostics()}
+        onReset={this.reset}
+      />
     );
   }
 }

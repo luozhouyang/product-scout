@@ -81,6 +81,42 @@ export const zh: Record<string, string> = {
   'dashboard.collection.connected': '采集器已连接',
   'dashboard.collection.pending': '待处理任务 {count} 个',
   'dashboard.score': '评分 {score}',
+
+  'pageShell.placeholder.title': '尚未接入',
+  'pageShell.placeholder.description': '该工作区已完成路由配置；其数据管道将在后续里程碑中接入。',
+
+  'notFound.title': '页面未找到',
+  'notFound.description': '请求的工作区路由不存在。',
+  'notFound.emptyTitle': '此处没有对应页面',
+  'notFound.emptyDescription':
+    '使用侧边栏打开一个工作区。地址会保留在 URL hash 中，因此可在本应用内分享。',
+  'notFound.goToDashboard': '前往仪表盘',
+
+  'taskDiagnostics.ariaLabel': '任务诊断',
+  'taskDiagnostics.stepsAriaLabel': '任务步骤',
+  'taskDiagnostics.empty': '暂无步骤记录。',
+  'taskDiagnostics.field.status': '状态',
+  'taskDiagnostics.field.currentStep': '当前步骤',
+  'taskDiagnostics.field.elapsed': '耗时',
+  'taskDiagnostics.field.inputs': '输入',
+  'taskDiagnostics.field.outputs': '输出',
+  'taskDiagnostics.field.sources': '数据源',
+  'taskDiagnostics.field.retries': '重试',
+  'taskDiagnostics.field.confidence': '置信度',
+  'taskDiagnostics.field.failureReason': '失败原因',
+  'taskDiagnostics.field.task': '任务',
+  'taskDiagnostics.field.duration': '时长',
+  'taskDiagnostics.field.source': '来源',
+  'taskDiagnostics.field.error': '错误',
+
+  'errorBoundary.title': '此页面出现问题',
+  'errorBoundary.errorCode': '错误代码',
+  'errorBoundary.description':
+    '页面无法渲染。报告问题时请复制诊断信息；其中不包含任何页面内容或凭据。',
+  'errorBoundary.copyDiagnostics': '复制诊断信息',
+  'errorBoundary.tryAgain': '重试',
+  'errorBoundary.copied': '诊断信息已复制。',
+  'errorBoundary.copyFailed': '无法复制诊断信息。',
 };
 
 export const en: Record<string, string> = {
@@ -167,4 +203,41 @@ export const en: Record<string, string> = {
   'dashboard.collection.connected': 'Collector connected',
   'dashboard.collection.pending': '{count} pending tasks',
   'dashboard.score': 'score {score}',
+
+  'pageShell.placeholder.title': 'Not connected yet',
+  'pageShell.placeholder.description':
+    'This workspace is routed and ready; its data pipeline arrives in a later milestone.',
+
+  'notFound.title': 'Page not found',
+  'notFound.description': 'The requested workspace route does not exist.',
+  'notFound.emptyTitle': 'Nothing is routed here',
+  'notFound.emptyDescription':
+    'Use the sidebar to open a workspace. The address is kept in the URL hash, so it can be shared within this app.',
+  'notFound.goToDashboard': 'Go to Dashboard',
+
+  'taskDiagnostics.ariaLabel': 'Task diagnostics',
+  'taskDiagnostics.stepsAriaLabel': 'Task steps',
+  'taskDiagnostics.empty': 'No step records yet.',
+  'taskDiagnostics.field.status': 'Status',
+  'taskDiagnostics.field.currentStep': 'Current step',
+  'taskDiagnostics.field.elapsed': 'Elapsed',
+  'taskDiagnostics.field.inputs': 'Inputs',
+  'taskDiagnostics.field.outputs': 'Outputs',
+  'taskDiagnostics.field.sources': 'Data sources',
+  'taskDiagnostics.field.retries': 'Retries',
+  'taskDiagnostics.field.confidence': 'Confidence',
+  'taskDiagnostics.field.failureReason': 'Failure reason',
+  'taskDiagnostics.field.task': 'Task',
+  'taskDiagnostics.field.duration': 'Duration',
+  'taskDiagnostics.field.source': 'Source',
+  'taskDiagnostics.field.error': 'Error',
+
+  'errorBoundary.title': 'Something went wrong on this page',
+  'errorBoundary.errorCode': 'Error code',
+  'errorBoundary.description':
+    'The page could not be rendered. Copy the diagnostics when reporting this issue; no page content or credentials are included.',
+  'errorBoundary.copyDiagnostics': 'Copy diagnostics',
+  'errorBoundary.tryAgain': 'Try again',
+  'errorBoundary.copied': 'Diagnostics copied.',
+  'errorBoundary.copyFailed': 'Could not copy diagnostics.',
 };
