@@ -140,4 +140,35 @@ describe('ResearchService crud', () => {
     expect(listReports).not.toHaveBeenCalled();
     expect(deleteTask).not.toHaveBeenCalled();
   });
+
+  it('removes report files after capturing them and before deleting rows', async () => {
+    const calls: string[] = [];
+    const { service, deleteTask } = createService({ calls });
+    const removeReportFiles = vi.fn(async (filePaths: readonly string[]) => {
+      calls.push(`removeReportFiles:${String(filePaths.length)}`);
+    });
+
+    await expect(service.delete('task-1', { removeReportFiles })).resolves.toEqual({
+      deleted: true,
+      reportFilePaths: ['/reports/report-1.md'],
+    });
+    expect(removeReportFiles).toHaveBeenCalledWith(['/reports/report-1.md']);
+    expect(calls).toEqual(['cancel', 'listReports', 'removeReportFiles:1', 'deleteTask']);
+    expect(deleteTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the task and its rows when report file removal rejects', async () => {
+    const calls: string[] = [];
+    const { service, deleteTask } = createService({ calls });
+
+    await expect(
+      service.delete('task-1', {
+        removeReportFiles: async () => {
+          throw new Error('EACCES: permission denied');
+        },
+      }),
+    ).rejects.toThrow('EACCES: permission denied');
+    expect(calls).toEqual(['cancel', 'listReports']);
+    expect(deleteTask).not.toHaveBeenCalled();
+  });
 });

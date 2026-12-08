@@ -22,6 +22,16 @@ export interface ResearchDeleteResult {
   reportFilePaths: string[];
 }
 
+export interface ResearchDeleteOptions {
+  /**
+   * Removes the task's report files after the task is cancelled and its paths
+   * are captured, but before the rows are deleted. A rejection aborts the
+   * delete and leaves the task intact so the caller can retry; deleting the
+   * rows first would orphan a file whose unlink failed.
+   */
+  removeReportFiles?: (filePaths: readonly string[]) => Promise<void>;
+}
+
 /**
  * Facade used by the `research.*` IPC handlers.
  *
@@ -87,10 +97,12 @@ export class ResearchService {
    *
    * A non-terminal task is cancelled first so an in-flight collection cannot
    * continue writing rows after the delete. Report file paths are captured
-   * before the rows disappear; the caller owns those files and can remove
-   * them safely. Returns `{ deleted: false }` when the task was already gone.
+   * before the rows disappear and handed to `removeReportFiles` (when given)
+   * while the rows are still present: if file removal rejects, the rows are
+   * kept so the delete can be retried instead of orphaning the files. Returns
+   * `{ deleted: false }` when the task was already gone.
    */
-  async delete(taskId: string): Promise<ResearchDeleteResult> {
+  async delete(taskId: string, options: ResearchDeleteOptions = {}): Promise<ResearchDeleteResult> {
     const task = this.tasks.getTask(taskId);
     if (task === undefined) {
       return { deleted: false, reportFilePaths: [] };
@@ -101,6 +113,10 @@ export class ResearchService {
     }
 
     const reportFilePaths = this.repository.listReports(taskId).map((report) => report.filePath);
+    const removeReportFiles = options.removeReportFiles;
+    if (removeReportFiles !== undefined) {
+      await removeReportFiles(reportFilePaths);
+    }
     const deleted = this.repository.deleteTask(taskId);
     return { deleted, reportFilePaths: deleted ? reportFilePaths : [] };
   }
