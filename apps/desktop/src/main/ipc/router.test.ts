@@ -340,8 +340,22 @@ describe('createIpcRouter', () => {
     const reconnect = vi.fn(() => ({ runId: 'r1', chunks: [] }));
     const getSession = vi.fn(() => ({ session: AGENT_SESSION, messages: [] }));
     const listSessions = vi.fn(() => [AGENT_SESSION]);
+    const updateSession = vi.fn((input: { sessionId: string; goal: string }) => ({
+      ...AGENT_SESSION,
+      id: input.sessionId,
+      goal: input.goal,
+    }));
+    const deleteSession = vi.fn(() => ({ deleted: true }));
     const router = trustedRouter({
-      agentChat: { start, cancel, reconnect, getSession, listSessions },
+      agentChat: {
+        start,
+        cancel,
+        reconnect,
+        getSession,
+        listSessions,
+        updateSession,
+        deleteSession,
+      },
     });
     const sender = { id: 7, send: vi.fn() };
     const event: IpcInvokeEvent = { ...FILE_EVENT, sender };
@@ -376,6 +390,16 @@ describe('createIpcRouter', () => {
       messages: [],
     });
     expect(getSession).toHaveBeenCalledWith({ sessionId: 's1' });
+
+    await expect(
+      router.invoke('agent.updateSession', event, { sessionId: 's1', goal: 'Renamed goal' }),
+    ).resolves.toMatchObject({ id: 's1', goal: 'Renamed goal' });
+    expect(updateSession).toHaveBeenCalledWith({ sessionId: 's1', goal: 'Renamed goal' });
+
+    await expect(router.invoke('agent.deleteSession', event, { sessionId: 's1' })).resolves.toEqual(
+      { deleted: true },
+    );
+    expect(deleteSession).toHaveBeenCalledWith({ sessionId: 's1' });
   });
 
   it('requires an IPC sender before starting an agent run', async () => {
@@ -387,6 +411,8 @@ describe('createIpcRouter', () => {
         reconnect: vi.fn(),
         getSession: vi.fn(),
         listSessions: vi.fn(() => []),
+        updateSession: vi.fn(),
+        deleteSession: vi.fn(),
       },
     });
 
@@ -673,6 +699,8 @@ describe('createIpcRouter', () => {
       ['agent.chat.reconnect', { sessionId: 's1' }],
       ['agent.listSessions', undefined],
       ['agent.getSession', { sessionId: 's1' }],
+      ['agent.updateSession', { sessionId: 's1', goal: 'Renamed goal' }],
+      ['agent.deleteSession', { sessionId: 's1' }],
       ['ai.listProviders', undefined],
       ['ai.saveProvider', { name: 'OpenAI', kind: 'openai', model: 'gpt-4o-mini' }],
       ['ai.testProvider', { providerId: 'p1' }],

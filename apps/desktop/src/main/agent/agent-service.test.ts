@@ -44,6 +44,23 @@ function createRepository(): FakeRepository {
     }),
     getSession: vi.fn((sessionId: string) => sessions.get(sessionId)),
     listSessions: vi.fn(() => [...sessions.values()]),
+    updateSessionGoal: vi.fn((sessionId: string, goal: string) => {
+      const existing = sessions.get(sessionId);
+      if (existing === undefined) return undefined;
+      const updated = { ...existing, goal, updatedAt: NOW };
+      sessions.set(sessionId, updated);
+      return updated;
+    }),
+    deleteSession: vi.fn((sessionId: string) => {
+      const deleted = sessions.delete(sessionId);
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        if (messages[index]?.sessionId === sessionId) messages.splice(index, 1);
+      }
+      for (let index = toolCalls.length - 1; index >= 0; index -= 1) {
+        if (toolCalls[index]?.sessionId === sessionId) toolCalls.splice(index, 1);
+      }
+      return deleted;
+    }),
     saveMessage: vi.fn((message: AgentMessage) => {
       // Upsert by id, like the real repository: a repeated write must replace
       // the row instead of appending a duplicate.
@@ -1426,5 +1443,57 @@ describe('AgentService session reads', () => {
     expect(() => service.getSession({ sessionId: 'missing' })).toThrow(
       expect.objectContaining({ code: 'INVALID_INPUT' }),
     );
+  });
+
+  it('renames a session goal', () => {
+    const repository = createRepository();
+    repository.sessions.set('s1', {
+      id: 's1',
+      goal: 'Find niches',
+      status: 'completed',
+      createdAt: NOW,
+      metadata: {},
+    });
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    const renamed = service.renameSession({ sessionId: 's1', goal: 'Renamed goal' });
+
+    expect(renamed).toMatchObject({ id: 's1', goal: 'Renamed goal' });
+    expect(repository.updateSessionGoal).toHaveBeenCalledWith('s1', 'Renamed goal');
+  });
+
+  it('throws INVALID_INPUT when renaming a missing session', () => {
+    const repository = createRepository();
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    expect(() => service.renameSession({ sessionId: 'missing', goal: 'Renamed goal' })).toThrow(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
+  });
+
+  it('deletes a session through the repository', () => {
+    const repository = createRepository();
+    repository.sessions.set('s1', {
+      id: 's1',
+      goal: 'Find niches',
+      status: 'completed',
+      createdAt: NOW,
+      metadata: {},
+    });
+    const service = createService(repository, {
+      createModel: () => controlledModel(),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    expect(repository.deleteSession).toHaveBeenCalledWith('s1');
+    expect(service.listSessions()).toEqual([]);
+    expect(service.deleteSession({ sessionId: 'missing' })).toEqual({ deleted: false });
   });
 });

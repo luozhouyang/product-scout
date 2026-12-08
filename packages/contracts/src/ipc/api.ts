@@ -490,6 +490,13 @@ export const AgentSessionIdInputSchema = z.object({
 
 export type AgentSessionIdInput = z.infer<typeof AgentSessionIdInputSchema>;
 
+export const AgentSessionUpdateInputSchema = z.object({
+  sessionId: IdSchema,
+  goal: z.string().min(1),
+});
+
+export type AgentSessionUpdateInput = z.infer<typeof AgentSessionUpdateInputSchema>;
+
 /** A single AI SDK `UIMessage`, kept loosely typed until the runtime validates it. */
 export const AgentChatMessageSchema = z.record(z.string(), z.unknown());
 
@@ -677,6 +684,14 @@ export const IpcMap = {
   'agent.getSession': {
     input: AgentSessionIdInputSchema,
     output: AgentGetSessionOutputSchema,
+  },
+  'agent.updateSession': {
+    input: AgentSessionUpdateInputSchema,
+    output: AgentSessionSchema,
+  },
+  'agent.deleteSession': {
+    input: AgentSessionIdInputSchema,
+    output: z.object({ deleted: z.boolean() }),
   },
 } as const;
 

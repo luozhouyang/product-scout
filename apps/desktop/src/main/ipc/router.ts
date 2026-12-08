@@ -505,6 +505,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     );
     handlers['agent.listSessions'] = fromMap('agent.listSessions', () => agent.listSessions());
     handlers['agent.getSession'] = fromMap('agent.getSession', (input) => agent.getSession(input));
+    handlers['agent.updateSession'] = fromMap('agent.updateSession', (input) =>
+      agent.updateSession(input),
+    );
+    handlers['agent.deleteSession'] = fromMap('agent.deleteSession', (input) =>
+      agent.deleteSession(input),
+    );
   }
 
   if (services.ai !== undefined) {

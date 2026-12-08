@@ -149,4 +149,78 @@ describe('AgentRepository', () => {
     const [message] = new AgentRepository(handle.db).listMessages('s1');
     expect(message).not.toHaveProperty('parts');
   });
+
+  it('renames a session goal and stamps updatedAt', () => {
+    const repo = new AgentRepository(handle.db);
+    repo.saveSession({
+      id: 's1',
+      goal: 'find niches',
+      status: 'completed',
+      metadata: {},
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    const updated = repo.updateSessionGoal('s1', 'Renamed goal');
+
+    expect(updated).toMatchObject({ id: 's1', goal: 'Renamed goal' });
+    expect(updated?.updatedAt).toBeDefined();
+    expect(repo.getSession('s1')).toMatchObject({ goal: 'Renamed goal' });
+  });
+
+  it('returns undefined when renaming an absent session', () => {
+    const repo = new AgentRepository(handle.db);
+
+    expect(repo.updateSessionGoal('missing', 'Renamed goal')).toBeUndefined();
+  });
+
+  it('deletes a session with its messages, tool calls and skill executions', () => {
+    const repo = new AgentRepository(handle.db);
+    repo.saveSession({
+      id: 's1',
+      goal: 'find niches',
+      status: 'completed',
+      metadata: {},
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+    repo.saveMessage({
+      id: 'm1',
+      sessionId: 's1',
+      role: 'user',
+      content: 'hi',
+      createdAt: '2026-12-07T00:00:01.000Z',
+    });
+    repo.saveToolCall({
+      id: 'c1',
+      sessionId: 's1',
+      tool: 'search_marketplace_products',
+      input: {},
+      status: 'succeeded',
+      evidenceIds: [],
+    });
+    handle.sqlite
+      .prepare(
+        `INSERT INTO skill_executions (id, session_id, skill_id, status, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run('e1', 's1', 'research', 'completed', '2026-12-07T00:00:01.000Z');
+
+    expect(repo.deleteSession('s1')).toBe(true);
+
+    expect(repo.getSession('s1')).toBeUndefined();
+    expect(repo.listSessions()).toEqual([]);
+    expect(repo.listMessages('s1')).toEqual([]);
+    expect(repo.listToolCalls('s1')).toEqual([]);
+    expect(
+      handle.sqlite
+        .prepare('SELECT COUNT(*) AS count FROM skill_executions WHERE session_id = ?')
+        .get('s1'),
+    ).toEqual({ count: 0 });
+  });
+
+  it('keeps deleteSession idempotent for an absent session', () => {
+    const repo = new AgentRepository(handle.db);
+
+    expect(repo.deleteSession('missing')).toBe(false);
+    expect(repo.deleteSession('missing')).toBe(false);
+  });
 });

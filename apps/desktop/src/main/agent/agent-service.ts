@@ -8,6 +8,7 @@ import type {
   AgentSession,
   AgentSessionIdInput,
   AgentSessionStatus,
+  AgentSessionUpdateInput,
   AgentToolCall,
   JsonObject,
 } from '@product-intelligence/contracts';
@@ -47,6 +48,8 @@ export interface AgentRepositoryPort {
   saveSession(session: AgentSession): void;
   getSession(sessionId: string): AgentSession | undefined;
   listSessions(): AgentSession[];
+  updateSessionGoal(sessionId: string, goal: string): AgentSession | undefined;
+  deleteSession(sessionId: string): boolean;
   saveMessage(message: AgentMessage): void;
   listMessages(sessionId: string): AgentMessage[];
   saveToolCall(call: AgentToolCall): void;
@@ -330,6 +333,24 @@ export class AgentService {
 
   listSessions(): AgentSession[] {
     return this.repository.listSessions();
+  }
+
+  /** Renames a session; an absent session is an invalid input, not a no-op. */
+  renameSession(input: AgentSessionUpdateInput): AgentSession {
+    const session = this.repository.updateSessionGoal(input.sessionId, input.goal);
+    if (session === undefined) {
+      throw new AppError('INVALID_INPUT', `Agent session "${input.sessionId}" does not exist`);
+    }
+    return session;
+  }
+
+  /** IPC-facing alias: `agent.updateSession` is the rename operation. */
+  updateSession(input: AgentSessionUpdateInput): AgentSession {
+    return this.renameSession(input);
+  }
+
+  deleteSession(input: AgentSessionIdInput): { deleted: boolean } {
+    return { deleted: this.repository.deleteSession(input.sessionId) };
   }
 
   /**

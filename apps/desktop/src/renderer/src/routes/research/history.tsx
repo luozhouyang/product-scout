@@ -125,7 +125,7 @@ export function ResearchHistoryPage() {
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('research.update', { id: session.id, name });
+        await invokeIpc('agent.updateSession', { sessionId: session.id, goal: name });
         setNameOverrides((current) => ({ ...current, [session.id]: name }));
         setEditingId(null);
         setNotice('research.history.rename.success');
@@ -144,7 +144,7 @@ export function ResearchHistoryPage() {
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('research.delete', { id: session.id });
+        await invokeIpc('agent.deleteSession', { sessionId: session.id });
         if (selectedId === session.id) {
           setSelectedId(null);
         }

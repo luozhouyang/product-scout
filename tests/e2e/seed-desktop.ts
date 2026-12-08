@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 
 import {
   createDatabase,
+  AgentRepository,
   EvidenceRepository,
   ListingRepository,
   OpportunityRepository,
@@ -57,6 +58,7 @@ export const SEED_DESKTOP_IDS = {
   review: 'review-e2e',
   supportingReview: 'review-e2e-supporting',
   provider: 'provider-e2e',
+  session: 'session-e2e',
 } as const;
 
 export interface SeedDesktopIds {
@@ -70,6 +72,7 @@ export interface SeedDesktopIds {
   keyword: string;
   listing: string;
   provider: string;
+  session: string;
 }
 
 export interface SeedDesktopResult {
@@ -140,6 +143,10 @@ function deleteOwnedRows(handle: DatabaseHandle): void {
     ['research_reports', 'task_id'],
     ['research_task_steps', 'task_id'],
     ['research_tasks', 'id'],
+    ['skill_executions', 'session_id'],
+    ['agent_tool_calls', 'session_id'],
+    ['agent_messages', 'session_id'],
+    ['agent_sessions', 'id'],
     ['keyword_observations', 'keyword_id'],
     ['trend_observations', 'keyword_id'],
     ['keywords', 'id'],
@@ -159,6 +166,10 @@ function deleteOwnedRows(handle: DatabaseHandle): void {
     research_reports: ids.task,
     research_task_steps: ids.task,
     research_tasks: ids.task,
+    skill_executions: ids.session,
+    agent_tool_calls: ids.session,
+    agent_messages: ids.session,
+    agent_sessions: ids.session,
     keyword_observations: ids.keyword,
     trend_observations: ids.keyword,
     keywords: ids.keyword,
@@ -190,6 +201,7 @@ function seedDatabase(handle: DatabaseHandle, reportPath: string): void {
   const research = new ResearchRepository(handle.db);
   const profit = new ProfitRepository(handle.db);
   const evidence = new EvidenceRepository(handle.db);
+  const agents = new AgentRepository(handle.db);
 
   const seed = handle.sqlite.transaction(() => {
     deleteOwnedRows(handle);
@@ -320,6 +332,39 @@ function seedDatabase(handle: DatabaseHandle, reportPath: string): void {
       generatedAt: SEED_NOW,
       evidenceIds: [SEED_DESKTOP_IDS.evidence],
       createdAt: SEED_NOW,
+    });
+
+    // A first-class agent session backs the research-history page. Its goal is
+    // the name the E2E renames and deletes; the two messages let the selected
+    // conversation render like a persisted run.
+    agents.saveSession({
+      id: SEED_DESKTOP_IDS.session,
+      goal: 'Botanical wall art validation',
+      status: 'completed',
+      metadata: {},
+      createdAt: fixedDaysAgo(2),
+      updatedAt: SEED_NOW,
+    });
+    agents.saveMessage({
+      id: 'message-e2e-user',
+      sessionId: SEED_DESKTOP_IDS.session,
+      role: 'user',
+      content: 'Validate botanical wall art demand on Etsy and Temu.',
+      parts: [{ type: 'text', text: 'Validate botanical wall art demand on Etsy and Temu.' }],
+      createdAt: fixedDaysAgo(2),
+    });
+    agents.saveMessage({
+      id: 'message-e2e-assistant',
+      sessionId: SEED_DESKTOP_IDS.session,
+      role: 'assistant',
+      content: 'Seeded E2E conversation for the botanical wall art validation.',
+      parts: [
+        {
+          type: 'text',
+          text: 'Seeded E2E conversation for the botanical wall art validation.',
+        },
+      ],
+      createdAt: fixedDaysAgo(1),
     });
 
     const listing = listings.upsert({
@@ -561,6 +606,7 @@ export async function seedDesktopUserData(userDataDir: string): Promise<SeedDesk
       keyword: SEED_DESKTOP_IDS.keyword,
       listing: SEED_DESKTOP_IDS.listing,
       provider: SEED_DESKTOP_IDS.provider,
+      session: SEED_DESKTOP_IDS.session,
     },
   };
 }

@@ -33,6 +33,12 @@ function service() {
       messages: [],
     })),
     listSessions: vi.fn((): AgentSession[] => [SESSION]),
+    updateSession: vi.fn((input: { sessionId: string; goal: string }): AgentSession => ({
+      ...SESSION,
+      id: input.sessionId,
+      goal: input.goal,
+    })),
+    deleteSession: vi.fn(() => ({ deleted: true })),
   };
 }
 
@@ -78,5 +84,19 @@ describe('createAgentChatIpcHandlers', () => {
 
     expect(handlers.listSessions()).toEqual([SESSION]);
     expect(agent.listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates updateSession and deleteSession', async () => {
+    const agent = service();
+    const handlers = createAgentChatIpcHandlers(agent);
+
+    expect(handlers.updateSession({ sessionId: 's1', goal: 'Renamed goal' })).toMatchObject({
+      id: 's1',
+      goal: 'Renamed goal',
+    });
+    expect(agent.updateSession).toHaveBeenCalledWith({ sessionId: 's1', goal: 'Renamed goal' });
+
+    expect(handlers.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    expect(agent.deleteSession).toHaveBeenCalledWith({ sessionId: 's1' });
   });
 });

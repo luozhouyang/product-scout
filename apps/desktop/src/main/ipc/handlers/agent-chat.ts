@@ -6,6 +6,7 @@ import type {
   AgentGetSessionOutput,
   AgentSession,
   AgentSessionIdInput,
+  AgentSessionUpdateInput,
 } from '@product-intelligence/contracts';
 import { AppError } from '@product-intelligence/shared';
 
@@ -29,6 +30,8 @@ export interface AgentChatIpcHandlerService {
   reconnect(input: AgentChatReconnectInput): AgentChatReconnectOutput;
   getSession(input: AgentSessionIdInput): AgentGetSessionOutput;
   listSessions(): AgentSession[];
+  updateSession(input: AgentSessionUpdateInput): AgentSession;
+  deleteSession(input: AgentSessionIdInput): { deleted: boolean };
 }
 
 /**
@@ -43,6 +46,8 @@ export interface AgentChatIpcHandlers {
   reconnect(input: AgentChatReconnectInput): AgentChatReconnectOutput;
   getSession(input: AgentSessionIdInput): AgentGetSessionOutput;
   listSessions(): AgentSession[];
+  updateSession(input: AgentSessionUpdateInput): AgentSession;
+  deleteSession(input: AgentSessionIdInput): { deleted: boolean };
 }
 
 function requireSender(sender: IpcEventSender | undefined): IpcEventSender {
@@ -74,6 +79,12 @@ export function createAgentChatIpcHandlers(
     },
     listSessions() {
       return service.listSessions();
+    },
+    updateSession(input) {
+      return service.updateSession(input);
+    },
+    deleteSession(input) {
+      return service.deleteSession(input);
     },
   };
 }

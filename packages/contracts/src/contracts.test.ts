@@ -281,6 +281,37 @@ describe('contracts', () => {
     expect(IpcMap['research.delete'].output.parse({ deleted: true })).toEqual({ deleted: true });
   });
 
+  it('exposes the agent session rename and delete channels', () => {
+    expect(Object.hasOwn(IpcMap, 'agent.updateSession')).toBe(true);
+    expect(Object.hasOwn(IpcMap, 'agent.deleteSession')).toBe(true);
+
+    expect(
+      IpcMap['agent.updateSession'].input.parse({ sessionId: 'session-1', goal: 'Renamed goal' }),
+    ).toEqual({ sessionId: 'session-1', goal: 'Renamed goal' });
+    expect(() => IpcMap['agent.updateSession'].input.parse({ sessionId: 'session-1' })).toThrow();
+    expect(() =>
+      IpcMap['agent.updateSession'].input.parse({ sessionId: 'session-1', goal: '' }),
+    ).toThrow();
+    expect(
+      IpcMap['agent.updateSession'].output.parse({
+        id: 'session-1',
+        goal: 'Renamed goal',
+        status: 'completed',
+        createdAt: '2026-12-07T00:00:00.000Z',
+        metadata: {},
+      }),
+    ).toMatchObject({ id: 'session-1', goal: 'Renamed goal' });
+
+    expect(IpcMap['agent.deleteSession'].input.parse({ sessionId: 'session-1' })).toEqual({
+      sessionId: 'session-1',
+    });
+    expect(() => IpcMap['agent.deleteSession'].input.parse({})).toThrow();
+    expect(() => IpcMap['agent.deleteSession'].input.parse({ sessionId: '' })).toThrow();
+    expect(IpcMap['agent.deleteSession'].output.parse({ deleted: true })).toEqual({
+      deleted: true,
+    });
+  });
+
   it('exposes the platforms.update channel', () => {
     expect(Object.hasOwn(IpcMap, 'platforms.update')).toBe(true);
 

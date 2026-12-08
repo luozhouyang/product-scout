@@ -60,6 +60,29 @@ describe('seedDesktopUserData', () => {
 
     expect(
       handle.sqlite
+        .prepare('SELECT goal, status, metadata_json FROM agent_sessions WHERE id = ?')
+        .get(seed.ids.session),
+    ).toEqual({
+      goal: 'Botanical wall art validation',
+      status: 'completed',
+      metadata_json: '{}',
+    });
+    expect(
+      handle.sqlite
+        .prepare(
+          `SELECT role, content FROM agent_messages WHERE session_id = ? ORDER BY created_at`,
+        )
+        .all(seed.ids.session),
+    ).toEqual([
+      { role: 'user', content: 'Validate botanical wall art demand on Etsy and Temu.' },
+      {
+        role: 'assistant',
+        content: 'Seeded E2E conversation for the botanical wall art validation.',
+      },
+    ]);
+
+    expect(
+      handle.sqlite
         .prepare('SELECT format, file_path FROM research_reports WHERE id = ?')
         .get(seed.ids.report),
     ).toEqual({ format: 'markdown', file_path: seed.reportPath });
@@ -183,6 +206,16 @@ describe('seedDesktopUserData', () => {
       handle.sqlite
         .prepare('SELECT COUNT(*) AS count FROM research_task_steps WHERE task_id = ?')
         .get(second.ids.task),
+    ).toEqual({ count: 2 });
+    expect(
+      handle.sqlite
+        .prepare('SELECT COUNT(*) AS count FROM agent_sessions WHERE id = ?')
+        .get(second.ids.session),
+    ).toEqual({ count: 1 });
+    expect(
+      handle.sqlite
+        .prepare('SELECT COUNT(*) AS count FROM agent_messages WHERE session_id = ?')
+        .get(second.ids.session),
     ).toEqual({ count: 2 });
   });
 });

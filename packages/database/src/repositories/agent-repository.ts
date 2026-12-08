@@ -8,7 +8,7 @@ import type {
 } from '@product-intelligence/contracts';
 
 import type { DatabaseClient } from '../client.ts';
-import { agentMessages, agentSessions, agentToolCalls } from '../schema/index.ts';
+import { agentMessages, agentSessions, agentToolCalls, skillExecutions } from '../schema/index.ts';
 import { nowIso, parseJson, stringifyJson } from './json.ts';
 
 type AgentSessionRow = typeof agentSessions.$inferSelect;
@@ -94,6 +94,30 @@ export class AgentRepository {
   getSession(sessionId: string): AgentSession | undefined {
     const row = this.db.select().from(agentSessions).where(eq(agentSessions.id, sessionId)).get();
     return row === undefined ? undefined : toSession(row);
+  }
+
+  /** Renames a session's goal and stamps `updatedAt`; `undefined` when absent. */
+  updateSessionGoal(sessionId: string, goal: string): AgentSession | undefined {
+    const result = this.db
+      .update(agentSessions)
+      .set({ goal, updatedAt: nowIso() })
+      .where(eq(agentSessions.id, sessionId))
+      .run();
+    return result.changes === 0 ? undefined : this.getSession(sessionId);
+  }
+
+  /**
+   * Deletes a session together with its tool calls, messages and skill
+   * executions in one transaction. Idempotent: deleting an absent session is a
+   * no-op that returns `false`.
+   */
+  deleteSession(sessionId: string): boolean {
+    return this.db.transaction((tx) => {
+      tx.delete(agentToolCalls).where(eq(agentToolCalls.sessionId, sessionId)).run();
+      tx.delete(agentMessages).where(eq(agentMessages.sessionId, sessionId)).run();
+      tx.delete(skillExecutions).where(eq(skillExecutions.sessionId, sessionId)).run();
+      return tx.delete(agentSessions).where(eq(agentSessions.id, sessionId)).run().changes > 0;
+    });
   }
 
   saveMessage(message: AgentMessage): void {

@@ -401,6 +401,12 @@ test('renames and deletes a seeded research session', async () => {
     await expect(page.getByRole('heading', { name: 'Research History' })).toBeVisible();
     await expect(page.getByText('Botanical wall art validation', { exact: true })).toBeVisible();
 
+    // Select the seeded agent session and confirm its conversation loads.
+    await page.getByRole('button', { name: /^Botanical wall art validation/ }).click();
+    await expect(
+      page.getByText('Seeded E2E conversation for the botanical wall art validation.'),
+    ).toBeVisible();
+
     await page.getByRole('button', { name: 'Rename Botanical wall art validation' }).click();
     const renameForm = page
       .locator('form')
@@ -409,7 +415,7 @@ test('renames and deletes a seeded research session', async () => {
     await renameForm.getByRole('button', { name: 'Save', exact: true }).click();
 
     await expect(page.getByText('Research session renamed.')).toBeVisible();
-    await expect(page.getByText(RENAMED_RESEARCH_TASK, { exact: true })).toBeVisible();
+    await expect(page.getByText(RENAMED_RESEARCH_TASK, { exact: true }).first()).toBeVisible();
 
     await page.getByRole('button', { name: `Delete ${RENAMED_RESEARCH_TASK}` }).click();
     await expect(
@@ -420,6 +426,7 @@ test('renames and deletes a seeded research session', async () => {
     await page.getByRole('button', { name: 'Confirm delete' }).click();
 
     await expect(page.getByText('Research session deleted.')).toBeVisible();
+    await expect(page.getByText('Select a session')).toBeVisible();
     await expect(page.getByText(RENAMED_RESEARCH_TASK, { exact: true })).toHaveCount(0);
     await expect(page.getByText('Botanical wall art validation', { exact: true })).toHaveCount(0);
 

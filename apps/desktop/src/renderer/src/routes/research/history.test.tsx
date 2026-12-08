@@ -197,7 +197,7 @@ describe('ResearchHistoryPage', () => {
   it('renames a session through IPC and refetches the list', async () => {
     const user = userEvent.setup();
     const { listRefetch } = mockQueries({ list: { data: [SESSION] }, detail: {} });
-    invokeIpcMock.mockResolvedValue({ ...SESSION, name: 'Renamed session' });
+    invokeIpcMock.mockResolvedValue({ ...SESSION, goal: 'Renamed session' });
 
     renderEn(<ResearchHistoryPage />);
 
@@ -209,9 +209,9 @@ describe('ResearchHistoryPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
-      expect(invokeIpcMock).toHaveBeenCalledWith('research.update', {
-        id: 's1',
-        name: 'Renamed session',
+      expect(invokeIpcMock).toHaveBeenCalledWith('agent.updateSession', {
+        sessionId: 's1',
+        goal: 'Renamed session',
       }),
     );
     expect(listRefetch).toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe('ResearchHistoryPage', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
 
     await waitFor(() =>
-      expect(invokeIpcMock).toHaveBeenCalledWith('research.delete', { id: 's1' }),
+      expect(invokeIpcMock).toHaveBeenCalledWith('agent.deleteSession', { sessionId: 's1' }),
     );
     expect(listRefetch).toHaveBeenCalled();
     expect(await screen.findByText('Select a session')).toBeInTheDocument();
