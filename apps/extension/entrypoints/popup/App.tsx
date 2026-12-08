@@ -184,14 +184,23 @@ export function App() {
   );
 }
 
+const CONNECTION_LABELS: Record<ExtensionState['connection'], string> = {
+  connected: 'Connected',
+  connecting: 'Connecting…',
+  pairing: 'Waiting for desktop approval',
+  'desktop-offline': 'Desktop app not running',
+  unauthorized: 'Authorization required',
+  disconnected: 'Disconnected',
+};
+
 function ConnectionBadge({ state }: { state: ExtensionState }) {
+  const label = CONNECTION_LABELS[state.connection];
   if (state.connection === 'connected') {
-    return <Badge>Connected</Badge>;
+    return <Badge>{label}</Badge>;
   }
-  if (state.connection === 'host-missing') {
-    return <Badge variant="destructive">Host not installed</Badge>;
-  }
-  return <Badge variant="secondary">Disconnected</Badge>;
+  const destructive =
+    state.connection === 'desktop-offline' || state.connection === 'unauthorized';
+  return <Badge variant={destructive ? 'destructive' : 'secondary'}>{label}</Badge>;
 }
 
 interface TaskCardProps {

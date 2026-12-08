@@ -4,11 +4,11 @@ import type { TaskRecord } from '../storage/db';
 import type { TaskStore } from '../storage/task-store';
 
 export const TASK_RECOVERY_ALARM = 'task-recovery';
-export const NATIVE_RECONNECT_ALARM = 'native-reconnect';
+export const CHANNEL_RECONNECT_ALARM = 'channel-reconnect';
 
 /** Chrome enforces a 30 second minimum for MV3 alarm periods. */
 export const TASK_RECOVERY_PERIOD_MINUTES = 1;
-export const NATIVE_RECONNECT_PERIOD_MINUTES = 0.5;
+export const CHANNEL_RECONNECT_PERIOD_MINUTES = 0.5;
 
 /** Structural subset of `browser.alarms`, injectable in unit tests. */
 export interface AlarmApi {
@@ -26,7 +26,7 @@ export interface SchedulerOptions {
   startTask?: (task: TaskRecord) => Promise<void> | void;
   onTaskError?: (task: TaskRecord, error: unknown) => void;
   onRecovery?: () => Promise<void> | void;
-  onNativeReconnect?: () => Promise<void> | void;
+  onChannelReconnect?: () => Promise<void> | void;
   alarms?: AlarmApi;
   now?: () => string;
   /**
@@ -52,7 +52,7 @@ export class Scheduler {
   private readonly startTask: ((task: TaskRecord) => Promise<void> | void) | undefined;
   private readonly onTaskError: ((task: TaskRecord, error: unknown) => void) | undefined;
   private readonly onRecovery: (() => Promise<void> | void) | undefined;
-  private readonly onNativeReconnect: (() => Promise<void> | void) | undefined;
+  private readonly onChannelReconnect: (() => Promise<void> | void) | undefined;
   private readonly alarms: AlarmApi;
   private readonly maxTabs: number;
   private activeTaskId: string | null = null;
@@ -65,7 +65,7 @@ export class Scheduler {
     this.startTask = options.startTask;
     this.onTaskError = options.onTaskError;
     this.onRecovery = options.onRecovery;
-    this.onNativeReconnect = options.onNativeReconnect;
+    this.onChannelReconnect = options.onChannelReconnect;
     this.alarms = options.alarms ?? defaultAlarmApi();
     this.maxTabs = Math.max(1, options.maxTabs ?? 1);
   }
@@ -110,8 +110,11 @@ export class Scheduler {
   /** Registers the periodic alarms. Safe to call on every worker start. */
   registerAlarms(): void {
     this.alarms.create(TASK_RECOVERY_ALARM, { periodInMinutes: TASK_RECOVERY_PERIOD_MINUTES });
-    this.alarms.create(NATIVE_RECONNECT_ALARM, {
-      periodInMinutes: NATIVE_RECONNECT_PERIOD_MINUTES,
+    // The pre-channel runtime registered a `native-reconnect` alarm; clear it so
+    // a stale alarm does not keep firing after the rename.
+    this.alarms.clear('native-reconnect');
+    this.alarms.create(CHANNEL_RECONNECT_ALARM, {
+      periodInMinutes: CHANNEL_RECONNECT_PERIOD_MINUTES,
     });
   }
 
@@ -136,8 +139,8 @@ export class Scheduler {
       await this.kick();
       return;
     }
-    if (name === NATIVE_RECONNECT_ALARM) {
-      await this.onNativeReconnect?.();
+    if (name === CHANNEL_RECONNECT_ALARM) {
+      await this.onChannelReconnect?.();
     }
   }
 

@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 
-import type { ConnectionStatus } from './native-client';
+import type { ConnectionStatus } from './channel-client';
 import type { TaskRecord } from '../storage/db';
 
 /** Message type for requests from popup/options to the background worker. */
@@ -14,7 +14,7 @@ export type InternalAction =
   | 'task.pause'
   | 'task.resume'
   | 'task.cancel'
-  | 'native.reconnect';
+  | 'channel.reconnect';
 
 export interface TaskActionRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
@@ -24,7 +24,7 @@ export interface TaskActionRequest {
 
 export interface SimpleRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
-  action: 'state.request' | 'native.reconnect';
+  action: 'state.request' | 'channel.reconnect';
 }
 
 export type InternalRequest = TaskActionRequest | SimpleRequest;
@@ -32,7 +32,7 @@ export type InternalRequest = TaskActionRequest | SimpleRequest;
 /** Serializable snapshot rendered by popup and options. */
 export interface ExtensionState {
   connection: ConnectionStatus;
-  /** Null when the native port has not reported yet. */
+  /** Null when the channel has not reported yet. */
   connectionError: string | null;
   extensionId: string;
   tasks: TaskRecord[];
@@ -50,7 +50,7 @@ export interface StateChangedMessage {
 }
 
 const TASK_ACTIONS = new Set(['task.pause', 'task.resume', 'task.cancel']);
-const SIMPLE_ACTIONS = new Set(['state.request', 'native.reconnect']);
+const SIMPLE_ACTIONS = new Set(['state.request', 'channel.reconnect']);
 
 export function isInternalRequest(value: unknown): value is InternalRequest {
   if (typeof value !== 'object' || value === null) {

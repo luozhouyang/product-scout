@@ -11,11 +11,7 @@ import {
   type InternalRequest,
   type InternalResponse,
 } from '../messaging/internal';
-import {
-  NATIVE_HOST_NAME,
-  NativeClient,
-  type NativeClientStatus,
-} from '../messaging/native-client';
+import { ChannelClient, type ChannelClientStatus } from '../messaging/channel-client';
 import { OutboundMessenger } from '../messaging/outbound';
 import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
@@ -55,14 +51,14 @@ class ExtensionRuntime {
   private dispatcher!: TaskDispatcher;
   private scheduler!: Scheduler;
   private tabs!: TabManager;
-  private nativeClient: NativeClient | null = null;
+  private channelClient: ChannelClient | null = null;
   private messenger: OutboundMessenger | null = null;
   private readonly router = new EventRouter();
   private readonly announcedTasks = new Set<string>();
   private readonly announcedTerminal = new Set<string>();
   private activeTabId: number | null = null;
   private activeTabTaskId: string | null = null;
-  private connection: NativeClientStatus = { status: 'disconnected' };
+  private connection: ChannelClientStatus = { status: 'disconnected' };
   private started: Promise<void> | null = null;
   private initialized = false;
 
@@ -102,7 +98,7 @@ class ExtensionRuntime {
           // queued/paused sibling must not abort the running collection.
           await this.closeActiveTab(request.taskId);
           return { ok: true, state: await this.snapshot() };
-        case 'native.reconnect':
+        case 'channel.reconnect':
           await this.reconnect();
           await this.scheduler.kick();
           return { ok: true, state: await this.snapshot() };
@@ -139,7 +135,7 @@ class ExtensionRuntime {
         void this.publish();
       },
       onResult: (outcome) => {
-        // Results are persisted before this callback runs; the native client
+        // Results are persisted before this callback runs; the channel client
         // queues while disconnected and replays on reconnect. Progress is
         // emitted by `recordProgress` right after the chunk is committed.
         this.messenger?.collectResult(outcome.record);
@@ -160,8 +156,8 @@ class ExtensionRuntime {
         }
         await this.publish();
       },
-      onNativeReconnect: async () => {
-        if (this.nativeClient === null || !this.nativeClient.connected) {
+      onChannelReconnect: async () => {
+        if (this.channelClient === null || !this.channelClient.connected) {
           await this.reconnect();
         }
       },
@@ -181,8 +177,8 @@ class ExtensionRuntime {
 
     await recoverInterruptedTasks({ store: this.store, checkpoints: this.checkpoints });
 
-    this.bindNative();
-    await this.nativeClient?.connect();
+    this.bindChannel();
+    await this.channelClient?.connect();
     // A worker that died after persisting a terminal state but before its
     // envelope left the outbox heals here; the desktop ignores duplicates.
     await this.replayTerminalEnvelopes();
@@ -195,10 +191,10 @@ class ExtensionRuntime {
     void this.scheduler.kick();
   }
 
-  private bindNative(): void {
-    this.nativeClient?.disconnect();
-    const client = new NativeClient({ hostName: NATIVE_HOST_NAME });
-    this.nativeClient = client;
+  private bindChannel(): void {
+    this.channelClient?.disconnect();
+    const client = new ChannelClient({});
+    this.channelClient = client;
     this.messenger = new OutboundMessenger(client);
 
     client.onStatus((status) => {
@@ -211,8 +207,8 @@ class ExtensionRuntime {
   }
 
   private async reconnect(): Promise<void> {
-    this.bindNative();
-    await this.nativeClient?.connect();
+    this.bindChannel();
+    await this.channelClient?.connect();
     await this.publish();
     await this.replayPersistedResults();
     await this.replayTerminalEnvelopes();
@@ -227,7 +223,7 @@ class ExtensionRuntime {
   private async replayTerminalEnvelopes(): Promise<void> {
     for (const task of terminalEnvelopeTasks(await this.store.list())) {
       if (task.status === 'completed') {
-        this.nativeClient?.send(taskCompletedEnvelope(task));
+        this.channelClient?.send(taskCompletedEnvelope(task));
       } else {
         this.messenger?.taskFailed(task, task.error ?? 'Collection failed');
       }
@@ -237,7 +233,7 @@ class ExtensionRuntime {
   /**
    * Re-emits persisted chunks that may have been written just before a worker
    * crash or disconnect. The desktop de-duplicates by `(taskId, pageIndex,
-   * chunkIndex)`, so replaying is safe; the native client queues until ready.
+   * chunkIndex)`, so replaying is safe; the channel client queues until ready.
    */
   private async replayPersistedResults(): Promise<void> {
     if (this.messenger === null) {
@@ -296,7 +292,7 @@ class ExtensionRuntime {
     this.announcedTerminal.add(task.taskId);
 
     if (status === 'completed') {
-      this.nativeClient?.send(taskCompletedEnvelope(task));
+      this.channelClient?.send(taskCompletedEnvelope(task));
       return;
     }
 

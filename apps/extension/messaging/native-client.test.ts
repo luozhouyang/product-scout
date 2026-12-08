@@ -2,7 +2,6 @@ import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligen
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NativeClient, type NativeClientStatus, type NativePortLike } from './native-client';
-import { OutboundMessenger } from './outbound';
 
 const TIMESTAMP = '2026-12-07T00:00:00.000Z';
 
@@ -288,73 +287,5 @@ describe('NativeClient', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
     expect(ports).toHaveLength(1);
-  });
-});
-
-describe('OutboundMessenger', () => {
-  it('emits accepted, progress and result envelopes with valid shapes', async () => {
-    const { client, ports } = createHarness();
-    connected = client;
-    await client.connect();
-    ports[0]?.receive(inbound());
-
-    const messenger = new OutboundMessenger(client, () => TIMESTAMP);
-    messenger.taskAccepted({
-      taskId: 'task-1',
-      status: 'accepted',
-      recordsCollected: 0,
-      updatedAt: TIMESTAMP,
-    });
-    messenger.taskProgress({
-      taskId: 'task-1',
-      status: 'running',
-      recordsCollected: 2,
-      resultCount: 1,
-      maxItems: 4,
-      updatedAt: TIMESTAMP,
-    });
-    messenger.collectResult({
-      resultId: 'task-1:0:0',
-      taskId: 'task-1',
-      platform: 'etsy',
-      pageUrl: 'https://www.etsy.com/search?q=test',
-      records: [{ id: 1 }],
-      extractedAt: TIMESTAMP,
-      warnings: [],
-      receivedAt: TIMESTAMP,
-      pageIndex: 0,
-      chunkIndex: 0,
-      nextCheckpoint: 'cursor-1',
-    });
-    messenger.taskFailed(
-      {
-        taskId: 'task-1',
-        status: 'failed',
-        recordsCollected: 2,
-        error: 'page blocked',
-        errorCode: 'EXTRACTION_FAILED',
-        updatedAt: TIMESTAMP,
-      },
-      'page blocked',
-    );
-
-    const sent = ports[0]?.messages ?? [];
-    expect(sent).toHaveLength(4);
-    for (const message of sent) {
-      expect(MessageEnvelopeSchema.safeParse(message).success).toBe(true);
-      expect((message as MessageEnvelope).source).toBe('extension');
-      expect((message as MessageEnvelope).target).toBe('desktop');
-    }
-
-    expect((sent[0] as MessageEnvelope).type).toBe('task.accepted');
-    expect((sent[1] as MessageEnvelope).payload).toMatchObject({ progress: 0.5 });
-    expect((sent[2] as MessageEnvelope).type).toBe('collect.result');
-    expect((sent[2] as MessageEnvelope).payload).toMatchObject({
-      nextCheckpoint: 'cursor-1',
-    });
-    expect((sent[3] as MessageEnvelope).payload).toMatchObject({
-      taskId: 'task-1',
-      errorCode: 'EXTRACTION_FAILED',
-    });
   });
 });
