@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vp pack --format cjs && pkg pkg.config.json --targets host",
-    "build:release": "vp pack --format cjs && pkg pkg.config.json",
+    "build": "vp pack --format cjs && node build/build-native-host.mjs --host",
+    "build:release": "vp pack --format cjs && node build/build-native-host.mjs --release",
     "test": "vp test"
   },
   "dependencies": {
