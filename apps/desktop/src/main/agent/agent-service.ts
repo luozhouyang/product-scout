@@ -370,6 +370,9 @@ export class AgentService {
 
     this.deletedSessions.add(sessionId);
     if (activeRunId !== undefined) {
+      // Give a renderer still showing this run a terminal chunk before the
+      // replay buffer is released.
+      this.streams.push(activeRunId, { type: 'abort' });
       this.controllers.get(activeRunId)?.abort();
       this.releaseRun(activeRunId, sessionId);
     }

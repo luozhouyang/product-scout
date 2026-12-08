@@ -1527,6 +1527,9 @@ describe('AgentService deleting an active session', () => {
     const toolHistoryAtDelete = repository.toolCallHistory.length;
 
     expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    expect(
+      sender.payloads.some((payload) => (payload['chunk'] as { type?: string }).type === 'abort'),
+    ).toBe(true);
 
     await vi.waitFor(() => {
       expect(dispose.mock.calls.length).toBeGreaterThanOrEqual(2);
