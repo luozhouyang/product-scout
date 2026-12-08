@@ -23,11 +23,23 @@ import { invokeIpc, isIpcClientError } from '../lib/ipc';
 type SupplierFormMode = { kind: 'create' } | { kind: 'edit'; supplierId: string };
 type QuoteFormMode = { kind: 'create' } | { kind: 'edit'; quoteId: string };
 
-type NoticeKind = 'supplierSaved' | 'supplierDeleted' | 'quoteSaved' | 'quoteDeleted';
+type NoticeKind =
+  | 'supplierSaved'
+  | 'supplierDeleted'
+  | 'supplierMissing'
+  | 'quoteSaved'
+  | 'quoteDeleted'
+  | 'quoteMissing';
 
 interface Notice {
   kind: NoticeKind;
   params: Record<string, string>;
+}
+
+/** True when a refetched list no longer contains the given id. */
+function isRowGone<T extends { id: string }>(result: unknown, id: string): boolean {
+  const rows = (result as { data?: T[] } | undefined)?.data;
+  return !(Array.isArray(rows) && rows.some((row) => row.id === id));
 }
 
 interface ActionError {
@@ -158,13 +170,26 @@ export function SourcingPage() {
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('sourcing.deleteSupplier', { id: supplier.id });
+        const result = await invokeIpc('sourcing.deleteSupplier', { id: supplier.id });
         if (selectedSupplierId === supplier.id) {
           setSelectedSupplierId(undefined);
         }
-        setNotice({ kind: 'supplierDeleted', params: { name: supplier.name } });
-        await refetchSuppliers();
+        // Always refetch both lists: the supplier row must disappear whether
+        // the store reported a delete or the supplier was already gone.
+        let gone = false;
+        try {
+          gone = isRowGone<Supplier>(await suppliersQuery.refetch(), supplier.id);
+        } catch {
+          // The mutation was accepted; the query reports its own list errors.
+        }
         await refetchQuotes();
+        if (result.deleted) {
+          setNotice({ kind: 'supplierDeleted', params: { name: supplier.name } });
+        } else if (gone) {
+          setNotice({ kind: 'supplierMissing', params: { name: supplier.name } });
+        } else {
+          setActionError({ message: t('sourcing.error.deleteSupplier') });
+        }
       } catch (caught) {
         setActionError(toActionError(caught, t, 'sourcing.error.deleteSupplier'));
       } finally {
@@ -179,9 +204,22 @@ export function SourcingPage() {
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('sourcing.deleteQuote', { id: quote.id });
-        setNotice({ kind: 'quoteDeleted', params: {} });
-        await refetchQuotes();
+        const result = await invokeIpc('sourcing.deleteQuote', { id: quote.id });
+        // Always refetch: the quote row must disappear whether the store
+        // reported a delete or the quote was already gone.
+        let gone = false;
+        try {
+          gone = isRowGone<SupplierQuote>(await quotesQuery.refetch(), quote.id);
+        } catch {
+          // The mutation was accepted; the query reports its own list errors.
+        }
+        if (result.deleted) {
+          setNotice({ kind: 'quoteDeleted', params: {} });
+        } else if (gone) {
+          setNotice({ kind: 'quoteMissing', params: {} });
+        } else {
+          setActionError({ message: t('sourcing.error.deleteQuote') });
+        }
       } catch (caught) {
         setActionError(toActionError(caught, t, 'sourcing.error.deleteQuote'));
       } finally {

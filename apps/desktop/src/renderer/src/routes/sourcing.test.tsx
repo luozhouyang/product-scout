@@ -258,6 +258,25 @@ describe('SourcingPage', () => {
     expect(quoteRefetch).toHaveBeenCalled();
   });
 
+  it('reports an already-deleted supplier without claiming success', async () => {
+    const user = userEvent.setup();
+    const { supplierRefetch, quoteRefetch } = mockQueries();
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderPage();
+
+    await user.click(screen.getByRole('button', { name: 'Delete Shenzhen Example Co.' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(
+      await screen.findByText('Shenzhen Example Co. was already deleted or no longer exists.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Supplier not found')).toBeInTheDocument();
+    expect(screen.queryByText('Shenzhen Example Co. deleted.')).not.toBeInTheDocument();
+    await waitFor(() => expect(supplierRefetch).toHaveBeenCalled());
+    expect(quoteRefetch).toHaveBeenCalled();
+  });
+
   it('surfaces a failed supplier delete with its code', async () => {
     const user = userEvent.setup();
     mockQueries();
@@ -344,6 +363,24 @@ describe('SourcingPage', () => {
       expect(invokeIpcMock).toHaveBeenCalledWith('sourcing.deleteQuote', { id: 'quote-1' }),
     );
     expect(await screen.findByText('The quote was deleted.')).toBeInTheDocument();
+    await waitFor(() => expect(quoteRefetch).toHaveBeenCalled());
+  });
+
+  it('reports an already-deleted quote without claiming success', async () => {
+    const user = userEvent.setup();
+    const { quoteRefetch } = mockQueries();
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderPage();
+
+    await user.click(screen.getByRole('button', { name: 'Delete quote for supplier-1' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(
+      await screen.findByText('This quote was already deleted or no longer exists.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Quote not found')).toBeInTheDocument();
+    expect(screen.queryByText('The quote was deleted.')).not.toBeInTheDocument();
     await waitFor(() => expect(quoteRefetch).toHaveBeenCalled());
   });
 

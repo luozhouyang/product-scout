@@ -265,6 +265,26 @@ describe('DataSourcesSettingsPage', () => {
     expect(screen.queryByText('删除数据源？')).not.toBeInTheDocument();
   });
 
+  it('reports an already-deleted source without claiming success', async () => {
+    const refetch = mockQuery([MARKETPLACE]);
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: '删除 Etsy collector' }));
+    await userEvent.click(screen.getByRole('button', { name: '确认删除 Etsy collector' }));
+
+    await waitFor(() =>
+      expect(invokeIpcMock).toHaveBeenCalledWith('dataSources.delete', { id: 'source-1' }),
+    );
+    expect(await screen.findByText('Etsy collector 已被删除或不存在。')).toBeInTheDocument();
+    expect(screen.getByText('数据源已不存在')).toBeInTheDocument();
+    expect(screen.queryByText('Etsy collector 已删除。')).not.toBeInTheDocument();
+    expect(screen.queryByText('数据源已删除')).not.toBeInTheDocument();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('删除数据源？')).not.toBeInTheDocument();
+  });
+
   it('shows a delete error without removing the confirmation step', async () => {
     mockQuery([MARKETPLACE]);
     invokeIpcMock.mockRejectedValue({

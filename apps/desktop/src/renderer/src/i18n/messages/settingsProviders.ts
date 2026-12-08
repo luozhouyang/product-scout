@@ -9,6 +9,8 @@ export const zh: Record<string, string> = {
   'notice.saved': '{name} 已保存。',
   'notice.deletedTitle': '提供商已删除',
   'notice.deleted': '{name} 已删除。',
+  'notice.deleteMissingTitle': '提供商已不存在',
+  'notice.deleteMissing': '{name} 已被删除或不存在。',
   'notice.deleteFailedTitle': '无法删除提供商',
 
   'kind.openai': 'OpenAI',
@@ -102,6 +104,8 @@ export const en: Record<string, string> = {
   'notice.saved': '{name} saved.',
   'notice.deletedTitle': 'Provider deleted',
   'notice.deleted': '{name} deleted.',
+  'notice.deleteMissingTitle': 'Provider not found',
+  'notice.deleteMissing': '{name} was already deleted or no longer exists.',
   'notice.deleteFailedTitle': 'Could not delete provider',
 
   'kind.openai': 'OpenAI',

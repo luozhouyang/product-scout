@@ -153,6 +153,8 @@ export const zh: Record<string, string> = {
   'dataSources.notice.saved': '{name} 已保存。',
   'dataSources.notice.deletedTitle': '数据源已删除',
   'dataSources.notice.deleted': '{name} 已删除。',
+  'dataSources.notice.deleteMissingTitle': '数据源已不存在',
+  'dataSources.notice.deleteMissing': '{name} 已被删除或不存在。',
   'dataSources.notice.deleteFailedTitle': '删除失败',
   'dataSources.form.createTitle': '添加数据源',
   'dataSources.form.createDescription': '定义此工作区从哪里获取数据，以及采集器如何连接。',
@@ -345,6 +347,8 @@ export const en: Record<string, string> = {
   'dataSources.notice.saved': '{name} saved.',
   'dataSources.notice.deletedTitle': 'Data source deleted',
   'dataSources.notice.deleted': '{name} deleted.',
+  'dataSources.notice.deleteMissingTitle': 'Data source not found',
+  'dataSources.notice.deleteMissing': '{name} was already deleted or no longer exists.',
   'dataSources.notice.deleteFailedTitle': 'Delete failed',
   'dataSources.form.createTitle': 'Add a data source',
   'dataSources.form.createDescription':

@@ -157,6 +157,24 @@ describe('ProfitScenarioList', () => {
     expect(screen.getByText('Deleted "Q4 plan".')).toBeInTheDocument();
   });
 
+  it('reports an already-deleted scenario without claiming success', async () => {
+    const user = userEvent.setup();
+    const { refetch } = mockList([SCENARIO]);
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderList(vi.fn());
+
+    await user.click(screen.getByRole('button', { name: 'Delete scenario Q4 plan' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(await screen.findByText('Scenario already deleted')).toBeInTheDocument();
+    expect(
+      screen.getByText('"Q4 plan" was already deleted or no longer exists.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Scenario deleted')).not.toBeInTheDocument();
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce());
+  });
+
   it('cancels a pending delete without calling IPC', async () => {
     const user = userEvent.setup();
     const { refetch } = mockList([SCENARIO]);

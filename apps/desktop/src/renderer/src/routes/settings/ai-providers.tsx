@@ -37,7 +37,14 @@ type TestState =
 type Notice =
   | { kind: 'saved'; name: string }
   | { kind: 'deleted'; name: string }
+  | { kind: 'delete-missing'; name: string }
   | { kind: 'delete-error'; message: string };
+
+/** True when a refetched list no longer contains the given id. */
+function isRowGone<T extends { id: string }>(result: unknown, id: string): boolean {
+  const rows = (result as { data?: T[] } | undefined)?.data;
+  return !(Array.isArray(rows) && rows.some((row) => row.id === id));
+}
 
 const KIND_KEYS: Record<AiProviderKind, string> = {
   openai: 'settingsProviders.kind.openai',
@@ -277,14 +284,26 @@ export function AiProvidersSettingsPage() {
     setDeletingId(provider.id);
     setNotice(undefined);
     try {
-      await invokeIpc('ai.deleteProvider', { providerId: provider.id });
+      const result = await invokeIpc('ai.deleteProvider', { providerId: provider.id });
       clearTestState(provider.id);
       setConfirmDeleteId(undefined);
-      setNotice({ kind: 'deleted', name: provider.name });
+      // Always refetch: the row must disappear whether the store reported a
+      // delete or the metadata was already gone.
+      let gone = false;
       try {
-        await refetch();
+        gone = isRowGone<AiProvider>(await refetch(), provider.id);
       } catch {
-        // The provider is already deleted; the query reports list errors itself.
+        // The mutation was accepted; the query reports list errors itself.
+      }
+      if (result.deleted) {
+        setNotice({ kind: 'deleted', name: provider.name });
+      } else if (gone) {
+        setNotice({ kind: 'delete-missing', name: provider.name });
+      } else {
+        setNotice({
+          kind: 'delete-error',
+          message: t('settingsProviders.delete.failedFallback'),
+        });
       }
     } catch (caught) {
       setNotice({
@@ -355,14 +374,18 @@ export function AiProvidersSettingsPage() {
               ? t('settingsProviders.notice.savedTitle')
               : notice.kind === 'deleted'
                 ? t('settingsProviders.notice.deletedTitle')
-                : t('settingsProviders.notice.deleteFailedTitle')}
+                : notice.kind === 'delete-missing'
+                  ? t('settingsProviders.notice.deleteMissingTitle')
+                  : t('settingsProviders.notice.deleteFailedTitle')}
           </AlertTitle>
           <AlertDescription>
             {notice.kind === 'saved'
               ? t('settingsProviders.notice.saved', { name: notice.name })
               : notice.kind === 'deleted'
                 ? t('settingsProviders.notice.deleted', { name: notice.name })
-                : notice.message}
+                : notice.kind === 'delete-missing'
+                  ? t('settingsProviders.notice.deleteMissing', { name: notice.name })
+                  : notice.message}
           </AlertDescription>
         </Alert>
       )}

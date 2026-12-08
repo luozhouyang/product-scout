@@ -144,14 +144,18 @@ export function createAiProvidersIpcHandlers(
       };
     },
 
-    /** Deletes metadata and the encrypted secret; idempotent for unknown ids. */
+    /**
+     * Deletes metadata and the encrypted secret; idempotent for unknown ids.
+     *
+     * The secret delete is unconditional: a previous attempt may have removed
+     * the metadata but failed to delete the ciphertext, which would otherwise
+     * leave an orphaned secret with no metadata pointing at it. The metadata
+     * result is returned exactly as reported by the store.
+     */
     async deleteProvider(input: AiProviderIdInput): Promise<{ deleted: boolean }> {
       const deleted = await settings.delete(input.providerId);
-      if (!deleted) {
-        return { deleted: false };
-      }
       await secretStore.delete(input.providerId);
-      return { deleted: true };
+      return { deleted };
     },
 
     async testProvider(input: AiTestProviderInput): Promise<AiTestProviderResult> {

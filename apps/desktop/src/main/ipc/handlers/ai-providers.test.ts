@@ -183,8 +183,22 @@ describe('createAiProvidersIpcHandlers', () => {
     expect(metadata).not.toContain('sk-delete-me');
   });
 
-  it('returns deleted false for an unknown provider without touching secrets', async () => {
+  it('removes an orphaned secret when the metadata is already gone', async () => {
+    // Simulate a previous attempt that deleted the metadata but failed to
+    // remove the ciphertext.
+    await secretStore.set('orphan', 'sk-ipc-secret');
+    await expect(secretStore.has('orphan')).resolves.toBe(true);
+
     const { ai } = handlers();
+
+    await expect(ai.deleteProvider({ providerId: 'orphan' })).resolves.toEqual({
+      deleted: false,
+    });
+    await expect(settings.get('orphan')).resolves.toBeUndefined();
+    await expect(secretStore.has('orphan')).resolves.toBe(false);
+  });
+
+  it('returns deleted false but always attempts the secret delete for an unknown provider', async () => {
     const del = vi.fn(async () => undefined);
     const weird = createAiProvidersIpcHandlers({
       settings,
@@ -195,10 +209,7 @@ describe('createAiProvidersIpcHandlers', () => {
     await expect(weird.deleteProvider({ providerId: 'missing' })).resolves.toEqual({
       deleted: false,
     });
-    expect(del).not.toHaveBeenCalled();
-    await expect(ai.deleteProvider({ providerId: 'also-missing' })).resolves.toEqual({
-      deleted: false,
-    });
+    expect(del).toHaveBeenCalledWith('missing');
   });
 
   it('delegates testProvider to the provider service with the provider id', async () => {

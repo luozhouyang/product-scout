@@ -27,7 +27,14 @@ type FormMode = { kind: 'create' } | { kind: 'edit'; sourceId: string };
 type Notice =
   | { kind: 'saved'; name: string }
   | { kind: 'deleted'; name: string }
+  | { kind: 'delete-missing'; name: string }
   | { kind: 'delete-error'; message: string };
+
+/** True when a refetched list no longer contains the given id. */
+function isRowGone<T extends { id: string }>(result: unknown, id: string): boolean {
+  const rows = (result as { data?: T[] } | undefined)?.data;
+  return !(Array.isArray(rows) && rows.some((row) => row.id === id));
+}
 
 function describeError(error: unknown, fallback: string): string {
   if (isIpcClientError(error)) {
@@ -183,13 +190,25 @@ export function DataSourcesSettingsPage() {
     setDeletingId(source.id);
     setNotice(undefined);
     try {
-      await invokeIpc('dataSources.delete', { id: source.id });
+      const result = await invokeIpc('dataSources.delete', { id: source.id });
       setConfirmDeleteId(undefined);
-      setNotice({ kind: 'deleted', name: source.name });
+      // Always refetch: the row must disappear whether the store reported a
+      // delete or the source was already gone.
+      let gone = false;
       try {
-        await refetch();
+        gone = isRowGone<DataSource>(await refetch(), source.id);
       } catch {
-        // The source is already deleted; the query reports list errors itself.
+        // The mutation was accepted; the query reports list errors itself.
+      }
+      if (result.deleted) {
+        setNotice({ kind: 'deleted', name: source.name });
+      } else if (gone) {
+        setNotice({ kind: 'delete-missing', name: source.name });
+      } else {
+        setNotice({
+          kind: 'delete-error',
+          message: t('settings.dataSources.delete.failedFallback'),
+        });
       }
     } catch (caught) {
       setNotice({
@@ -238,14 +257,18 @@ export function DataSourcesSettingsPage() {
               ? t('settings.dataSources.notice.savedTitle')
               : notice.kind === 'deleted'
                 ? t('settings.dataSources.notice.deletedTitle')
-                : t('settings.dataSources.notice.deleteFailedTitle')}
+                : notice.kind === 'delete-missing'
+                  ? t('settings.dataSources.notice.deleteMissingTitle')
+                  : t('settings.dataSources.notice.deleteFailedTitle')}
           </AlertTitle>
           <AlertDescription>
             {notice.kind === 'saved'
               ? t('settings.dataSources.notice.saved', { name: notice.name })
               : notice.kind === 'deleted'
                 ? t('settings.dataSources.notice.deleted', { name: notice.name })
-                : notice.message}
+                : notice.kind === 'delete-missing'
+                  ? t('settings.dataSources.notice.deleteMissing', { name: notice.name })
+                  : notice.message}
           </AlertDescription>
         </Alert>
       )}

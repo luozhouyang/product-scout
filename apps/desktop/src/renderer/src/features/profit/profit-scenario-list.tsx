@@ -30,6 +30,12 @@ export interface ProfitScenarioListProps {
   onLoad: (scenario: ProfitScenario) => void;
 }
 
+/** True when a refetched list no longer contains the given id. */
+function isRowGone<T extends { id: string }>(result: unknown, id: string): boolean {
+  const rows = (result as { data?: T[] } | undefined)?.data;
+  return !(Array.isArray(rows) && rows.some((row) => row.id === id));
+}
+
 /**
  * Saved scenarios for the profit calculator.
  *
@@ -45,7 +51,9 @@ export function ProfitScenarioList({ onLoad }: ProfitScenarioListProps) {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | undefined>(undefined);
   const [deletingId, setDeletingId] = useState<string | undefined>(undefined);
   const [deleteError, setDeleteError] = useState<ActionError | undefined>(undefined);
-  const [deletedScenarioName, setDeletedScenarioName] = useState<string | undefined>(undefined);
+  const [deleteResult, setDeleteResult] = useState<
+    { kind: 'deleted' | 'missing'; name: string } | undefined
+  >(undefined);
 
   const scenarios = data ?? [];
   const listError =
@@ -56,13 +64,26 @@ export function ProfitScenarioList({ onLoad }: ProfitScenarioListProps) {
   const deleteScenario = (scenario: ProfitScenario): void => {
     setDeletingId(scenario.id);
     setDeleteError(undefined);
-    setDeletedScenarioName(undefined);
+    setDeleteResult(undefined);
     void (async () => {
       try {
-        await invokeIpc('profit.deleteScenario', { id: scenario.id });
+        const result = await invokeIpc('profit.deleteScenario', { id: scenario.id });
         setPendingDeleteId(undefined);
-        setDeletedScenarioName(scenario.name);
-        await refetch();
+        // Always refetch: the row must disappear whether the store reported a
+        // delete or the scenario was already gone.
+        let gone = false;
+        try {
+          gone = isRowGone<ProfitScenario>(await refetch(), scenario.id);
+        } catch {
+          // The mutation was accepted; the list query reports its own errors.
+        }
+        if (result.deleted) {
+          setDeleteResult({ kind: 'deleted', name: scenario.name });
+        } else if (gone) {
+          setDeleteResult({ kind: 'missing', name: scenario.name });
+        } else {
+          setDeleteError({ message: t('profit.error.deleteFailed') });
+        }
       } catch (caught) {
         setDeleteError(describeActionError(caught, t('profit.error.deleteFailed')));
       } finally {
@@ -158,7 +179,7 @@ export function ProfitScenarioList({ onLoad }: ProfitScenarioListProps) {
                           onClick={() => {
                             setPendingDeleteId(scenario.id);
                             setDeleteError(undefined);
-                            setDeletedScenarioName(undefined);
+                            setDeleteResult(undefined);
                           }}
                         >
                           {t('profit.scenarios.delete')}
@@ -181,12 +202,18 @@ export function ProfitScenarioList({ onLoad }: ProfitScenarioListProps) {
         </Alert>
       )}
 
-      {deletedScenarioName === undefined ? null : (
+      {deleteResult === undefined ? null : (
         <Alert>
           <CircleCheck />
-          <AlertTitle>{t('profit.scenarios.deleted.title')}</AlertTitle>
+          <AlertTitle>
+            {deleteResult.kind === 'deleted'
+              ? t('profit.scenarios.deleted.title')
+              : t('profit.scenarios.deletedMissing.title')}
+          </AlertTitle>
           <AlertDescription>
-            {t('profit.scenarios.deleted.description', { name: deletedScenarioName })}
+            {deleteResult.kind === 'deleted'
+              ? t('profit.scenarios.deleted.description', { name: deleteResult.name })
+              : t('profit.scenarios.deletedMissing.description', { name: deleteResult.name })}
           </AlertDescription>
         </Alert>
       )}

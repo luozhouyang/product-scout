@@ -353,6 +353,26 @@ describe('AiProvidersSettingsPage', () => {
     expect(screen.queryByText('删除提供商？')).not.toBeInTheDocument();
   });
 
+  it('reports an already-deleted provider without claiming success', async () => {
+    const refetch = mockQuery([OPENAI]);
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: '删除 OpenAI' }));
+    await userEvent.click(screen.getByRole('button', { name: '确认删除 OpenAI' }));
+
+    await waitFor(() =>
+      expect(invokeIpcMock).toHaveBeenCalledWith('ai.deleteProvider', { providerId: 'p1' }),
+    );
+    expect(await screen.findByText('OpenAI 已被删除或不存在。')).toBeInTheDocument();
+    expect(screen.getByText('提供商已不存在')).toBeInTheDocument();
+    expect(screen.queryByText('OpenAI 已删除。')).not.toBeInTheDocument();
+    expect(screen.queryByText('提供商已删除')).not.toBeInTheDocument();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('删除提供商？')).not.toBeInTheDocument();
+  });
+
   it('disables the confirmation while a delete is pending', async () => {
     mockQuery([OPENAI]);
     let resolveDelete: (result: unknown) => void = () => undefined;
