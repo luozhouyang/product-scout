@@ -18,6 +18,8 @@ import { getAppInfo, type AppService } from './handlers/app';
 import type { AgentChatIpcHandlers } from './handlers/agent-chat';
 import type { AiProvidersIpcHandlers } from './handlers/ai-providers';
 import type { DataSourcesIpcHandlers } from './handlers/data-sources';
+import type { McpServersIpcHandlers } from './handlers/mcp-servers';
+import type { SkillsIpcHandlers } from './handlers/skills';
 import type { EvidenceIpcHandlers } from './handlers/evidence';
 import type { MarketIpcHandlers } from './handlers/market';
 import type { OpportunitiesIpcHandlers } from './handlers/opportunities';
@@ -157,6 +159,10 @@ export interface IpcServices {
   ai?: AiProvidersIpcHandlers;
   /** Data source settings handlers (`dataSources.list/save/delete`). */
   dataSources?: DataSourcesIpcHandlers;
+  /** MCP server settings handlers (`mcp.*`). */
+  mcpServers?: McpServersIpcHandlers;
+  /** Global skill handlers (`skills.*`). */
+  skills?: SkillsIpcHandlers;
 }
 
 export interface IpcSenderPolicy {
@@ -525,6 +531,34 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['agent.deleteSession'] = fromMap('agent.deleteSession', (input) =>
       agent.deleteSession(input),
     );
+  }
+
+  if (services.mcpServers !== undefined) {
+    const mcp = services.mcpServers;
+    handlers['mcp.listServers'] = fromMap('mcp.listServers', () => mcp.listServers());
+    handlers['mcp.saveServer'] = fromMap('mcp.saveServer', (input) => mcp.saveServer(input));
+    handlers['mcp.deleteServer'] = fromMap('mcp.deleteServer', (input) => mcp.deleteServer(input));
+    handlers['mcp.importServers'] = fromMap('mcp.importServers', (input) =>
+      mcp.importServers(input),
+    );
+    handlers['mcp.exportServers'] = fromMap('mcp.exportServers', () => mcp.exportServers());
+    handlers['mcp.testServer'] = fromMap('mcp.testServer', (input) => mcp.testServer(input));
+    handlers['mcp.listTools'] = fromMap('mcp.listTools', () => mcp.listTools());
+    handlers['mcp.setToolExposed'] = fromMap('mcp.setToolExposed', async (input) => {
+      await mcp.setToolExposed(input);
+      return undefined;
+    });
+  }
+
+  if (services.skills !== undefined) {
+    const skills = services.skills;
+    handlers['skills.list'] = fromMap('skills.list', () => skills.list());
+    handlers['skills.refresh'] = fromMap('skills.refresh', () => skills.refresh());
+    handlers['skills.get'] = fromMap('skills.get', (input) => skills.get(input));
+    handlers['skills.setEnabled'] = fromMap('skills.setEnabled', async (input) => {
+      await skills.setEnabled(input);
+      return undefined;
+    });
   }
 
   if (services.ai !== undefined) {

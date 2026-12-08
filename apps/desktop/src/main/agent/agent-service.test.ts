@@ -968,6 +968,34 @@ describe('AgentService streaming', () => {
     });
   });
 
+  it('passes skill overrides into the per-run agent context and persists them', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const createAgent = vi.fn((value: unknown) => agentFor(value as MockLanguageModelV4));
+    const service = createService(repository, {
+      resolveModel: async () => ({ model, modelId: 'mock-model-v1' }),
+      createAgent: createAgent as unknown as AgentServiceOptions['createAgent'],
+    });
+
+    await service.startChat(
+      startInput({ skillNames: ['pdf'], disabledSkillNames: ['product-discovery'] }),
+      recordingSender(),
+    );
+
+    await vi.waitFor(() => {
+      expect(createAgent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          sessionId: 's1',
+          skillOverrides: { include: ['pdf'], exclude: ['product-discovery'] },
+        }),
+      );
+      expect(repository.sessions.get('s1')?.metadata).toMatchObject({
+        skillOverrides: { include: ['pdf'], exclude: ['product-discovery'] },
+      });
+    });
+  });
+
   it('keeps the session active while a tool call awaits approval', async () => {
     const repository = createRepository();
     const model = sequenceModel([toolCallChunks()]);

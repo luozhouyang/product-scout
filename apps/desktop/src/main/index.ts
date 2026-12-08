@@ -3,12 +3,22 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import {
+  buildSkillCatalogPrompt,
   createLanguageModel,
+  createLoadSkillTool,
   createResearchAgent,
   createToolApprovalPolicy,
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-intelligence/agent-runtime';
+import {
+  McpConnectionManager,
+  RateLimiter,
+  buildExternalTools,
+  closeSharedGuardedFetch,
+  createAiSdkMcpClient,
+  secretKeyFor,
+} from '@product-intelligence/mcp-client';
 import { AgentRepository } from '@product-intelligence/database';
 import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
 
@@ -18,6 +28,8 @@ import { createAppPaths } from './app-paths';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
+import { createMcpServersIpcHandlers } from './ipc/handlers/mcp-servers';
+import { createSkillsIpcHandlers } from './ipc/handlers/skills';
 import { createEvidenceIpcHandlers } from './ipc/handlers/evidence';
 import { createMarketIpcHandlers } from './ipc/handlers/market';
 import { createOpportunitiesIpcHandlers } from './ipc/handlers/opportunities';
@@ -39,6 +51,9 @@ import {
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
+import { McpSettingsStore } from './services/mcp-settings-store';
+import { SkillCatalog } from './services/skill-catalog';
+import { SkillSettingsStore } from './services/skill-settings-store';
 import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
 import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
@@ -60,6 +75,8 @@ let desktopContainer: DesktopContainer | undefined;
 let unsubscribeEvents: (() => void) | undefined;
 let appLogger: Logger | undefined;
 let shuttingDown = false;
+/** Set once MCP resources exist so the quit hook can release them. */
+let shutdownMcp: () => void = () => undefined;
 
 app.on('before-quit', (event) => {
   if (shuttingDown || desktopContainer === undefined) {
@@ -70,6 +87,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   shuttingDown = true;
   unsubscribeEvents?.();
+  shutdownMcp();
   void desktopContainer.stop().finally(() => {
     appLogger?.flush();
     app.quit();
@@ -185,6 +203,54 @@ async function bootstrap(): Promise<void> {
     ),
   );
 
+  // External MCP servers and global skills. Server metadata is non-secret JSON;
+  // credentials live in the existing encrypted SecretStore under
+  // `mcp.<serverId>.<header>`. Skills are scanned read-only from the user's
+  // global directories and only toggled here.
+  const mcpSettings = new McpSettingsStore({
+    filePath: join(appPaths.userData, 'mcp-servers.json'),
+  });
+  const skillSettings = new SkillSettingsStore({
+    filePath: join(appPaths.userData, 'skill-settings.json'),
+  });
+  const skillCatalog = new SkillCatalog({ settings: skillSettings });
+  const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
+  const externalRateLimiter = new RateLimiter({ requestsPerMinute: 40 });
+  shutdownMcp = () => {
+    void mcpManager.closeAll().catch(() => undefined);
+    void closeSharedGuardedFetch().catch(() => undefined);
+  };
+
+  const readSecretsFor = async (server: {
+    id: string;
+    secretHeaders: readonly string[];
+  }): Promise<Record<string, string>> => {
+    const resolved: Record<string, string> = {};
+    for (const header of server.secretHeaders) {
+      const value = await secretStore.get(secretKeyFor(server.id, header));
+      if (value !== undefined) resolved[header] = value;
+    }
+    return resolved;
+  };
+
+  const readAllMcpSecrets = async (): Promise<Record<string, Record<string, string>>> => {
+    const servers = await mcpSettings.list();
+    const resolved: Record<string, Record<string, string>> = {};
+    for (const server of servers) {
+      resolved[server.id] = await readSecretsFor(server);
+    }
+    return resolved;
+  };
+
+  // Background preload so the first chat turn does not pay handshake latency.
+  // Best-effort: a failure here is retried lazily inside `createAgent`.
+  void (async () => {
+    await mcpManager.connectAll(await mcpSettings.list(), await readAllMcpSecrets());
+    await skillCatalog.scan();
+  })().catch((error: unknown) => {
+    logger.warn({ err: error }, 'mcp/skills preload failed');
+  });
+
   // The direct research chat. `resolveDefault` reads the enabled provider and
   // decrypts its key in this process; the model id travels back for usage
   // metadata. Both the tool set and the approval policy come from the same MCP
@@ -194,13 +260,48 @@ async function bootstrap(): Promise<void> {
       const config = await aiProviderService.resolveDefault();
       return { model: createLanguageModel(config), modelId: config.model };
     },
-    createAgent: (model) =>
-      createResearchAgent({
+    createAgent: async (model, context) => {
+      const servers = (await mcpSettings.list()).filter((server) => server.enabled);
+
+      // Cheap when everything is healthy; connects a newly added or
+      // invalidated server, bounded by its own connectTimeoutMs.
+      await mcpManager.connectAll(servers, await readAllMcpSecrets());
+
+      const external = await buildExternalTools({
+        servers,
+        manager: mcpManager,
+        rateLimiter: externalRateLimiter,
+      });
+
+      const skills = skillCatalog.candidates(context.skillOverrides);
+      const skillPrompt = buildSkillCatalogPrompt(skills);
+
+      const unavailable = servers
+        .filter((server) => mcpManager.getStatus(server.id) === 'error')
+        .map((server) => `- ${server.name}: unavailable`)
+        .join('\n');
+
+      const instructions = [
+        RESEARCH_AGENT_SYSTEM_PROMPT,
+        skillPrompt,
+        unavailable.length === 0
+          ? ''
+          : `## Unavailable data sources\n\n${unavailable}\n\nSay so instead of guessing.`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+
+      return createResearchAgent({
         model,
-        tools: researchTools,
-        instructions: RESEARCH_AGENT_SYSTEM_PROMPT,
-        toolApproval,
-      }),
+        tools: guardToolSet({
+          ...researchTools,
+          ...external.tools,
+          load_skill: createLoadSkillTool({ skills }),
+        }),
+        instructions,
+        toolApproval: { ...toolApproval, ...external.approval },
+      });
+    },
     repository: new AgentRepository(container.core.database.db),
     streams: new AgentStreamRegistry(),
     // Decrypted fresh per run so keys saved after startup are covered. One
@@ -284,6 +385,13 @@ async function bootstrap(): Promise<void> {
       agentChat: createAgentChatIpcHandlers(agentService),
       ai: aiHandlers,
       dataSources: dataSourceHandlers,
+      mcpServers: createMcpServersIpcHandlers({
+        store: mcpSettings,
+        secretStore,
+        connection: mcpManager,
+        resolveSecrets: (server) => readSecretsFor(server),
+      }),
+      skills: createSkillsIpcHandlers({ settings: skillSettings, catalog: skillCatalog }),
     },
     {
       allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin],

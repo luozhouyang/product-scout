@@ -400,16 +400,19 @@ export class AgentService {
    */
   private persistSkillOverrides(sessionId: string, input: AgentChatStartInput): void {
     if (this.deletedSessions.has(sessionId)) return;
+    const include = input.skillNames ?? [];
+    const exclude = input.disabledSkillNames ?? [];
+    // No overrides means "use the global toggles"; writing an empty object
+    // would only add noise to every session's metadata.
+    if (include.length === 0 && exclude.length === 0) return;
+
     const existing = this.repository.getSession(sessionId);
     if (existing === undefined) return;
     this.repository.saveSession({
       ...existing,
       metadata: {
         ...existing.metadata,
-        skillOverrides: {
-          include: [...(input.skillNames ?? [])],
-          exclude: [...(input.disabledSkillNames ?? [])],
-        },
+        skillOverrides: { include: [...include], exclude: [...exclude] },
       },
       updatedAt: this.now(),
     });

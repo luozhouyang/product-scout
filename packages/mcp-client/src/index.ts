@@ -35,3 +35,26 @@ export {
   type ToolNameMapping,
 } from './naming.ts';
 export { RateLimiter, type RateLimiterOptions } from './ratelimit.ts';
+export {
+  McpConnectionManager,
+  type McpClientFactory,
+  type McpClientHandle,
+  type McpConnectionManagerOptions,
+  type McpListToolsResult,
+  type McpToolDefinition,
+  type ResolvedSecrets,
+  type ServerRuntimeStatus,
+  type ToolCatalogEntry,
+} from './connection.ts';
+export {
+  buildExternalTools,
+  type BuildExternalToolsOptions,
+  type ExternalToolBuildResult,
+  type RejectedTool,
+} from './catalog.ts';
+export {
+  closeSharedGuardedFetch,
+  createAiSdkMcpClient,
+  createHandleFromMcpClient,
+  type AiSdkMcpClientInput,
+} from './transport.ts';

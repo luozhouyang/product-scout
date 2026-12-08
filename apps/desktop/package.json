@@ -33,6 +33,7 @@
     "@product-intelligence/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.6",
     "ai": "7.1.1",
+    "load-skills": "catalog:",
     "ollama-ai-provider-v2": "4.1.0",
     "pino": "^10.4.0",
     "pino-roll": "^4.0.0",
