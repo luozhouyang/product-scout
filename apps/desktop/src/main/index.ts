@@ -16,7 +16,8 @@ import type { IpcEventChannel } from '@product-intelligence/contracts';
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
-import { createDesktopChannelService } from './channel/service';
+import { createDesktopChannelService, type ChannelService } from './channel/service';
+import { createStatusForwarder } from './channel/status-forwarder';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
@@ -99,6 +100,26 @@ async function bootstrap(): Promise<void> {
     appPath: app.getAppPath(),
   });
 
+  // Forwards a validated IPC event to every renderer window. Defined before the
+  // container so the container's `onStatusChanged` callback can use it.
+  const sendToRenderers = (channelName: IpcEventChannel, payload: unknown): void => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(channelName, payload);
+      }
+    }
+  };
+
+  // The channel service is built from the container below, so it is declared
+  // up front and read lazily: connection transitions fire only once the server
+  // starts, by which point the channel service exists.
+  let channel: ChannelService | undefined;
+
+  const forwardChannelStatus = createStatusForwarder({
+    channel: () => channel,
+    send: sendToRenderers,
+  });
+
   let container: DesktopContainer;
   try {
     container = createDesktopContainer({
@@ -106,6 +127,7 @@ async function bootstrap(): Promise<void> {
       logger,
       migrationsFolder,
       appVersion: app.getVersion(),
+      onStatusChanged: forwardChannelStatus,
       ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
     });
   } catch (error) {
@@ -207,7 +229,7 @@ async function bootstrap(): Promise<void> {
   // The browser channel service exposes pairing status and revocation to the
   // renderer over the extension.* IPC channels. Its `status` reads the live
   // container each call, so the port and pending state stay current.
-  const channel = createDesktopChannelService({
+  channel = createDesktopChannelService({
     pairing: container.pairing,
     port: container.channelStatus.port,
     status: () => container.channelStatus,
@@ -321,14 +343,6 @@ async function bootstrap(): Promise<void> {
     mainWindow.focus();
   }
 
-  const sendToRenderers = (channelName: IpcEventChannel, payload: unknown): void => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send(channelName, payload);
-      }
-    }
-  };
-
   // Pairing events are forwarded directly (not via container.events) because
   // they also reveal/focus the window and re-read the channel status.
   container.pairing.on('pairingRequest', (request) => {
@@ -336,13 +350,12 @@ async function bootstrap(): Promise<void> {
     sendToRenderers('extension.pairingRequest', request);
   });
 
+  // Pairing transitions (approve/deny/revoke) re-read the combined status. The
+  // container's `onStatusChanged` (wired above) covers connection transitions,
+  // so the renderer's "Connected" badge also updates after the socket goes
+  // active/disconnected, not only when pairing state changes.
   container.pairing.on('statusChanged', () => {
-    const window = BrowserWindow.getAllWindows()[0];
-    if (window !== undefined && !window.isDestroyed()) {
-      void channel.getStatus().then((status) => {
-        window.webContents.send('extension.statusChanged', status);
-      });
-    }
+    forwardChannelStatus();
   });
 
   try {
