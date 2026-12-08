@@ -48,7 +48,12 @@ export type AgentToolCallStatus = z.infer<typeof AgentToolCallStatusSchema>;
 export const AgentToolCallSchema = z.object({
   id: IdSchema,
   sessionId: IdSchema,
+  /** Namespaced tool name, e.g. `mcp__sellersprite__get_listing`. */
   tool: z.string().min(1),
+  /** Set for external MCP tools: the owning server. */
+  serverId: IdSchema.optional(),
+  /** Set for external MCP tools: the name the server itself used. */
+  originalTool: z.string().min(1).optional(),
   input: z.unknown(),
   output: z.unknown().optional(),
   status: AgentToolCallStatusSchema,

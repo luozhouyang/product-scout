@@ -709,6 +709,18 @@ export const IpcMap = {
     input: z.object({ id: z.string().min(1), enabled: z.boolean() }),
     output: z.undefined(),
   },
+  'skills.getSettings': {
+    input: z.undefined(),
+    output: z.object({ scanGlobal: z.boolean(), roots: z.array(z.string()) }),
+  },
+  'skills.setScanGlobal': {
+    input: z.object({ enabled: z.boolean() }),
+    output: z.undefined(),
+  },
+  'skills.setRoots': {
+    input: z.object({ roots: z.array(z.string().min(1)) }),
+    output: z.undefined(),
+  },
   'mcp.listServers': { input: z.undefined(), output: z.array(McpServerSummarySchema) },
   'mcp.saveServer': { input: McpServerUpsertSchema, output: McpServerSummarySchema },
   'mcp.deleteServer': {

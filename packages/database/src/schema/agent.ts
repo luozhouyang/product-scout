@@ -40,6 +40,9 @@ export const agentToolCalls = sqliteTable(
     id: text('id').primaryKey(),
     sessionId: text('session_id').notNull(),
     tool: text('tool').notNull(),
+    /** External MCP tool provenance; null for built-in tools. */
+    serverId: text('server_id'),
+    originalTool: text('original_tool'),
     inputJson: text('input_json').notNull().default('{}'),
     outputJson: text('output_json'),
     status: text('status').notNull(),

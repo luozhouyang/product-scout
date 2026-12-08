@@ -52,6 +52,48 @@ describe('AgentRepository', () => {
     });
   });
 
+  it('round-trips external tool provenance and keeps it on update', () => {
+    const repo = new AgentRepository(handle.db);
+
+    repo.saveSession({
+      id: 's1',
+      goal: 'find niches',
+      status: 'active',
+      metadata: {},
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    repo.saveToolCall({
+      id: 'c1',
+      sessionId: 's1',
+      tool: 'mcp__sellersprite__get_listing',
+      serverId: 'sellersprite',
+      originalTool: 'get_listing',
+      input: { asin: 'B000' },
+      status: 'running',
+      evidenceIds: [],
+    });
+    repo.saveToolCall({
+      id: 'c1',
+      sessionId: 's1',
+      tool: 'mcp__sellersprite__get_listing',
+      serverId: 'sellersprite',
+      originalTool: 'get_listing',
+      input: { asin: 'B000' },
+      output: { ok: true },
+      status: 'succeeded',
+      evidenceIds: [],
+    });
+
+    expect(repo.listToolCalls('s1')[0]).toMatchObject({
+      tool: 'mcp__sellersprite__get_listing',
+      serverId: 'sellersprite',
+      originalTool: 'get_listing',
+      status: 'succeeded',
+      output: { ok: true },
+    });
+  });
+
   it('keeps messages without parts readable and updates on conflict', () => {
     const repo = new AgentRepository(handle.db);
 
