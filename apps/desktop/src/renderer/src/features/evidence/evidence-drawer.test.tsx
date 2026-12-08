@@ -1,0 +1,116 @@
+import { render, screen } from '@testing-library/react';
+import type { Evidence } from '@product-intelligence/contracts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { EvidenceDrawer, formatEvidenceConfidence, formatEvidenceTime } from './evidence-drawer';
+
+const { useIpcQueryMock } = vi.hoisted(() => ({
+  useIpcQueryMock: vi.fn(),
+}));
+
+vi.mock('../../hooks/use-ipc-query', () => ({
+  useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
+}));
+
+const EVIDENCE: Evidence = {
+  id: 'ev-1',
+  sourceType: 'marketplace',
+  sourceId: 'listing-1',
+  sourceUrl: 'https://www.etsy.com/listing/123',
+  observedAt: '2026-12-01T10:00:00.000Z',
+  collectedAt: '2026-12-02T11:00:00.000Z',
+  fieldPath: 'listing.price',
+  rawValue: '$24.99',
+  normalizedValue: '24.99',
+  methodology: 'Listing price read from the product page.',
+  confidence: 0.72,
+  metadata: {},
+};
+
+function mockQuery(
+  data: Evidence | undefined,
+  options: { isLoading?: boolean; error?: unknown } = {},
+) {
+  useIpcQueryMock.mockReturnValue({
+    data,
+    isLoading: options.isLoading ?? false,
+    error: options.error ?? null,
+  });
+}
+
+describe('EvidenceDrawer', () => {
+  beforeEach(() => {
+    useIpcQueryMock.mockReset();
+  });
+
+  it('loads evidence.get for the selected id and shows every source field', () => {
+    mockQuery(EVIDENCE);
+
+    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+
+    expect(useIpcQueryMock).toHaveBeenCalledWith('evidence.get', { evidenceId: 'ev-1' });
+    expect(screen.getByText('marketplace')).toBeInTheDocument();
+    expect(screen.getByText('https://www.etsy.com/listing/123')).toBeInTheDocument();
+    expect(screen.getByText('$24.99')).toBeInTheDocument();
+    expect(screen.getByText('24.99')).toBeInTheDocument();
+    expect(screen.getByText('Listing price read from the product page.')).toBeInTheDocument();
+    expect(screen.getByText('72%')).toBeInTheDocument();
+    expect(screen.getByText('ev-1')).toBeInTheDocument();
+    expect(screen.getByText('Observed at')).toBeInTheDocument();
+    expect(screen.getByText('Collected at')).toBeInTheDocument();
+  });
+
+  it('does not query while the drawer is closed', () => {
+    mockQuery(undefined);
+
+    render(<EvidenceDrawer open={false} evidenceId="ev-1" onOpenChange={vi.fn()} />);
+
+    expect(useIpcQueryMock).not.toHaveBeenCalled();
+  });
+
+  it('shows loading and no-selection states honestly', () => {
+    mockQuery(undefined, { isLoading: true });
+    const { rerender } = render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+    expect(screen.getByText('Loading evidence…')).toBeInTheDocument();
+
+    rerender(<EvidenceDrawer open evidenceId={undefined} onOpenChange={vi.fn()} />);
+    expect(screen.getByText('No evidence selected')).toBeInTheDocument();
+  });
+
+  it('redacts an evidence load failure', () => {
+    mockQuery(undefined, {
+      error: Object.assign(new Error('Bearer super-secret-token was rejected'), {
+        code: 'RATE_LIMITED',
+      }),
+    });
+
+    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText('RATE_LIMITED')).toBeInTheDocument();
+    expect(screen.getByText('Evidence unavailable')).toBeInTheDocument();
+    expect(screen.getByText(/Bearer \[REDACTED\]/)).toBeInTheDocument();
+    expect(screen.queryByText(/super-secret-token/)).not.toBeInTheDocument();
+  });
+
+  it('names NOT_IMPLEMENTED as not implemented', () => {
+    mockQuery(undefined, {
+      error: Object.assign(new Error('evidence.get is not implemented yet'), {
+        code: 'NOT_IMPLEMENTED',
+      }),
+    });
+
+    render(<EvidenceDrawer open evidenceId="ev-1" onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText('NOT_IMPLEMENTED')).toBeInTheDocument();
+    expect(screen.getByText('Evidence retrieval is not implemented')).toBeInTheDocument();
+  });
+
+  it('formats timestamps and confidence without inventing values', () => {
+    expect(formatEvidenceTime(undefined)).toBe('—');
+    expect(formatEvidenceTime('not-a-date')).toBe('not-a-date');
+    expect(formatEvidenceTime('2026-12-01T10:00:00.000Z')).toContain('2026');
+    expect(formatEvidenceConfidence(undefined)).toBe('Not reported');
+    expect(formatEvidenceConfidence(0.72)).toBe('72%');
+    expect(formatEvidenceConfidence(0)).toBe('0%');
+  });
+});

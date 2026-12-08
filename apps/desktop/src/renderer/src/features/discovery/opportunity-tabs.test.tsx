@@ -1,0 +1,124 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type {
+  Opportunity,
+  OpportunityDetail,
+  OpportunityScore,
+} from '@product-intelligence/contracts';
+import { describe, expect, it, vi } from 'vitest';
+
+import { OpportunityTabs } from './opportunity-tabs';
+
+const OPPORTUNITY: Opportunity = {
+  id: 'opp-1',
+  name: 'Portable blender',
+  description: 'A rechargeable blender for travel.',
+  targetMarkets: ['US'],
+  platforms: ['etsy'],
+  status: 'scored',
+  score: 82,
+  confidence: 0.8,
+  createdAt: '2026-12-01T10:00:00.000Z',
+};
+
+const SCORE: OpportunityScore = {
+  opportunityId: 'opp-1',
+  totalScore: 82,
+  dimensions: {
+    demand: 80,
+    growth: 70,
+    competition: 60,
+    profitability: 90,
+  },
+  evidenceConfidence: 0.72,
+  missingData: ['entryFeasibility'],
+  scoreVersion: 'opportunity-v1',
+  coverage: 0.8,
+  status: 'low_confidence',
+};
+
+const DETAIL: OpportunityDetail = {
+  opportunity: OPPORTUNITY,
+  score: SCORE,
+  evidence: [
+    { opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand', weight: 0.8 },
+    { opportunityId: 'opp-1', evidenceId: 'ev-2', dimension: 'growth', weight: 0.6 },
+    { opportunityId: 'opp-1', evidenceId: 'ev-3', dimension: 'competition', weight: 0.5 },
+    { opportunityId: 'opp-1', evidenceId: 'ev-4', dimension: 'profitability', weight: 0.9 },
+  ],
+};
+
+describe('OpportunityTabs', () => {
+  it('shows score, coverage, missing data and confidence in Overview', () => {
+    render(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
+
+    expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getAllByText('82').length).toBeGreaterThan(0);
+    expect(screen.getByText('80%')).toBeInTheDocument();
+    expect(screen.getAllByText('72%').length).toBeGreaterThan(0);
+    expect(screen.getByText('Low confidence')).toBeInTheDocument();
+    expect(screen.getByText('entryFeasibility')).toBeInTheDocument();
+    expect(screen.getByText('opportunity-v1')).toBeInTheDocument();
+  });
+
+  it('opens the six tabs with honest no-persisted-data states', async () => {
+    const user = userEvent.setup();
+    render(<OpportunityTabs detail={DETAIL} onEvidence={vi.fn()} />);
+
+    await user.click(screen.getByRole('tab', { name: 'Customer' }));
+    expect(screen.getByText('No persisted customer data')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Market' }));
+    expect(screen.getByText('No persisted market data')).toBeInTheDocument();
+    expect(screen.getByText('Demand')).toBeInTheDocument();
+    expect(screen.getByText('Growth')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Competition' }));
+    expect(screen.getByText('No persisted competition data')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Profitability' }));
+    expect(screen.getByText('No persisted profitability data')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open profit calculator' })).toHaveAttribute(
+      'href',
+      '#/profit',
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Entry Strategy' }));
+    expect(screen.getByText('No persisted entry strategy data')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Plan a research run' })).toHaveAttribute(
+      'href',
+      '#/research/new',
+    );
+  });
+
+  it('opens the evidence drawer for the clicked dimension evidence', async () => {
+    const user = userEvent.setup();
+    const onEvidence = vi.fn();
+    render(<OpportunityTabs detail={DETAIL} onEvidence={onEvidence} />);
+
+    await user.click(screen.getByRole('button', { name: 'Evidence for Demand (ev-1)' }));
+    expect(onEvidence).toHaveBeenCalledWith('ev-1');
+
+    await user.click(screen.getByRole('button', { name: 'Evidence for Profitability (ev-4)' }));
+    expect(onEvidence).toHaveBeenCalledWith('ev-4');
+  });
+
+  it('shows 数据不足 when a score dimension was not persisted', async () => {
+    const user = userEvent.setup();
+    render(
+      <OpportunityTabs
+        detail={{
+          ...DETAIL,
+          score: { ...SCORE, dimensions: {}, status: 'insufficient_data' },
+          evidence: [],
+        }}
+        onEvidence={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('数据不足').length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('tab', { name: 'Market' }));
+    expect(screen.getAllByText('数据不足')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'No evidence linked for Demand' })).toBeDisabled();
+  });
+});

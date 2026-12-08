@@ -1,0 +1,206 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type {
+  Evidence,
+  Opportunity,
+  OpportunityDetail,
+  OpportunityScore,
+} from '@product-intelligence/contracts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { OpportunityExplorerPage } from './opportunities';
+
+const { useIpcQueryMock } = vi.hoisted(() => ({
+  useIpcQueryMock: vi.fn(),
+}));
+
+vi.mock('../../hooks/use-ipc-query', () => ({
+  useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
+}));
+
+interface QueryResult {
+  data: unknown;
+  isLoading: boolean;
+  error: unknown;
+  refetch?: ReturnType<typeof vi.fn>;
+}
+
+const IDLE: QueryResult = { data: undefined, isLoading: false, error: null };
+
+function mockQueries(results: {
+  list: QueryResult;
+  detail?: QueryResult;
+  evidence?: QueryResult;
+}) {
+  useIpcQueryMock.mockImplementation((channel: string) => {
+    if (channel === 'opportunities.list') {
+      return results.list;
+    }
+    if (channel === 'opportunities.get') {
+      return results.detail ?? IDLE;
+    }
+    if (channel === 'evidence.get') {
+      return results.evidence ?? IDLE;
+    }
+    throw new Error(`Unexpected IPC channel ${channel}`);
+  });
+}
+
+const OPPORTUNITY: Opportunity = {
+  id: 'opp-1',
+  name: 'Portable blender',
+  description: 'A rechargeable blender for travel.',
+  targetMarkets: ['US'],
+  platforms: ['etsy'],
+  status: 'scored',
+  score: 82,
+  confidence: 0.8,
+  createdAt: '2026-12-01T10:00:00.000Z',
+};
+
+const SECOND: Opportunity = {
+  ...OPPORTUNITY,
+  id: 'opp-2',
+  name: 'Low score idea',
+  platforms: ['temu'],
+  score: 20,
+  confidence: 0.3,
+};
+
+const SCORE: OpportunityScore = {
+  opportunityId: 'opp-1',
+  totalScore: 82,
+  dimensions: { demand: 80, growth: 70, competition: 60, profitability: 90 },
+  evidenceConfidence: 0.72,
+  missingData: ['entryFeasibility'],
+  scoreVersion: 'opportunity-v1',
+  coverage: 0.8,
+  status: 'scored',
+};
+
+const DETAIL: OpportunityDetail = {
+  opportunity: OPPORTUNITY,
+  score: SCORE,
+  evidence: [
+    { opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand', weight: 0.8 },
+  ],
+};
+
+const EVIDENCE: Evidence = {
+  id: 'ev-1',
+  sourceType: 'marketplace',
+  sourceUrl: 'https://www.etsy.com/listing/123',
+  observedAt: '2026-12-01T10:00:00.000Z',
+  collectedAt: '2026-12-02T11:00:00.000Z',
+  rawValue: '$24.99',
+  normalizedValue: '24.99',
+  methodology: 'Listing price read from the product page.',
+  confidence: 0.72,
+  metadata: {},
+};
+
+describe('OpportunityExplorerPage', () => {
+  beforeEach(() => {
+    useIpcQueryMock.mockReset();
+  });
+
+  it('loads opportunities through the list IPC and renders the required columns', () => {
+    mockQueries({
+      list: { data: [OPPORTUNITY], isLoading: false, error: null },
+    });
+
+    render(<OpportunityExplorerPage />);
+
+    expect(useIpcQueryMock).toHaveBeenCalledWith('opportunities.list', { limit: 50 });
+    expect(screen.getByText('Portable blender')).toBeInTheDocument();
+    for (const heading of ['商品机会', '平台', '需求', '增长', '竞争', '利润', '可信度']) {
+      expect(screen.getByText(heading)).toBeInTheDocument();
+    }
+  });
+
+  it('shows honest loading, empty and error states', () => {
+    mockQueries({ list: { data: undefined, isLoading: true, error: null } });
+    const { rerender } = render(<OpportunityExplorerPage />);
+    expect(screen.getByText('Loading opportunities…')).toBeInTheDocument();
+
+    mockQueries({ list: { data: [], isLoading: false, error: null } });
+    rerender(<OpportunityExplorerPage />);
+    expect(screen.getByText('No opportunities yet')).toBeInTheDocument();
+
+    mockQueries({
+      list: {
+        data: undefined,
+        isLoading: false,
+        error: Object.assign(new Error('opportunities.list is not implemented yet'), {
+          code: 'NOT_IMPLEMENTED',
+        }),
+      },
+    });
+    rerender(<OpportunityExplorerPage />);
+    expect(screen.getByText('Opportunity data is not available yet')).toBeInTheDocument();
+    expect(screen.getByText('NOT_IMPLEMENTED')).toBeInTheDocument();
+    expect(screen.getByText('opportunities.list is not implemented yet')).toBeInTheDocument();
+  });
+
+  it('filters the visible rows without dropping the table', async () => {
+    const user = userEvent.setup();
+    mockQueries({
+      list: { data: [OPPORTUNITY, SECOND], isLoading: false, error: null },
+    });
+
+    render(<OpportunityExplorerPage />);
+    expect(screen.getByText('Low score idea')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Minimum score'), '50');
+
+    await waitFor(() => expect(screen.queryByText('Low score idea')).not.toBeInTheDocument());
+    expect(screen.getByText('Portable blender')).toBeInTheDocument();
+    expect(screen.getByText('商品机会')).toBeInTheDocument();
+  });
+
+  it('opens the inline detail panel and loads evidence into the drawer', async () => {
+    const user = userEvent.setup();
+    mockQueries({
+      list: { data: [OPPORTUNITY], isLoading: false, error: null },
+      detail: { data: DETAIL, isLoading: false, error: null },
+      evidence: { data: EVIDENCE, isLoading: false, error: null },
+    });
+
+    render(<OpportunityExplorerPage />);
+    await user.click(screen.getByRole('row', { name: 'Open Portable blender' }));
+
+    expect(useIpcQueryMock).toHaveBeenCalledWith('opportunities.get', { id: 'opp-1' });
+    expect(await screen.findByRole('region', { name: 'Opportunity detail' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getByText('opportunity-v1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence for Demand (ev-1)' }));
+
+    expect(useIpcQueryMock).toHaveBeenCalledWith('evidence.get', { evidenceId: 'ev-1' });
+    expect(await screen.findByText('https://www.etsy.com/listing/123')).toBeInTheDocument();
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('72%')).toBeInTheDocument();
+  });
+
+  it('reports an unimplemented detail endpoint without fabricating tabs', async () => {
+    const user = userEvent.setup();
+    mockQueries({
+      list: { data: [OPPORTUNITY], isLoading: false, error: null },
+      detail: {
+        data: undefined,
+        isLoading: false,
+        error: Object.assign(new Error('opportunities.get is not implemented yet'), {
+          code: 'NOT_IMPLEMENTED',
+        }),
+      },
+    });
+
+    render(<OpportunityExplorerPage />);
+    await user.click(screen.getByRole('row', { name: 'Open Portable blender' }));
+
+    expect(
+      await screen.findByText('Opportunity detail is not available yet'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Overview' })).not.toBeInTheDocument();
+  });
+});
