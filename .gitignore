@@ -39,6 +39,9 @@ playwright-report
 *.sln
 *.sw?
 
+# Extension build output produced by WXT in some environments
+apps/extension/product-scout/
+
 # Local design and implementation docs
 docs/
 

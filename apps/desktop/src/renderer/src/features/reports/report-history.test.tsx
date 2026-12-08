@@ -35,10 +35,7 @@ const PDF_REPORT: ResearchReport = {
 const enT = (key: string, params?: Record<string, string | number>): string =>
   translate('en', key, params);
 
-function renderHistory(
-  props: ComponentProps<typeof ReportHistory>,
-  locale: Locale = 'zh-CN',
-) {
+function renderHistory(props: ComponentProps<typeof ReportHistory>, locale: Locale = 'zh-CN') {
   return render(
     <I18nProvider initialLocale={locale}>
       <ReportHistory {...props} />
@@ -140,10 +137,15 @@ describe('ReportHistory', () => {
     });
 
     const rows = screen.getAllByRole('listitem');
-    expect(within(rows[0]).getByRole('button', { name: '正在删除…' })).toBeDisabled();
-    expect(within(rows[0]).getByRole('button', { name: '打开' })).toBeDisabled();
-    expect(within(rows[1]).getByRole('button', { name: '正在打开…' })).toBeDisabled();
-    expect(within(rows[1]).getByRole('button', { name: '删除' })).toBeDisabled();
+    const firstRow = rows[0];
+    const secondRow = rows[1];
+    if (firstRow === undefined || secondRow === undefined) {
+      throw new Error('expected two report rows');
+    }
+    expect(within(firstRow).getByRole('button', { name: '正在删除…' })).toBeDisabled();
+    expect(within(firstRow).getByRole('button', { name: '打开' })).toBeDisabled();
+    expect(within(secondRow).getByRole('button', { name: '正在打开…' })).toBeDisabled();
+    expect(within(secondRow).getByRole('button', { name: '删除' })).toBeDisabled();
   });
 
   it('shows loading, empty and error states honestly', () => {

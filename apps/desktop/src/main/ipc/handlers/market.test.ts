@@ -68,7 +68,10 @@ function keywordsSource(
   options: {
     marketCounts?: Record<string, number>;
     trends?: TrendObservation[];
-    onListTrends?: (query: { keywordIds?: readonly string[]; limit?: number }) => void;
+    onListTrends?: (query: {
+      keywordIds?: readonly string[] | undefined;
+      limit?: number | undefined;
+    }) => void;
   } = {},
 ): MarketKeywordSource {
   const counts = options.marketCounts ?? {};
@@ -163,7 +166,10 @@ describe('market.getOverview', () => {
 
 describe('market.getTrends', () => {
   it('returns persisted trend observations and forwards keywordIds and limit', async () => {
-    const queries: { keywordIds?: readonly string[]; limit?: number }[] = [];
+    const queries: {
+      keywordIds?: readonly string[] | undefined;
+      limit?: number | undefined;
+    }[] = [];
     const trends = await handlersWith(LISTINGS, {
       keywords: keywordsSource({
         trends: TRENDS,
