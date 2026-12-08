@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { switchToEnglish } from './locale.ts';
+
 /**
  * Analysis closed-loop smoke test over the built desktop UI.
  *
@@ -147,6 +149,7 @@ test('routes the analysis shell pages without fabricating data', async () => {
 
     const page = await app.firstWindow();
     await expect(page).toHaveTitle('Product Intelligence', { timeout: 30_000 });
+    await switchToEnglish(page);
 
     // Running list: an empty but routed research workspace.
     await goTo(page, '#/research/running');

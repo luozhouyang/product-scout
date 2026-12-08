@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { switchToEnglish } from './locale.ts';
+
 test('desktop window opens with the expected title, preload API and CSP', async () => {
   const userDataDir = await mkdtemp(join(tmpdir(), 'product-intelligence-e2e-'));
 
@@ -17,6 +19,7 @@ test('desktop window opens with the expected title, preload API and CSP', async 
 
     // The shadcn card only renders once React and Tailwind are live.
     await expect(window.locator('[data-slot="card"]').first()).toBeVisible();
+    await switchToEnglish(window);
     await expect(window.getByText('No recent research')).toBeVisible();
 
     const info = await window.evaluate(async () => {

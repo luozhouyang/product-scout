@@ -12,6 +12,7 @@ import {
   startMockOpenAIServer,
   type MockOpenAIServer,
 } from '../fixtures/agent/mock-openai-server.ts';
+import { switchToEnglish } from './locale.ts';
 
 /**
  * End-to-end research chat: the renderer's `IpcChatTransport` drives the real
@@ -243,6 +244,7 @@ test('streams a research answer and keeps the session in history', async () => {
 
     const page = await app.firstWindow();
     await expect(page).toHaveTitle('Product Intelligence', { timeout: 30_000 });
+    await switchToEnglish(page);
 
     // Configure the provider through the running app's preload API. The key is
     // written to the OS-backed secret store; if that is unavailable (headless
