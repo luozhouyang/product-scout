@@ -156,8 +156,16 @@ describe('market.getOverview', () => {
       averagePrice: 20,
       confidence: 1,
     });
-    expect(overview.warnings.join(' ')).toMatch(/local database, not platform-wide/);
-    expect(overview.warnings.join(' ')).toMatch(/not search-volume observations/);
+    expect(overview.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /local database, not platform-wide/,
+    );
+    expect(overview.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /not search-volume observations/,
+    );
+    // The contract carries stable codes so the renderer can localize them.
+    expect(overview.warnings.map((warning) => warning.code)).toEqual(
+      expect.arrayContaining(['localCorpus', 'keywordCountSemantics']),
+    );
   });
 
   it('falls back to the country code for the UK alias and reports an unavailable empty panel', async () => {
@@ -181,7 +189,7 @@ describe('market.getOverview', () => {
     })['market.getOverview']({ marketId: 'US' });
 
     expect(overview.keywordCount).toBe(0);
-    expect(overview.warnings.join(' ')).toMatch(
+    expect(overview.warnings.map((warning) => warning.message).join(' ')).toMatch(
       /4 keyword\(s\) are persisted but none are tagged with market US/,
     );
   });
@@ -190,7 +198,9 @@ describe('market.getOverview', () => {
     const overview = await handlersWith(LISTINGS)['market.getOverview']({ marketId: 'US' });
 
     expect(overview.keywordCount).toBe(0);
-    expect(overview.warnings.join(' ')).toMatch(/No keywords are persisted; keywordCount is 0/);
+    expect(overview.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /No keywords are persisted; keywordCount is 0/,
+    );
   });
 
   it('rejects a market outside the documented country map', async () => {
@@ -294,7 +304,9 @@ describe('market.getCompetition', () => {
     // Shares 2/3 and 1/3 → HHI 5/9, kept on the contract's 0–1 scale.
     expect(competition.sellerConcentration).toBeCloseTo(5 / 9, 6);
     expect(competition.confidence).toBe(1);
-    expect(competition.warnings.join(' ')).toMatch(/not sales share/);
+    expect(competition.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /not sales share/,
+    );
   });
 
   it('reports zeros with warnings when no listing matches the market', async () => {
@@ -315,7 +327,9 @@ describe('market.getCompetition', () => {
       marketId: 'US',
       nicheId: 'niche-1',
     });
-    expect(competition.warnings.join(' ')).toMatch(/nicheId is not stored on listings/);
+    expect(competition.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /nicheId is not stored on listings/,
+    );
   });
 });
 
@@ -339,7 +353,15 @@ describe('market.getCustomer', () => {
     expect(customer.painPoints).toContain('thin material');
     expect(customer.motivations).toEqual([]);
     expect(customer.confidence).toBeGreaterThan(0);
-    expect(customer.warnings.join(' ')).not.toMatch(/No persisted reviews/);
+    expect(customer.warnings.map((warning) => warning.message).join(' ')).not.toMatch(
+      /No persisted reviews/,
+    );
+    expect(customer.warnings.map((warning) => warning.code)).toEqual(
+      expect.arrayContaining([
+        'customer.reviewsNotMarketScoped',
+        'analysis.country-signals-missing',
+      ]),
+    );
   });
 
   it('returns an empty analysis with an explicit warning when no review is persisted', async () => {
@@ -351,7 +373,9 @@ describe('market.getCustomer', () => {
       motivations: [],
       confidence: 0,
     });
-    expect(customer.warnings.join(' ')).toMatch(/No persisted reviews/);
+    expect(customer.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /No persisted reviews/,
+    );
   });
 
   it('does not invent themes from reviews without evidence ids', async () => {
@@ -366,7 +390,9 @@ describe('market.getCustomer', () => {
     expect(customer.painPoints).toEqual([]);
     expect(customer.motivations).toEqual([]);
     expect(customer.confidence).toBe(0);
-    expect(customer.warnings.join(' ')).toMatch(/carry no evidence id/);
+    expect(customer.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /carry no evidence id/,
+    );
   });
 
   it('warns that niche filtering is not available for reviews', async () => {
@@ -374,7 +400,9 @@ describe('market.getCustomer', () => {
       reviews: reviewsSource(REVIEWS),
     })['market.getCustomer']({ marketId: 'US', nicheId: 'niche-1' });
 
-    expect(customer.warnings.join(' ')).toMatch(/nicheId is not stored on reviews/);
+    expect(customer.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /nicheId is not stored on reviews/,
+    );
   });
 
   it('reports review storage as unavailable when it is not wired', async () => {
@@ -388,6 +416,8 @@ describe('market.getCustomer', () => {
       motivations: [],
       confidence: 0,
     });
-    expect(customer.warnings.join(' ')).toMatch(/Review storage is not wired/);
+    expect(customer.warnings.map((warning) => warning.message).join(' ')).toMatch(
+      /Review storage is not wired/,
+    );
   });
 });

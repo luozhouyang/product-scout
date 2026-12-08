@@ -71,13 +71,42 @@ describe('MarketOverview', () => {
     expect(screen.queryByText('0')).not.toBeInTheDocument();
   });
 
-  it('shows warnings and source caveats verbatim', () => {
+  it('shows warnings and source caveats', () => {
     renderEn(
-      <MarketOverview overview={{ ...OVERVIEW, warnings: ['Only 12 listings were collected.'] }} />,
+      <MarketOverview
+        overview={{
+          ...OVERVIEW,
+          warnings: [{ code: 'test.unknownWarning', message: 'Only 12 listings were collected.' }],
+        }}
+      />,
     );
 
     expect(screen.getByText('Only 12 listings were collected.')).toBeInTheDocument();
     expect(screen.getByText(/Counts reflect collected listings/)).toBeInTheDocument();
+  });
+
+  it('localizes known warning codes inside the Chinese UI', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <MarketOverview
+          overview={{
+            ...OVERVIEW,
+            warnings: [
+              {
+                code: 'localCorpus',
+                message:
+                  'Listing and seller counts come from listings persisted in the local database.',
+              },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(
+      screen.getByText('刊登与卖家计数来自本地数据库中的已采集刊登，而非平台全量数据。'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/persisted in the local database/)).not.toBeInTheDocument();
   });
 
   it('does not present unconfirmed counts as zero when data is unavailable', () => {

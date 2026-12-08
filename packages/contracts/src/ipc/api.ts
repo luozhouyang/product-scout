@@ -210,6 +210,22 @@ export const MarketIdInputSchema = z.object({
 
 export type MarketIdInput = z.infer<typeof MarketIdInputSchema>;
 
+/**
+ * A data-quality caveat in a market payload.
+ *
+ * `code` is a stable, locale-neutral identifier the renderer maps through its
+ * i18n catalog; `message` stays the English sentence so logs, tests and
+ * clients without a locale still see the same caveat, and so an unknown code
+ * degrades to readable text instead of a bare key.
+ */
+export const MarketWarningSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+});
+
+export type MarketWarning = z.infer<typeof MarketWarningSchema>;
+
 export const MarketOverviewSchema = z.object({
   market: MarketSchema,
   available: z.boolean(),
@@ -218,7 +234,7 @@ export const MarketOverviewSchema = z.object({
   keywordCount: NonNegativeIntSchema,
   averagePrice: NonNegativeNumberSchema.optional(),
   confidence: ConfidenceSchema,
-  warnings: z.array(z.string()),
+  warnings: z.array(MarketWarningSchema),
 });
 
 export type MarketOverview = z.infer<typeof MarketOverviewSchema>;
@@ -251,7 +267,7 @@ export const CompetitionAnalysisSchema = z.object({
   averagePrice: NonNegativeNumberSchema.optional(),
   priceRange: PriceRangeSchema.optional(),
   confidence: ConfidenceSchema,
-  warnings: z.array(z.string()),
+  warnings: z.array(MarketWarningSchema),
 });
 
 export type CompetitionAnalysis = z.infer<typeof CompetitionAnalysisSchema>;
@@ -277,7 +293,7 @@ export const CustomerAnalysisSchema = z.object({
   painPoints: z.array(z.string()),
   motivations: z.array(z.string()),
   confidence: ConfidenceSchema,
-  warnings: z.array(z.string()),
+  warnings: z.array(MarketWarningSchema),
 });
 
 export type CustomerAnalysis = z.infer<typeof CustomerAnalysisSchema>;

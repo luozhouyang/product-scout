@@ -7,6 +7,7 @@ import type {
   Keyword,
   Market,
   MarketOverview,
+  MarketWarning,
   TrendObservation,
 } from '@product-intelligence/contracts';
 import { analyzeCustomerSegmentsDetailed, extractReviewThemes } from '@product-intelligence/core';
@@ -262,7 +263,21 @@ function toCustomerAnalysisSegment(segment: { name: string }): CustomerAnalysisS
   return { name: segment.name };
 }
 
-function emptyCustomerAnalysis(warnings: string[]): CustomerAnalysis {
+/** Deduplicates market warnings by their stable code. */
+function uniqueWarnings(warnings: readonly MarketWarning[]): MarketWarning[] {
+  const seen = new Set<string>();
+  const result: MarketWarning[] = [];
+  for (const warning of warnings) {
+    if (seen.has(warning.code)) {
+      continue;
+    }
+    seen.add(warning.code);
+    result.push(warning);
+  }
+  return result;
+}
+
+function emptyCustomerAnalysis(warnings: MarketWarning[]): CustomerAnalysis {
   return {
     segments: [],
     painPoints: [],
@@ -278,42 +293,62 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       const market = resolveMarket(input.marketId);
       const corpus = collectCorpus(dependencies.listings.list(), market);
       const available = corpus.listings.length > 0;
-      const warnings: string[] = [];
+      const warnings: MarketWarning[] = [];
 
       if (!available) {
-        warnings.push(
-          `No persisted ${market.currency} listings for ${market.name}; the overview is unavailable.`,
-        );
+        warnings.push({
+          code: 'overview.noListings',
+          message: `No persisted ${market.currency} listings for ${market.name}; the overview is unavailable.`,
+          params: { currency: market.currency, market: market.name },
+        });
       }
-      warnings.push(LOCAL_CORPUS_WARNING);
+      warnings.push({ code: 'localCorpus', message: LOCAL_CORPUS_WARNING });
       if (corpus.listingsWithoutPrice > 0) {
-        warnings.push(
-          `${corpus.listingsWithoutPrice} listing(s) have no usable price and are excluded from averagePrice.`,
-        );
+        warnings.push({
+          code: 'overview.listingsWithoutPrice',
+          message: `${corpus.listingsWithoutPrice} listing(s) have no usable price and are excluded from averagePrice.`,
+          params: { count: corpus.listingsWithoutPrice },
+        });
       }
       if (corpus.listingsWithoutSeller > 0) {
-        warnings.push(
-          `${corpus.listingsWithoutSeller} listing(s) have no seller id and are excluded from sellerCount.`,
-        );
+        warnings.push({
+          code: 'overview.listingsWithoutSeller',
+          message: `${corpus.listingsWithoutSeller} listing(s) have no seller id and are excluded from sellerCount.`,
+          params: { count: corpus.listingsWithoutSeller },
+        });
       }
       const keywordCount = countMarketKeywords(dependencies.keywords, market);
       if (dependencies.keywords === undefined) {
-        warnings.push('Keyword storage is not wired; keywordCount is 0.');
+        warnings.push({
+          code: 'keywordsNotWired',
+          message: 'Keyword storage is not wired; keywordCount is 0.',
+        });
       } else if (keywordCount === 0) {
         const totalKeywords = dependencies.keywords.countKeywords();
         warnings.push(
           totalKeywords === 0
-            ? 'No keywords are persisted; keywordCount is 0.'
-            : `${totalKeywords} keyword(s) are persisted but none are tagged with market ${market.id}; keywordCount counts only market-tagged keywords.`,
+            ? {
+                code: 'keywordsMissing',
+                message: 'No keywords are persisted; keywordCount is 0.',
+              }
+            : {
+                code: 'keywordsUntagged',
+                message: `${totalKeywords} keyword(s) are persisted but none are tagged with market ${market.id}; keywordCount counts only market-tagged keywords.`,
+                params: { total: totalKeywords, marketId: market.id },
+              },
         );
       } else {
-        warnings.push(
-          'keywordCount counts persisted keywords tagged with the market, not search-volume observations.',
-        );
+        warnings.push({
+          code: 'keywordCountSemantics',
+          message:
+            'keywordCount counts persisted keywords tagged with the market, not search-volume observations.',
+        });
       }
-      warnings.push(
-        'confidence is the share of persisted listings with a usable price, not a market-level certainty estimate.',
-      );
+      warnings.push({
+        code: 'overview.confidenceIsPriceCoverage',
+        message:
+          'confidence is the share of persisted listings with a usable price, not a market-level certainty estimate.',
+      });
 
       const mean = averagePrice(corpus.prices);
       const overview: MarketOverview = {
@@ -367,7 +402,7 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
     'market.getCompetition': async (input) => {
       const market = resolveMarket(input.marketId);
       const corpus = collectCorpus(dependencies.listings.list(), market);
-      const warnings: string[] = [];
+      const warnings: MarketWarning[] = [];
 
       const sellerCounts = new Map<string, number>();
       let listingsWithSeller = 0;
@@ -381,24 +416,32 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       }
 
       if (corpus.listings.length === 0) {
-        warnings.push(
-          `No persisted ${market.currency} listings for ${market.name}; competition is unavailable.`,
-        );
+        warnings.push({
+          code: 'competition.noListings',
+          message: `No persisted ${market.currency} listings for ${market.name}; competition is unavailable.`,
+          params: { currency: market.currency, market: market.name },
+        });
       }
       if (corpus.listingsWithoutSeller > 0) {
-        warnings.push(
-          `${corpus.listingsWithoutSeller} listing(s) have no seller id and are excluded from competitorCount and sellerConcentration.`,
-        );
+        warnings.push({
+          code: 'competition.listingsWithoutSeller',
+          message: `${corpus.listingsWithoutSeller} listing(s) have no seller id and are excluded from competitorCount and sellerConcentration.`,
+          params: { count: corpus.listingsWithoutSeller },
+        });
       }
       if (input.nicheId !== undefined) {
-        warnings.push(
-          'nicheId is not stored on listings; the analysis covers all persisted listings for the market.',
-        );
+        warnings.push({
+          code: 'competition.nicheNotStored',
+          message:
+            'nicheId is not stored on listings; the analysis covers all persisted listings for the market.',
+        });
       }
-      warnings.push(
-        'sellerConcentration is the listing-share HHI (0–1), not sales share or revenue share.',
-      );
-      warnings.push(LOCAL_CORPUS_WARNING);
+      warnings.push({
+        code: 'competition.concentrationIsShare',
+        message:
+          'sellerConcentration is the listing-share HHI (0–1), not sales share or revenue share.',
+      });
+      warnings.push({ code: 'localCorpus', message: LOCAL_CORPUS_WARNING });
 
       const mean = averagePrice(corpus.prices);
       const range = priceRange(corpus.prices);
@@ -414,36 +457,51 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
     },
     'market.getCustomer': async (input) => {
       const market = resolveMarket(input.marketId);
-      const warnings: string[] = [];
+      const warnings: MarketWarning[] = [];
       const reviews = dependencies.reviews;
 
       if (reviews === undefined) {
         return emptyCustomerAnalysis([
-          'Review storage is not wired; review-backed customer analysis is unavailable.',
+          {
+            code: 'customer.reviewsNotWired',
+            message: 'Review storage is not wired; review-backed customer analysis is unavailable.',
+          },
         ]);
       }
 
       const total = reviews.count();
       if (total === 0) {
         return emptyCustomerAnalysis([
-          'No persisted reviews are available; customer segments, pain points and motivations stay empty.',
+          {
+            code: 'customer.noReviews',
+            message:
+              'No persisted reviews are available; customer segments, pain points and motivations stay empty.',
+          },
         ]);
       }
 
-      warnings.push(
-        `Reviews are not market-scoped; the analysis covers all persisted reviews, not only ${market.name}.`,
-      );
+      warnings.push({
+        code: 'customer.reviewsNotMarketScoped',
+        message: `Reviews are not market-scoped; the analysis covers all persisted reviews, not only ${market.name}.`,
+        params: { market: market.name },
+      });
 
       const sample = reviews.listAll(CUSTOMER_REVIEW_LIMIT);
       if (sample.length === 0) {
         return emptyCustomerAnalysis([
-          'Review storage reported reviews but returned none; customer analysis is unavailable.',
+          {
+            code: 'customer.emptySample',
+            message:
+              'Review storage reported reviews but returned none; customer analysis is unavailable.',
+          },
         ]);
       }
       if (sample.length < total) {
-        warnings.push(
-          `Customer analysis used the ${sample.length} newest of ${total} persisted reviews.`,
-        );
+        warnings.push({
+          code: 'customer.sampleTruncated',
+          message: `Customer analysis used the ${sample.length} newest of ${total} persisted reviews.`,
+          params: { used: sample.length, total },
+        });
       }
 
       const grounded = sample.filter(
@@ -451,9 +509,11 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
           (review.evidenceId ?? '').trim().length > 0,
       );
       if (grounded.length < sample.length) {
-        warnings.push(
-          `${sample.length - grounded.length} review(s) carry no evidence id and cannot ground a theme.`,
-        );
+        warnings.push({
+          code: 'customer.reviewsWithoutEvidence',
+          message: `${sample.length - grounded.length} review(s) carry no evidence id and cannot ground a theme.`,
+          params: { count: sample.length - grounded.length },
+        });
       }
 
       const themes = extractReviewThemes(
@@ -465,9 +525,11 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
       );
 
       if (themes.length === 0 && grounded.length > 0) {
-        warnings.push(
-          'No repeated, evidence-backed review themes were found; customer segments stay empty.',
-        );
+        warnings.push({
+          code: 'customer.noThemes',
+          message:
+            'No repeated, evidence-backed review themes were found; customer segments stay empty.',
+        });
       }
 
       const analysis = analyzeCustomerSegmentsDetailed({
@@ -476,12 +538,19 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
         keywordSignals: [],
         evidenceIds: uniqueStrings(grounded.map((review) => review.evidenceId ?? '')),
       });
-      warnings.push(...analysis.warnings.map((warning) => warning.message));
+      warnings.push(
+        ...analysis.warnings.map((warning) => ({
+          code: `analysis.${warning.code}`,
+          message: warning.message,
+        })),
+      );
 
       if (input.nicheId !== undefined) {
-        warnings.push(
-          'nicheId is not stored on reviews; the analysis covers all persisted reviews for the market.',
-        );
+        warnings.push({
+          code: 'customer.nicheNotStored',
+          message:
+            'nicheId is not stored on reviews; the analysis covers all persisted reviews for the market.',
+        });
       }
 
       const painPoints = uniqueStrings(analysis.segments.flatMap((segment) => segment.painPoints));
@@ -498,7 +567,7 @@ export function createMarketIpcHandlers(dependencies: MarketIpcDependencies): Ma
         painPoints,
         motivations,
         confidence,
-        warnings: uniqueStrings(warnings),
+        warnings: uniqueWarnings(warnings),
       } satisfies CustomerAnalysis;
     },
   };

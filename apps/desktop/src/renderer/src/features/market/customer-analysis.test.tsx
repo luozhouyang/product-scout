@@ -14,7 +14,7 @@ const ANALYSIS: CustomerAnalysisData = {
   painPoints: ['Cables fray quickly', 'Setup instructions are unclear'],
   motivations: ['Portable form factor', 'Clear sound at low volume'],
   confidence: 0.63,
-  warnings: ['Based on 48 reviews.'],
+  warnings: [{ code: 'test.unknownCustomerWarning', message: 'Based on 48 reviews.' }],
 };
 
 function renderEn(ui: ReactElement) {
@@ -78,7 +78,12 @@ describe('CustomerAnalysis', () => {
           painPoints: [],
           motivations: [],
           confidence: 0,
-          warnings: ['No reviews have been collected for this market.'],
+          warnings: [
+            {
+              code: 'test.unknownNoReviews',
+              message: 'No reviews have been collected for this market.',
+            },
+          ],
         }}
       />,
     );
