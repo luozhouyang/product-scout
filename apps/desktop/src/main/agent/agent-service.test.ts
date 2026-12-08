@@ -528,8 +528,7 @@ describe('AgentService streaming', () => {
           properties: { query: { type: 'string' } },
           required: ['query'],
         }),
-        execute: async (input: { query: string }): Promise<{ ok: boolean }> => {
-          void input.query;
+        execute: async (_input: { query: string }): Promise<{ ok: boolean }> => {
           throw new Error('lookup blew up with sk-live-abcdef123456');
         },
       }),
@@ -1462,6 +1461,7 @@ describe('AgentService session reads', () => {
     const renamed = service.renameSession({ sessionId: 's1', goal: 'Renamed goal' });
 
     expect(renamed).toMatchObject({ id: 's1', goal: 'Renamed goal' });
+    // eslint-disable-next-line typescript/unbound-method -- vitest mock
     expect(repository.updateSessionGoal).toHaveBeenCalledWith('s1', 'Renamed goal');
   });
 
@@ -1492,6 +1492,7 @@ describe('AgentService session reads', () => {
     });
 
     expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    // eslint-disable-next-line typescript/unbound-method -- vitest mock
     expect(repository.deleteSession).toHaveBeenCalledWith('s1');
     expect(service.listSessions()).toEqual([]);
     expect(service.deleteSession({ sessionId: 'missing' })).toEqual({ deleted: false });

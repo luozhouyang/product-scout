@@ -107,7 +107,7 @@ export function SupplierForm({
       return;
     }
 
-    const metadata: JsonObject = { ...(supplier?.metadata ?? {}) };
+    const metadata: JsonObject = { ...supplier?.metadata };
     const trimmedNote = note.trim();
     if (trimmedNote === '') {
       delete metadata.note;

@@ -33,6 +33,7 @@ describe('platform IPC handlers', () => {
       ...PLATFORM,
       enabled: false,
     });
+    // eslint-disable-next-line typescript/unbound-method -- vitest mock
     expect(service.setEnabled).toHaveBeenCalledWith('etsy', false);
   });
 
@@ -43,6 +44,7 @@ describe('platform IPC handlers', () => {
       ...PLATFORM,
       displayName: 'Etsy US',
     });
+    // eslint-disable-next-line typescript/unbound-method -- vitest mock
     expect(service.update).toHaveBeenCalledWith('etsy', 'Etsy US');
   });
 
