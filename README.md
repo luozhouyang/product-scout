@@ -55,18 +55,18 @@
 
 ## 常用命令
 
-| 命令                    | 作用                                             |
-| ----------------------- | ------------------------------------------------ |
-| `pnpm install`          | 安装依赖                                         |
-| `pnpm dev`              | 启动桌面开发环境                                 |
-| `pnpm check`            | 格式检查 + lint + 类型检查                       |
-| `pnpm check:fix`        | 自动格式化并修复可修复的 lint 问题               |
-| `pnpm check:boundaries` | 校验 workspace 依赖边界                          |
-| `pnpm test`             | 运行全部单元/集成测试                            |
-| `pnpm build`            | 构建全部 workspace（native-host 使用本机 target）|
-| `pnpm ready`            | check + boundaries + test + build                |
-| `pnpm --filter @product-intelligence/desktop build` | 只构建桌面应用           |
-| `pnpm exec playwright test` | 运行 E2E（不可用时自动跳过）                 |
+| 命令                                                | 作用                                              |
+| --------------------------------------------------- | ------------------------------------------------- |
+| `pnpm install`                                      | 安装依赖                                          |
+| `pnpm dev`                                          | 启动桌面开发环境                                  |
+| `pnpm check`                                        | 格式检查 + lint + 类型检查                        |
+| `pnpm check:fix`                                    | 自动格式化并修复可修复的 lint 问题                |
+| `pnpm check:boundaries`                             | 校验 workspace 依赖边界                           |
+| `pnpm test`                                         | 运行全部单元/集成测试                             |
+| `pnpm build`                                        | 构建全部 workspace（native-host 使用本机 target） |
+| `pnpm ready`                                        | check + boundaries + test + build                 |
+| `pnpm --filter @product-intelligence/desktop build` | 只构建桌面应用                                    |
+| `pnpm exec playwright test`                         | 运行 E2E（不可用时自动跳过）                      |
 
 ## 开发与验证
 
