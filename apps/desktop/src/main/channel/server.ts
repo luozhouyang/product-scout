@@ -1,0 +1,333 @@
+import http from 'node:http';
+
+import {
+  CHANNEL_HEALTH_PATH,
+  CHANNEL_PATH,
+  CHANNEL_PROTOCOL_VERSION,
+  CHANNEL_SERVICE_NAME,
+  ChannelHealthSchema,
+  ChannelHelloSchema,
+  MessageEnvelopeSchema,
+  type MessageEnvelope,
+} from '@product-intelligence/contracts';
+import { AppError } from '@product-intelligence/shared';
+import { WebSocket, WebSocketServer } from 'ws';
+
+import type { PairingManager } from './pairing.ts';
+
+const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
+const HELLO_TIMEOUT_MS = 5_000;
+const PING_INTERVAL_MS = 20_000;
+const EXTENSION_ORIGIN = /^chrome-extension:\/\/([a-p]{32})\/?$/u;
+
+export interface ChannelServerOptions {
+  pairing: PairingManager;
+  onEnvelope: (envelope: MessageEnvelope) => void | Promise<void>;
+  onDisconnect?: () => void;
+  onStatusChanged?: () => void;
+  onError?: (error: unknown) => void;
+  appVersion: string;
+  port?: number;
+  protocolVersion?: number;
+}
+
+export interface ChannelStatus {
+  connected: boolean;
+  pending: boolean;
+  port: number;
+}
+
+export interface ChannelServer {
+  readonly port: number;
+  readonly connectionCount: number;
+  send(message: unknown): number;
+  getStatus(): ChannelStatus;
+  close(): Promise<void>;
+}
+
+function extensionIdFromOrigin(origin: string | undefined): string | undefined {
+  return origin === undefined ? undefined : EXTENSION_ORIGIN.exec(origin)?.[1];
+}
+
+export async function startChannelServer(options: ChannelServerOptions): Promise<ChannelServer> {
+  const protocolVersion = options.protocolVersion ?? CHANNEL_PROTOCOL_VERSION;
+  const reportError = (error: unknown): void => {
+    options.onError?.(error);
+  };
+
+  let active: WebSocket | undefined;
+  let closed = false;
+  const alive = new WeakMap<WebSocket, boolean>();
+
+  const httpServer = http.createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method !== 'GET' || url.pathname !== CHANNEL_HEALTH_PATH) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+
+    const origin = request.headers.origin;
+    if (origin !== undefined && extensionIdFromOrigin(origin) === undefined) {
+      response.writeHead(403);
+      response.end();
+      return;
+    }
+
+    const body = ChannelHealthSchema.parse({
+      service: CHANNEL_SERVICE_NAME,
+      protocolVersion,
+      appVersion: options.appVersion,
+      auth: options.pairing.status().auth,
+    });
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
+  });
+
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_PAYLOAD_BYTES,
+    perMessageDeflate: false,
+  });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const extensionId = extensionIdFromOrigin(request.headers.origin);
+    if (url.pathname !== CHANNEL_PATH || extensionId === undefined) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(request, socket, head, (websocket) => {
+      handleConnection(websocket, extensionId);
+    });
+  });
+
+  function safeSend(websocket: WebSocket, message: unknown): void {
+    if (websocket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    websocket.send(JSON.stringify(message));
+  }
+
+  function closeWithError(
+    websocket: WebSocket,
+    code: string,
+    message: string,
+    closeCode: number,
+  ): void {
+    safeSend(websocket, { type: 'channel.error', code, message });
+    websocket.close(closeCode, code);
+  }
+
+  function handleConnection(websocket: WebSocket, extensionId: string): void {
+    let authenticated = false;
+    let disconnecting = false;
+    let envelopeQueue: Promise<void> = Promise.resolve();
+    const helloTimer = setTimeout(() => {
+      closeWithError(websocket, 'PROTOCOL_MISMATCH', 'channel.hello timeout', 4002);
+    }, HELLO_TIMEOUT_MS);
+    helloTimer.unref();
+
+    alive.set(websocket, true);
+    websocket.on('pong', () => {
+      alive.set(websocket, true);
+    });
+
+    const markAuthenticated = (): void => {
+      if (active !== undefined && active !== websocket) {
+        active.close(4000, 'Replaced');
+      }
+      active = websocket;
+      authenticated = true;
+      options.onStatusChanged?.();
+    };
+
+    const handleFailure = (): void => {
+      if (disconnecting) {
+        return;
+      }
+      disconnecting = true;
+      if (active === websocket) {
+        active = undefined;
+        options.onDisconnect?.();
+      }
+      options.onStatusChanged?.();
+    };
+
+    websocket.on('message', (data, isBinary) => {
+      if (isBinary) {
+        websocket.close(1003, 'Text frames only');
+        return;
+      }
+
+      let message: unknown;
+      try {
+        message = JSON.parse(data.toString());
+      } catch {
+        closeWithError(websocket, 'INVALID_MESSAGE', 'Frame is not JSON', 4002);
+        return;
+      }
+
+      if (!authenticated) {
+        const hello = ChannelHelloSchema.safeParse(message);
+        if (!hello.success) {
+          closeWithError(websocket, 'INVALID_MESSAGE', 'Invalid channel.hello', 4002);
+          return;
+        }
+        if (hello.data.protocolVersion !== protocolVersion) {
+          closeWithError(websocket, 'PROTOCOL_MISMATCH', 'Protocol version mismatch', 4002);
+          return;
+        }
+        clearTimeout(helloTimer);
+        void authenticate(
+          websocket,
+          extensionId,
+          hello.data.extensionVersion,
+          hello.data.token,
+        ).then((ok) => {
+          if (ok) {
+            markAuthenticated();
+          }
+        }, reportError);
+        return;
+      }
+
+      const envelope = MessageEnvelopeSchema.safeParse(message);
+      if (!envelope.success) {
+        reportError(
+          new AppError('INVALID_DATA', 'Channel envelope failed validation', {
+            cause: envelope.error,
+          }),
+        );
+        return;
+      }
+
+      envelopeQueue = envelopeQueue
+        .then(() => options.onEnvelope(envelope.data))
+        .catch((error: unknown) => {
+          reportError(error);
+        });
+    });
+
+    async function authenticate(
+      websocket: WebSocket,
+      extensionId: string,
+      extensionVersion: string,
+      token: string | undefined,
+    ): Promise<boolean> {
+      const result = await options.pairing.authenticate(extensionId, token);
+      if (result.kind === 'ok') {
+        safeSend(websocket, { type: 'channel.ready', protocolVersion });
+        return true;
+      }
+      if (result.kind === 'unauthorized') {
+        closeWithError(websocket, 'AUTH_FAILED', 'Token rejected', 4001);
+        return false;
+      }
+      if (result.kind === 'occupied') {
+        closeWithError(websocket, 'AUTH_FAILED', 'Another extension is already paired', 4001);
+        return false;
+      }
+
+      const begin = options.pairing.beginPairing(extensionId, extensionVersion);
+      if (begin.kind === 'busy') {
+        closeWithError(websocket, 'PAIRING_DENIED', 'Another approval is pending', 4003);
+        return false;
+      }
+      if (begin.kind === 'rate-limited') {
+        closeWithError(websocket, 'RATE_LIMITED', 'Too many pairing requests', 4009);
+        return false;
+      }
+
+      safeSend(websocket, {
+        type: 'channel.pairing',
+        protocolVersion,
+        requestId: begin.request.requestId,
+      });
+      const decision = await begin.decision;
+      if (!decision.approved) {
+        closeWithError(websocket, 'PAIRING_DENIED', 'Pairing was not approved', 4003);
+        return false;
+      }
+      safeSend(websocket, { type: 'channel.paired', protocolVersion, token: decision.token });
+      return true;
+    }
+
+    websocket.on('close', handleFailure);
+    websocket.on('error', (error) => {
+      reportError(error);
+      handleFailure();
+    });
+  }
+
+  const pingTimer = setInterval(() => {
+    for (const websocket of wss.clients) {
+      if (alive.get(websocket) === false) {
+        websocket.terminate();
+        continue;
+      }
+      alive.set(websocket, false);
+      websocket.ping();
+    }
+  }, PING_INTERVAL_MS);
+  pingTimer.unref();
+
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => {
+      httpServer.off('listening', onListening);
+      reject(error);
+    };
+    const onListening = (): void => {
+      httpServer.off('error', onError);
+      resolve();
+    };
+    httpServer.once('error', onError);
+    httpServer.once('listening', onListening);
+    httpServer.listen(options.port ?? 47831, '127.0.0.1');
+  });
+
+  const address = httpServer.address();
+  if (address === null || typeof address === 'string') {
+    throw new AppError('INTERNAL_ERROR', 'Channel server did not expose a TCP address');
+  }
+  const port = address.port;
+
+  return {
+    port,
+    get connectionCount() {
+      return active === undefined ? 0 : 1;
+    },
+    send(message: unknown): number {
+      if (active === undefined || active.readyState !== WebSocket.OPEN) {
+        return 0;
+      }
+      active.send(JSON.stringify(message));
+      return 1;
+    },
+    getStatus(): ChannelStatus {
+      return {
+        connected: active !== undefined,
+        pending: options.pairing.pendingRequest !== undefined,
+        port,
+      };
+    },
+    async close(): Promise<void> {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      clearInterval(pingTimer);
+      for (const websocket of wss.clients) {
+        websocket.terminate();
+      }
+      await new Promise<void>((resolve) => {
+        wss.close(() => resolve());
+      });
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+      });
+    },
+  };
+}
