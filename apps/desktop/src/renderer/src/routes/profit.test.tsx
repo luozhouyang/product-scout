@@ -82,8 +82,8 @@ describe('ProfitCalculatorPage', () => {
 
     await user.type(screen.getByLabelText('Selling price'), '24.99');
     await user.type(screen.getByLabelText('Purchase cost'), '8');
-    await user.type(screen.getByLabelText('Platform'), 'Etsy');
-    await user.type(screen.getByLabelText('Market'), 'US');
+    await user.selectOptions(screen.getByLabelText('Platform'), 'etsy');
+    await user.selectOptions(screen.getByLabelText('Market'), 'US');
     await user.click(screen.getByRole('button', { name: 'Calculate profit' }));
 
     await waitFor(() =>

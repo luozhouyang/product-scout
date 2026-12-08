@@ -139,7 +139,7 @@ describe('DataSourceForm', () => {
     renderForm(<DataSourceForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), 'Collector');
-    await userEvent.type(screen.getByLabelText('Source type'), 'marketplace');
+    await userEvent.selectOptions(screen.getByLabelText('Source type'), 'marketplace');
     fireEvent.change(screen.getByLabelText('Config (JSON)'), { target: { value: '{not json' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save source' }));
 
@@ -153,7 +153,7 @@ describe('DataSourceForm', () => {
     renderForm(<DataSourceForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), 'Collector');
-    await userEvent.type(screen.getByLabelText('Source type'), 'marketplace');
+    await userEvent.selectOptions(screen.getByLabelText('Source type'), 'marketplace');
     fireEvent.change(screen.getByLabelText('Config (JSON)'), {
       target: { value: '["one", "two"]' },
     });
