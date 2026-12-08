@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 
@@ -240,6 +240,7 @@ async function bootstrap(): Promise<void> {
         opportunities: container.core.repositories.opportunities,
         evidence: container.core.repositories.evidence,
         appPaths: { reports: appPaths.reports },
+        openPath: (filePath) => shell.openPath(filePath),
       }),
       database: createDatabaseService({
         handle: container.core.database,
@@ -266,6 +267,8 @@ async function bootstrap(): Promise<void> {
           }
           return platform;
         },
+        update: (id, displayName) =>
+          container.core.repositories.platforms.updateDisplayName(id, displayName),
       },
       agentChat: createAgentChatIpcHandlers(agentService),
       ai: aiHandlers,

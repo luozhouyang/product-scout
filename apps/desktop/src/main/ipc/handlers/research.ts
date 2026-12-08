@@ -17,6 +17,8 @@ export const RESEARCH_IPC_CHANNELS = [
   'research.create',
   'research.list',
   'research.get',
+  'research.update',
+  'research.delete',
   'research.start',
   ...RESEARCH_CONTROL_CHANNELS,
 ] as const;
@@ -42,6 +44,16 @@ export function createResearchIpcHandlers(research: ResearchService): ResearchIp
     'research.create': async (input) => research.create(input),
     'research.list': async (input) => research.list(input),
     'research.get': async (input) => requireTask(research, input.id),
+    'research.update': async (input) => {
+      const updated = research.update(input.id, input.name);
+      if (updated === undefined) {
+        throw new AppError('INVALID_INPUT', `research task not found: ${input.id}`, {
+          context: { reason: 'not_found', taskId: input.id },
+        });
+      }
+      return updated;
+    },
+    'research.delete': async (input) => ({ deleted: research.delete(input.id) }),
     'research.start': async (input) => research.start(input.id),
     ...createResearchControlIpcHandlers(research),
   };

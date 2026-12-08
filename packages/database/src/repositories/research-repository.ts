@@ -127,6 +127,19 @@ export class ResearchRepository {
     return row ? toTask(row) : undefined;
   }
 
+  /**
+   * Deletes a task and cascades its steps and generated report records in one
+   * transaction. Returns `false` (and writes nothing) when the task is absent.
+   * Report files on disk are owned by the caller; only database rows go here.
+   */
+  deleteTask(id: string): boolean {
+    return this.db.transaction((tx) => {
+      tx.delete(researchReports).where(eq(researchReports.taskId, id)).run();
+      tx.delete(researchTaskSteps).where(eq(researchTaskSteps.taskId, id)).run();
+      return tx.delete(researchTasks).where(eq(researchTasks.id, id)).run().changes > 0;
+    });
+  }
+
   listTasks(limit = 50): ResearchTask[] {
     return this.db
       .select()
@@ -214,6 +227,11 @@ export class ResearchRepository {
   findReport(id: string): ResearchReport | undefined {
     const row = this.db.select().from(researchReports).where(eq(researchReports.id, id)).get();
     return row ? toReport(row) : undefined;
+  }
+
+  /** Deletes one report record; returns `false` when it did not exist. */
+  deleteReport(id: string): boolean {
+    return this.db.delete(researchReports).where(eq(researchReports.id, id)).run().changes > 0;
   }
 
   listReports(taskId: string): ResearchReport[] {

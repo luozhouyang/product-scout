@@ -1,3 +1,6 @@
+import { rm } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+
 import type {
   Evidence,
   IpcInput,
@@ -32,7 +35,12 @@ import {
  *   'reports.export': fromMap('reports.export', (input) => reports['reports.export'](input))
  */
 
-export const REPORTS_IPC_CHANNELS = ['reports.list', 'reports.export'] as const;
+export const REPORTS_IPC_CHANNELS = [
+  'reports.list',
+  'reports.export',
+  'reports.delete',
+  'reports.open',
+] as const;
 
 export type ReportsIpcChannel = (typeof REPORTS_IPC_CHANNELS)[number];
 
@@ -50,6 +58,8 @@ export interface ReportListQuery {
 export interface ReportRecordSource {
   findReport(id: string): ResearchReport | undefined;
   listReportRecords(query?: ReportListQuery): ResearchReport[];
+  /** Deletes the persisted record; returns `false` when it was absent. */
+  deleteReport(id: string): boolean;
 }
 
 export interface OpportunityRecordSource {
@@ -66,6 +76,8 @@ export interface ReportsIpcDependencies {
   evidence?: EvidenceRecordSource | undefined;
   appPaths: { reports: string };
   pdfRenderer?: PdfRenderer | undefined;
+  /** Electron's `shell.openPath`; resolves to an empty string on success. */
+  openPath?: ((filePath: string) => Promise<string>) | undefined;
   now?: (() => Date) | undefined;
   createId?: (() => string) | undefined;
 }
@@ -179,6 +191,32 @@ function loadSources(
   return { opportunities, evidence };
 }
 
+function isInside(base: string, candidate: string): boolean {
+  const normalizedBase = base.endsWith(sep) ? base : `${base}${sep}`;
+  return candidate === base || candidate.startsWith(normalizedBase);
+}
+
+/**
+ * Resolves a report's file path and refuses anything outside `reportsDir`.
+ * The `reports.dir` layout is the only place exports are ever written, so a
+ * record pointing elsewhere is treated as invalid input, not opened or deleted.
+ */
+function reportFilePathInside(reportsDir: string, filePath: string): string | undefined {
+  const root = resolve(reportsDir);
+  const candidate = resolve(filePath);
+  return isInside(root, candidate) ? candidate : undefined;
+}
+
+function requireReportFile(reportsDir: string, filePath: string): string {
+  const inside = reportFilePathInside(reportsDir, filePath);
+  if (inside === undefined) {
+    throw new AppError('INVALID_INPUT', 'report file is outside the reports directory', {
+      context: { reason: 'unsafe_path' },
+    });
+  }
+  return inside;
+}
+
 function asAppError(error: unknown): AppError {
   if (error instanceof ReportServiceError) {
     const code =
@@ -244,6 +282,38 @@ export function createReportsIpcHandlers(dependencies: ReportsIpcDependencies): 
       } catch (error) {
         throw asAppError(error);
       }
+    },
+    'reports.delete': async (input) => {
+      const report = dependencies.research.findReport(input.reportId);
+      if (report === undefined) {
+        return { deleted: false };
+      }
+
+      // Only files that resolve inside the reports directory are removed. A
+      // record pointing elsewhere still loses its row, but its file is never
+      // touched, so a corrupted path cannot delete arbitrary user files.
+      const filePath = reportFilePathInside(dependencies.appPaths.reports, report.filePath);
+      if (filePath !== undefined) {
+        await rm(filePath, { force: true });
+      }
+
+      return { deleted: dependencies.research.deleteReport(input.reportId) };
+    },
+    'reports.open': async (input) => {
+      const report = dependencies.research.findReport(input.reportId);
+      if (report === undefined) {
+        throw new AppError('INVALID_INPUT', `report not found: ${input.reportId}`, {
+          context: { reason: 'not_found', reportId: input.reportId },
+        });
+      }
+      if (dependencies.openPath === undefined) {
+        throw new AppError('NOT_IMPLEMENTED', 'Opening reports is not available yet');
+      }
+
+      const filePath = requireReportFile(dependencies.appPaths.reports, report.filePath);
+      // Electron's `shell.openPath` resolves to '' on success, otherwise a
+      // human-readable error; only a successful launch reports `opened: true`.
+      return { opened: (await dependencies.openPath(filePath)) === '' };
     },
   };
 }

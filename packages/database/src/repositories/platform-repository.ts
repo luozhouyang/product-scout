@@ -93,6 +93,12 @@ export class PlatformRepository {
     this.db.update(platforms).set({ enabled }).where(eq(platforms.id, id)).run();
   }
 
+  /** Renames a platform in place; returns `undefined` when the id is unknown. */
+  updateDisplayName(id: string, displayName: string): PlatformRecord | undefined {
+    this.db.update(platforms).set({ displayName }).where(eq(platforms.id, id)).run();
+    return this.findById(id);
+  }
+
   upsertDataSource(input: UpsertDataSourceInput): DataSource {
     const updateSet: {
       name: string;

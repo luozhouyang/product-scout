@@ -56,6 +56,11 @@ function stubSource(): SourcingRecordSource {
       QUOTES.filter((q) => q.productId === productId),
     ),
     listAllQuotes: vi.fn(() => QUOTES),
+    findSupplier: vi.fn((id: string) => SUPPLIERS.find((supplier) => supplier.id === id)),
+    upsertSupplier: vi.fn((supplier: Supplier) => supplier),
+    deleteSupplier: vi.fn(() => true),
+    upsertQuote: vi.fn((quote: SupplierQuote) => quote),
+    deleteQuote: vi.fn(() => true),
   };
 }
 
@@ -143,9 +148,165 @@ describe('sourcing.getQuotes', () => {
       listQuotes: vi.fn(() => []),
       listQuotesByProduct: vi.fn(() => []),
       listAllQuotes: vi.fn(() => []),
+      findSupplier: vi.fn(() => undefined),
+      upsertSupplier: vi.fn((supplier) => supplier),
+      deleteSupplier: vi.fn(() => false),
+      upsertQuote: vi.fn((quote) => quote),
+      deleteQuote: vi.fn(() => false),
     };
     const handlers = createSourcingIpcHandlers({ profits: source });
 
     await expect(handlers['sourcing.getQuotes']({ supplierId: 's1' })).resolves.toEqual([]);
+  });
+});
+
+describe('sourcing.saveSupplier', () => {
+  it('generates an id and defaults the metadata when omitted', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source, createId: () => 'supplier-new' });
+
+    await expect(
+      handlers['sourcing.saveSupplier']({
+        name: '  Shenzhen Prints  ',
+        verificationStatus: 'unverified',
+      }),
+    ).resolves.toEqual({
+      id: 'supplier-new',
+      name: 'Shenzhen Prints',
+      verificationStatus: 'unverified',
+      metadata: {},
+    });
+    expect(source.upsertSupplier).toHaveBeenCalledWith({
+      id: 'supplier-new',
+      name: 'Shenzhen Prints',
+      verificationStatus: 'unverified',
+      metadata: {},
+    });
+  });
+
+  it('keeps an existing id and copies every persisted field', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source, createId: () => 'ignored' });
+
+    const saved = await handlers['sourcing.saveSupplier']({
+      id: 's1',
+      name: 'Printful',
+      platform: 'etsy',
+      country: 'US',
+      minimumOrderQuantity: 10,
+      leadTimeDays: 3,
+      verificationStatus: 'verified',
+      metadata: { tier: 'gold' },
+    });
+
+    expect(saved).toMatchObject({
+      id: 's1',
+      name: 'Printful',
+      platform: 'etsy',
+      country: 'US',
+      minimumOrderQuantity: 10,
+      leadTimeDays: 3,
+      verificationStatus: 'verified',
+      metadata: { tier: 'gold' },
+    });
+    expect(source.upsertSupplier).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 's1', name: 'Printful' }),
+    );
+  });
+
+  it('defaults an omitted verification status to unverified', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source, createId: () => 'supplier-new' });
+
+    const saved = await handlers['sourcing.saveSupplier']({
+      name: 'No status',
+    } as never);
+
+    expect(saved.verificationStatus).toBe('unverified');
+  });
+});
+
+describe('sourcing.deleteSupplier', () => {
+  it('delegates the cascading delete and reports idempotent misses', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source });
+
+    await expect(handlers['sourcing.deleteSupplier']({ id: 's1' })).resolves.toEqual({
+      deleted: true,
+    });
+    expect(source.deleteSupplier).toHaveBeenCalledWith('s1');
+
+    source.deleteSupplier = vi.fn(() => false);
+    await expect(handlers['sourcing.deleteSupplier']({ id: 's1' })).resolves.toEqual({
+      deleted: false,
+    });
+  });
+});
+
+describe('sourcing.saveQuote', () => {
+  it('requires the supplier to exist', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source, createId: () => 'quote-new' });
+
+    await expect(
+      handlers['sourcing.saveQuote']({
+        supplierId: 'missing',
+        unitPrice: 3.5,
+        currency: 'USD',
+        minimumOrderQuantity: 100,
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      context: { reason: 'supplier_not_found', supplierId: 'missing' },
+    });
+    expect(source.upsertQuote).not.toHaveBeenCalled();
+  });
+
+  it('generates an id and persists the quote', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source, createId: () => 'quote-new' });
+
+    await expect(
+      handlers['sourcing.saveQuote']({
+        supplierId: 's1',
+        productId: 'p1',
+        unitPrice: 3.5,
+        currency: 'USD',
+        minimumOrderQuantity: 100,
+      }),
+    ).resolves.toEqual({
+      id: 'quote-new',
+      supplierId: 's1',
+      productId: 'p1',
+      unitPrice: 3.5,
+      currency: 'USD',
+      minimumOrderQuantity: 100,
+    });
+    expect(source.findSupplier).toHaveBeenCalledWith('s1');
+    expect(source.upsertQuote).toHaveBeenCalledWith({
+      id: 'quote-new',
+      supplierId: 's1',
+      productId: 'p1',
+      unitPrice: 3.5,
+      currency: 'USD',
+      minimumOrderQuantity: 100,
+    });
+  });
+});
+
+describe('sourcing.deleteQuote', () => {
+  it('delegates the delete and reports idempotent misses', async () => {
+    const source = stubSource();
+    const handlers = createSourcingIpcHandlers({ profits: source });
+
+    await expect(handlers['sourcing.deleteQuote']({ id: 'q1' })).resolves.toEqual({
+      deleted: true,
+    });
+    expect(source.deleteQuote).toHaveBeenCalledWith('q1');
+
+    source.deleteQuote = vi.fn(() => false);
+    await expect(handlers['sourcing.deleteQuote']({ id: 'q1' })).resolves.toEqual({
+      deleted: false,
+    });
   });
 });

@@ -1,6 +1,7 @@
 import {
   AiProviderUpsertSchema,
   type AiProvider,
+  type AiProviderIdInput,
   type AiProviderUpsert,
   type AiTestProviderInput,
   type AiTestProviderResult,
@@ -25,6 +26,7 @@ import { AppError, newId } from '@product-intelligence/shared';
 export interface AiProvidersIpcHandlers {
   listProviders(): Promise<AiProvider[]>;
   saveProvider(input: AiProviderUpsert): Promise<AiProvider>;
+  deleteProvider(input: AiProviderIdInput): Promise<{ deleted: boolean }>;
   testProvider(input: AiTestProviderInput): Promise<AiTestProviderResult>;
 }
 
@@ -33,6 +35,7 @@ export interface AiProviderSettingsPort {
   list(): Promise<AiProvider[]>;
   get(id: string): Promise<AiProvider | undefined>;
   save(input: AiProviderUpsert): Promise<AiProvider>;
+  delete(id: string): Promise<boolean>;
 }
 
 /** The encrypted secret surface these handlers need. */
@@ -139,6 +142,16 @@ export function createAiProvidersIpcHandlers(
         ...saved,
         hasApiKey: await secretStore.has(id),
       };
+    },
+
+    /** Deletes metadata and the encrypted secret; idempotent for unknown ids. */
+    async deleteProvider(input: AiProviderIdInput): Promise<{ deleted: boolean }> {
+      const deleted = await settings.delete(input.providerId);
+      if (!deleted) {
+        return { deleted: false };
+      }
+      await secretStore.delete(input.providerId);
+      return { deleted: true };
     },
 
     async testProvider(input: AiTestProviderInput): Promise<AiTestProviderResult> {

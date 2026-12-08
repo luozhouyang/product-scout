@@ -62,6 +62,27 @@ export class ResearchService {
     return this.tasks.getTask(taskId);
   }
 
+  /**
+   * Renames a task. Returns `undefined` when the task does not exist so the IPC
+   * layer can map the miss to `INVALID_INPUT`.
+   */
+  update(taskId: string, name: string): ResearchTask | undefined {
+    const trimmed = name.trim();
+    if (trimmed.length === 0 || this.tasks.getTask(taskId) === undefined) {
+      return undefined;
+    }
+    this.tasks.updateTask(taskId, { name: trimmed });
+    return this.tasks.getTask(taskId);
+  }
+
+  /**
+   * Deletes a task and cascades its steps and report records atomically.
+   * Returns `false` when the task was already gone.
+   */
+  delete(taskId: string): boolean {
+    return this.repository.deleteTask(taskId);
+  }
+
   status(taskId: string): ResearchTask | undefined {
     return this.collection.status(taskId);
   }

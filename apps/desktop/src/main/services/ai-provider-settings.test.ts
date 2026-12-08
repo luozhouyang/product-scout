@@ -266,6 +266,19 @@ describe('AiProviderSettingsStore', () => {
     await expect(port.getProvider('missing')).resolves.toBeUndefined();
   });
 
+  it('deletes a provider idempotently and persists the smaller list', async () => {
+    const store = createStore();
+    await store.save({ id: 'p1', name: 'OpenAI', kind: 'openai', model: 'gpt-5.2' });
+    await store.save({ id: 'p2', name: 'Local', kind: 'ollama', model: 'llama3' });
+
+    await expect(store.delete('p1')).resolves.toBe(true);
+    await expect(store.get('p1')).resolves.toBeUndefined();
+    await expect(createStore().list()).resolves.toMatchObject([{ id: 'p2' }]);
+
+    await expect(store.delete('p1')).resolves.toBe(false);
+    await expect(store.delete('missing')).resolves.toBe(false);
+  });
+
   it('writes the metadata file with mode 0600 where the platform supports it', async () => {
     if (process.platform === 'win32') {
       return;

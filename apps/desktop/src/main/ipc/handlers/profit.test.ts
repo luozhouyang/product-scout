@@ -64,6 +64,8 @@ function stubStore(): ProfitScenarioStore {
       result: input.result,
       createdAt: '2026-12-08T00:00:00.000Z',
     })),
+    listScenarios: vi.fn(() => []),
+    deleteScenario: vi.fn(() => true),
   };
 }
 
@@ -156,6 +158,36 @@ describe('profit.saveScenario', () => {
       name: 'Base case',
       input: INPUT,
       result: RESULT,
+    });
+  });
+});
+
+describe('profit.listScenarios', () => {
+  it('paginates the repository with default and explicit limits', async () => {
+    const store = stubStore();
+    const handlers = createProfitIpcHandlers({ profitEngine: stubEngine(), profits: store });
+
+    await expect(handlers['profit.listScenarios']({})).resolves.toEqual([]);
+    expect(store.listScenarios).toHaveBeenCalledWith(50, 0);
+
+    await handlers['profit.listScenarios']({ limit: 10, offset: 5 });
+    expect(store.listScenarios).toHaveBeenLastCalledWith(10, 5);
+  });
+});
+
+describe('profit.deleteScenario', () => {
+  it('deletes by id and reports idempotent misses', async () => {
+    const store = stubStore();
+    const handlers = createProfitIpcHandlers({ profitEngine: stubEngine(), profits: store });
+
+    await expect(handlers['profit.deleteScenario']({ id: 'scenario-1' })).resolves.toEqual({
+      deleted: true,
+    });
+    expect(store.deleteScenario).toHaveBeenCalledWith('scenario-1');
+
+    store.deleteScenario = vi.fn(() => false);
+    await expect(handlers['profit.deleteScenario']({ id: 'scenario-1' })).resolves.toEqual({
+      deleted: false,
     });
   });
 });

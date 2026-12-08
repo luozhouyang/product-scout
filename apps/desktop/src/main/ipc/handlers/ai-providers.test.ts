@@ -164,6 +164,43 @@ describe('createAiProvidersIpcHandlers', () => {
     await expect(secretStore.has('p1')).resolves.toBe(false);
   });
 
+  it('deletes provider metadata and its encrypted secret', async () => {
+    const { ai } = handlers();
+    await ai.saveProvider({
+      id: 'p1',
+      name: 'OpenAI',
+      kind: 'openai',
+      model: 'gpt-5.2',
+      apiKey: 'sk-delete-me',
+    });
+    await expect(secretStore.has('p1')).resolves.toBe(true);
+
+    await expect(ai.deleteProvider({ providerId: 'p1' })).resolves.toEqual({ deleted: true });
+
+    await expect(settings.get('p1')).resolves.toBeUndefined();
+    await expect(secretStore.has('p1')).resolves.toBe(false);
+    const metadata = await readFile(join(directory, 'ai-providers.json'), 'utf8');
+    expect(metadata).not.toContain('sk-delete-me');
+  });
+
+  it('returns deleted false for an unknown provider without touching secrets', async () => {
+    const { ai } = handlers();
+    const del = vi.fn(async () => undefined);
+    const weird = createAiProvidersIpcHandlers({
+      settings,
+      secretStore: { has: async () => false, set: async () => undefined, delete: del },
+      providerService: { testProvider: async () => ({ ok: true }) },
+    });
+
+    await expect(weird.deleteProvider({ providerId: 'missing' })).resolves.toEqual({
+      deleted: false,
+    });
+    expect(del).not.toHaveBeenCalled();
+    await expect(ai.deleteProvider({ providerId: 'also-missing' })).resolves.toEqual({
+      deleted: false,
+    });
+  });
+
   it('delegates testProvider to the provider service with the provider id', async () => {
     const testProvider = vi.fn(async () => ({ ok: false, error: 'unauthorized' }));
     const { ai } = handlers({ testProvider });
@@ -206,6 +243,7 @@ describe('createAiProvidersIpcHandlers', () => {
         save: async () => {
           throw new Error('metadata write failed');
         },
+        delete: async () => false,
       },
       secretStore,
       providerService: { testProvider: async () => ({ ok: true }) },

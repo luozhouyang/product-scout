@@ -33,7 +33,12 @@ import {
   uninstallNativeHost,
   type ExtensionService,
 } from './handlers/extension';
-import { listPlatforms, setPlatformEnabled, type PlatformsService } from './handlers/platforms';
+import {
+  listPlatforms,
+  setPlatformEnabled,
+  updatePlatform,
+  type PlatformsService,
+} from './handlers/platforms';
 import { getSettings, updateSettings, type SettingsService } from './handlers/settings';
 
 /**
@@ -348,6 +353,9 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['platforms.setEnabled'] = fromMap('platforms.setEnabled', (input) =>
     setPlatformEnabled(services.platforms, input),
   );
+  handlers['platforms.update'] = fromMap('platforms.update', (input) =>
+    updatePlatform(services.platforms, input),
+  );
 
   handlers['dashboard.getSummary'] = fromMap('dashboard.getSummary', () =>
     getDashboardSummary(services.dashboard),
@@ -395,6 +403,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['profit.saveScenario'] = fromMap('profit.saveScenario', (input) =>
       profit['profit.saveScenario'](input),
     );
+    handlers['profit.listScenarios'] = fromMap('profit.listScenarios', (input) =>
+      profit['profit.listScenarios'](input),
+    );
+    handlers['profit.deleteScenario'] = fromMap('profit.deleteScenario', (input) =>
+      profit['profit.deleteScenario'](input),
+    );
   }
 
   if (services.sourcing !== undefined) {
@@ -404,6 +418,18 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     );
     handlers['sourcing.getQuotes'] = fromMap('sourcing.getQuotes', (input) =>
       sourcing['sourcing.getQuotes'](input),
+    );
+    handlers['sourcing.saveSupplier'] = fromMap('sourcing.saveSupplier', (input) =>
+      sourcing['sourcing.saveSupplier'](input),
+    );
+    handlers['sourcing.deleteSupplier'] = fromMap('sourcing.deleteSupplier', (input) =>
+      sourcing['sourcing.deleteSupplier'](input),
+    );
+    handlers['sourcing.saveQuote'] = fromMap('sourcing.saveQuote', (input) =>
+      sourcing['sourcing.saveQuote'](input),
+    );
+    handlers['sourcing.deleteQuote'] = fromMap('sourcing.deleteQuote', (input) =>
+      sourcing['sourcing.deleteQuote'](input),
     );
   }
 
@@ -442,6 +468,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['research.rerunStep'] = fromMap('research.rerunStep', (input) =>
       research['research.rerunStep'](input),
     );
+    handlers['research.update'] = fromMap('research.update', (input) =>
+      research['research.update'](input),
+    );
+    handlers['research.delete'] = fromMap('research.delete', (input) =>
+      research['research.delete'](input),
+    );
   }
 
   if (services.reports !== undefined) {
@@ -450,6 +482,10 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     handlers['reports.export'] = fromMap('reports.export', (input) =>
       reports['reports.export'](input),
     );
+    handlers['reports.delete'] = fromMap('reports.delete', (input) =>
+      reports['reports.delete'](input),
+    );
+    handlers['reports.open'] = fromMap('reports.open', (input) => reports['reports.open'](input));
   }
 
   // Agent chat mirrors the native AI SDK stream back over `agent.stream`, so
@@ -475,6 +511,9 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
     const ai = services.ai;
     handlers['ai.listProviders'] = fromMap('ai.listProviders', () => ai.listProviders());
     handlers['ai.saveProvider'] = fromMap('ai.saveProvider', (input) => ai.saveProvider(input));
+    handlers['ai.deleteProvider'] = fromMap('ai.deleteProvider', (input) =>
+      ai.deleteProvider(input),
+    );
     handlers['ai.testProvider'] = fromMap('ai.testProvider', (input) => ai.testProvider(input));
   }
 

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -83,6 +83,7 @@ function dependencies(overrides: Partial<ReportsIpcDependencies> = {}): ReportsI
     research: {
       findReport: (id) => (id === report.id ? report : undefined),
       listReportRecords: () => history,
+      deleteReport: () => true,
     },
     opportunities: { findById: (id) => (id === opportunity.id ? opportunity : undefined) },
     evidence: { findByIds: (ids) => (ids.includes(evidence.id) ? [evidence] : []) },
@@ -121,7 +122,7 @@ describe('reports.list IPC handler', () => {
     const listReportRecords = vi.fn(() => [history[2]!]);
     const handlers = createReportsIpcHandlers(
       dependencies({
-        research: { findReport: () => undefined, listReportRecords },
+        research: { findReport: () => undefined, listReportRecords, deleteReport: () => false },
       }),
     );
 
@@ -140,7 +141,7 @@ describe('reports.list IPC handler', () => {
     const listReportRecords = vi.fn(() => []);
     const handlers = createReportsIpcHandlers(
       dependencies({
-        research: { findReport: () => undefined, listReportRecords },
+        research: { findReport: () => undefined, listReportRecords, deleteReport: () => false },
       }),
     );
 
@@ -152,7 +153,7 @@ describe('reports.list IPC handler', () => {
     const listReportRecords = vi.fn(() => history);
     const handlers = createReportsIpcHandlers(
       dependencies({
-        research: { findReport: () => undefined, listReportRecords },
+        research: { findReport: () => undefined, listReportRecords, deleteReport: () => false },
       }),
     );
 
@@ -224,5 +225,153 @@ describe('reports.export IPC handler', () => {
     ).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     } satisfies Partial<AppError>);
+  });
+});
+
+describe('reports.delete IPC handler', () => {
+  it('deletes the record and removes a file inside the reports directory', async () => {
+    const filePath = join(directory, 'generated-report.md');
+    await writeFile(filePath, '# report', 'utf8');
+    const record: ResearchReport = { ...report, filePath };
+    const deleteReport = vi.fn(() => true);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: (id) => (id === record.id ? record : undefined),
+          listReportRecords: () => [],
+          deleteReport,
+        },
+      }),
+    );
+
+    await expect(handlers['reports.delete']({ reportId: 'report-1' })).resolves.toEqual({
+      deleted: true,
+    });
+    expect(deleteReport).toHaveBeenCalledWith('report-1');
+    await expect(readFile(filePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('is idempotent for a missing report', async () => {
+    const deleteReport = vi.fn(() => false);
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => undefined,
+          listReportRecords: () => [],
+          deleteReport,
+        },
+      }),
+    );
+
+    await expect(handlers['reports.delete']({ reportId: 'missing' })).resolves.toEqual({
+      deleted: false,
+    });
+    expect(deleteReport).not.toHaveBeenCalled();
+  });
+
+  it('never deletes a file outside the reports directory', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'reports-outside-'));
+    const filePath = join(outside, 'secret.md');
+    await writeFile(filePath, 'keep me', 'utf8');
+    const record: ResearchReport = { ...report, filePath };
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => record,
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+      }),
+    );
+
+    try {
+      await expect(handlers['reports.delete']({ reportId: 'report-1' })).resolves.toEqual({
+        deleted: true,
+      });
+      await expect(readFile(filePath, 'utf8')).resolves.toBe('keep me');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('reports.open IPC handler', () => {
+  it('opens a file inside the reports directory through the injected port', async () => {
+    const filePath = join(directory, 'open-me.md');
+    await writeFile(filePath, '# report', 'utf8');
+    const record: ResearchReport = { ...report, filePath };
+    const openPath = vi.fn(async () => '');
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => record,
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+        openPath,
+      }),
+    );
+
+    await expect(handlers['reports.open']({ reportId: 'report-1' })).resolves.toEqual({
+      opened: true,
+    });
+    expect(openPath).toHaveBeenCalledWith(filePath);
+  });
+
+  it('reports opened false when the platform refuses to launch the file', async () => {
+    const filePath = join(directory, 'open-me.md');
+    const record: ResearchReport = { ...report, filePath };
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => record,
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+        openPath: async () => 'no handler',
+      }),
+    );
+
+    await expect(handlers['reports.open']({ reportId: 'report-1' })).resolves.toEqual({
+      opened: false,
+    });
+  });
+
+  it('rejects a missing report with INVALID_INPUT', async () => {
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => undefined,
+          listReportRecords: () => [],
+          deleteReport: () => false,
+        },
+        openPath: async () => '',
+      }),
+    );
+
+    await expect(handlers['reports.open']({ reportId: 'missing' })).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      context: { reason: 'not_found', reportId: 'missing' },
+    } satisfies Partial<AppError>);
+  });
+
+  it('rejects a file path outside the reports directory with INVALID_INPUT', async () => {
+    const openPath = vi.fn(async () => '');
+    const handlers = createReportsIpcHandlers(
+      dependencies({
+        research: {
+          findReport: () => report,
+          listReportRecords: () => [],
+          deleteReport: () => true,
+        },
+        openPath,
+      }),
+    );
+
+    await expect(handlers['reports.open']({ reportId: 'report-1' })).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      context: { reason: 'unsafe_path' },
+    } satisfies Partial<AppError>);
+    expect(openPath).not.toHaveBeenCalled();
   });
 });

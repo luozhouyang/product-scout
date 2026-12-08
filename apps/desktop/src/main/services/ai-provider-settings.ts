@@ -196,6 +196,25 @@ export class AiProviderSettingsStore {
     return this.#withMutation(() => this.#save(parsed.data));
   }
 
+  /**
+   * Deletes provider metadata by id. Returns `false` when no such provider
+   * exists, so the caller can delete the secret idempotently. The encrypted
+   * secret is owned by `SecretStore`; this store never touches it.
+   */
+  async delete(id: string): Promise<boolean> {
+    return this.#withMutation(() => this.#delete(id));
+  }
+
+  async #delete(id: string): Promise<boolean> {
+    const document = await this.#load();
+    const providers = document.providers.filter((entry) => entry.id !== id);
+    if (providers.length === document.providers.length) {
+      return false;
+    }
+    await this.#persist({ version: FILE_VERSION, providers });
+    return true;
+  }
+
   async #save(input: AiProviderUpsert): Promise<AiProvider> {
     const document = await this.#load();
     const id = input.id ?? this.#createId();

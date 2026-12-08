@@ -22,6 +22,8 @@ export const PROFIT_IPC_CHANNELS = [
   'profit.calculate',
   'profit.simulate',
   'profit.saveScenario',
+  'profit.listScenarios',
+  'profit.deleteScenario',
 ] as const;
 
 export type ProfitIpcChannel = (typeof PROFIT_IPC_CHANNELS)[number];
@@ -82,9 +84,11 @@ export interface SaveProfitScenarioInput {
   createdAt?: string | undefined;
 }
 
-/** The narrow repository surface `profit.saveScenario` needs. */
+/** The narrow repository surface the `profit.*` handlers need. */
 export interface ProfitScenarioStore {
   saveScenario: (input: SaveProfitScenarioInput) => ProfitScenario;
+  listScenarios: (limit?: number, offset?: number) => ProfitScenario[];
+  deleteScenario: (id: string) => boolean;
 }
 
 export interface ProfitIpcDependencies {
@@ -178,5 +182,10 @@ export function createProfitIpcHandlers(dependencies: ProfitIpcDependencies): Pr
         result: toProfitResult(result),
       });
     },
+    'profit.listScenarios': async (input) =>
+      dependencies.profits.listScenarios(input.limit ?? 50, input.offset ?? 0),
+    'profit.deleteScenario': async (input) => ({
+      deleted: dependencies.profits.deleteScenario(input.id),
+    }),
   };
 }

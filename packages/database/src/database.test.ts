@@ -249,6 +249,191 @@ describe('database', () => {
     ]);
   });
 
+  it('deletes a research task with its steps and reports atomically', () => {
+    const research = new ResearchRepository(handle.db);
+    research.createTask({
+      id: 'task-1',
+      name: 'Find wall art niches',
+      input: { goal: 'Find wall art', platforms: ['etsy'] },
+    });
+    research.createTask({
+      id: 'task-2',
+      name: 'Keep me',
+      input: { goal: 'Keep me', platforms: ['etsy'] },
+    });
+    research.createStep({ id: 'step-1', taskId: 'task-1', name: 'collect' });
+    research.saveReport({
+      id: 'report-1',
+      taskId: 'task-1',
+      opportunityIds: [],
+      format: 'markdown',
+      filePath: '/tmp/report-1.md',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      evidenceIds: [],
+    });
+    research.saveReport({
+      id: 'report-2',
+      taskId: 'task-2',
+      opportunityIds: [],
+      format: 'markdown',
+      filePath: '/tmp/report-2.md',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      evidenceIds: [],
+    });
+
+    expect(research.deleteTask('task-1')).toBe(true);
+    expect(research.findTask('task-1')).toBeUndefined();
+    expect(research.listSteps('task-1')).toEqual([]);
+    expect(research.listReportRecords().map((record) => record.id)).toEqual(['report-2']);
+    expect(research.findTask('task-2')).toBeDefined();
+    expect(research.deleteTask('task-1')).toBe(false);
+  });
+
+  it('deletes one report record idempotently', () => {
+    const research = new ResearchRepository(handle.db);
+    research.saveReport({
+      id: 'report-1',
+      taskId: 'task-1',
+      opportunityIds: [],
+      format: 'markdown',
+      filePath: '/tmp/report-1.md',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      evidenceIds: [],
+    });
+
+    expect(research.deleteReport('report-1')).toBe(true);
+    expect(research.findReport('report-1')).toBeUndefined();
+    expect(research.deleteReport('report-1')).toBe(false);
+  });
+
+  it('renames a platform without changing its enabled state', () => {
+    const platforms = new PlatformRepository(handle.db);
+    platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });
+    platforms.setEnabled('etsy', false);
+
+    expect(platforms.updateDisplayName('etsy', 'Etsy US')?.displayName).toBe('Etsy US');
+    expect(platforms.findById('etsy')).toMatchObject({
+      displayName: 'Etsy US',
+      enabled: false,
+    });
+    expect(platforms.updateDisplayName('missing', 'Nope')).toBeUndefined();
+  });
+
+  it('deletes suppliers with their quotes in one transaction', () => {
+    const profit = new ProfitRepository(handle.db);
+    profit.upsertSupplier({
+      id: 'supplier-1',
+      name: 'Printful',
+      verificationStatus: 'verified',
+      metadata: {},
+    });
+    profit.upsertSupplier({
+      id: 'supplier-2',
+      name: 'Printify',
+      verificationStatus: 'verified',
+      metadata: {},
+    });
+    profit.upsertQuote({
+      id: 'quote-1',
+      supplierId: 'supplier-1',
+      unitPrice: 4.5,
+      currency: 'USD',
+      minimumOrderQuantity: 1,
+    });
+    profit.upsertQuote({
+      id: 'quote-2',
+      supplierId: 'supplier-2',
+      unitPrice: 5,
+      currency: 'USD',
+      minimumOrderQuantity: 2,
+    });
+
+    expect(profit.deleteSupplier('supplier-1')).toBe(true);
+    expect(profit.findSupplier('supplier-1')).toBeUndefined();
+    expect(profit.listQuotes('supplier-1')).toEqual([]);
+    expect(profit.findSupplier('supplier-2')).toBeDefined();
+    expect(profit.listQuotes('supplier-2')).toHaveLength(1);
+    expect(profit.deleteSupplier('supplier-1')).toBe(false);
+  });
+
+  it('deletes a quote idempotently', () => {
+    const profit = new ProfitRepository(handle.db);
+    profit.upsertSupplier({
+      id: 'supplier-1',
+      name: 'Printful',
+      verificationStatus: 'verified',
+      metadata: {},
+    });
+    profit.upsertQuote({
+      id: 'quote-1',
+      supplierId: 'supplier-1',
+      unitPrice: 4.5,
+      currency: 'USD',
+      minimumOrderQuantity: 1,
+    });
+
+    expect(profit.deleteQuote('quote-1')).toBe(true);
+    expect(profit.listQuotes('supplier-1')).toEqual([]);
+    expect(profit.deleteQuote('quote-1')).toBe(false);
+  });
+
+  it('paginates and deletes profit scenarios', () => {
+    const profit = new ProfitRepository(handle.db);
+    const input = {
+      sellingPrice: 24,
+      quantity: 1,
+      costs: {
+        purchaseCost: 4.5,
+        productionCost: 0,
+        packagingCost: 0.5,
+        inboundShipping: 0,
+        outboundShipping: 3,
+        platformFees: 0.5,
+        paymentFees: 0.3,
+        advertisingCost: 1,
+        refundAllowance: 0.2,
+        taxCost: 0.4,
+        otherCosts: 0,
+        currency: 'USD' as const,
+      },
+      feeRule: {
+        platform: 'etsy',
+        market: 'US',
+        effectiveFrom: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    const result = {
+      revenue: 24,
+      totalVariableCost: 10.4,
+      grossProfit: 13.6,
+      netProfit: 13.6,
+      grossMargin: 0.5667,
+      netMargin: 0.5667,
+      breakEvenPrice: 10.4,
+    };
+    for (const [index, createdAt] of [
+      '2026-12-01T00:00:00.000Z',
+      '2026-12-02T00:00:00.000Z',
+      '2026-12-03T00:00:00.000Z',
+    ].entries()) {
+      profit.saveScenario({
+        id: `scenario-${index + 1}`,
+        name: `Scenario ${index + 1}`,
+        input,
+        result,
+        createdAt,
+      });
+    }
+
+    expect(profit.listScenarios(2, 1).map((scenario) => scenario.id)).toEqual([
+      'scenario-2',
+      'scenario-1',
+    ]);
+    expect(profit.deleteScenario('scenario-2')).toBe(true);
+    expect(profit.findScenario('scenario-2')).toBeUndefined();
+    expect(profit.deleteScenario('scenario-2')).toBe(false);
+  });
+
   it('preserves enabled state when platform metadata is upserted', () => {
     const platforms = new PlatformRepository(handle.db);
     platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });

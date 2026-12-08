@@ -318,6 +318,7 @@ describe('createIpcRouter', () => {
       platforms: {
         list: () => [platform],
         setEnabled,
+        update: () => ({ ...platform, displayName: 'Etsy US' }),
       },
     });
 
@@ -414,7 +415,10 @@ describe('createIpcRouter', () => {
       hasApiKey: false,
     }));
     const testProvider = vi.fn(async () => ({ ok: true, latencyMs: 3 }));
-    const router = trustedRouter({ ai: { listProviders, saveProvider, testProvider } });
+    const deleteProvider = vi.fn(async () => ({ deleted: true }));
+    const router = trustedRouter({
+      ai: { listProviders, saveProvider, deleteProvider, testProvider },
+    });
 
     await expect(router.invoke('ai.listProviders', FILE_EVENT, undefined)).resolves.toEqual([]);
     expect(listProviders).toHaveBeenCalledTimes(1);
@@ -434,6 +438,11 @@ describe('createIpcRouter', () => {
       router.invoke('ai.testProvider', FILE_EVENT, { providerId: 'p1' }),
     ).resolves.toEqual({ ok: true, latencyMs: 3 });
     expect(testProvider).toHaveBeenCalledWith({ providerId: 'p1' });
+
+    await expect(
+      router.invoke('ai.deleteProvider', FILE_EVENT, { providerId: 'p1' }),
+    ).resolves.toEqual({ deleted: true });
+    expect(deleteProvider).toHaveBeenCalledWith({ providerId: 'p1' });
   });
 
   it('wires the evidence, opportunity, market, profit and sourcing channels', async () => {
@@ -457,6 +466,8 @@ describe('createIpcRouter', () => {
         },
         profits: {
           saveScenario: (input) => ({ ...input, createdAt: '2026-12-08T00:00:00.000Z' }),
+          listScenarios: () => [],
+          deleteScenario: () => true,
         },
         createId: () => 'scenario-1',
       }),
@@ -466,6 +477,11 @@ describe('createIpcRouter', () => {
           listQuotes: () => [],
           listQuotesByProduct: () => [],
           listAllQuotes: () => [],
+          findSupplier: () => undefined,
+          upsertSupplier: (input) => input,
+          deleteSupplier: () => true,
+          upsertQuote: (input) => input,
+          deleteQuote: () => true,
         },
       }),
     });
@@ -489,6 +505,115 @@ describe('createIpcRouter', () => {
     expect(saved).toMatchObject({ id: 'scenario-1', result: PROFIT_RESULT });
   });
 
+  it('wires the workspace crud channels', async () => {
+    const task = {
+      id: 'task-1',
+      name: 'wall art',
+      status: 'pending' as const,
+      input: { goal: 'wall art', platforms: ['etsy'] },
+      platforms: ['etsy'],
+      progress: 0,
+      createdAt: '2026-12-07T00:00:00.000Z',
+    };
+    const researchService = {
+      create: vi.fn(),
+      list: vi.fn(() => [task]),
+      get: vi.fn(() => task),
+      update: vi.fn((_id: string, name: string) => ({ ...task, name })),
+      delete: vi.fn(() => true),
+      start: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      cancel: vi.fn(),
+      rerunStep: vi.fn(),
+    } as unknown as ResearchService;
+    const platform = { id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true };
+    const reportRecord = {
+      id: 'report-1',
+      taskId: 'task-1',
+      opportunityIds: [],
+      format: 'markdown' as const,
+      filePath: '/tmp/product-intelligence-reports/r.md',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      evidenceIds: [],
+    };
+    const deleteReport = vi.fn(() => true);
+    const openPath = vi.fn(async () => '');
+    const router = trustedRouter({
+      research: createResearchIpcHandlers(researchService),
+      platforms: {
+        list: () => [platform],
+        setEnabled: () => platform,
+        update: (_id, displayName) => ({ ...platform, displayName }),
+      },
+      profit: createProfitIpcHandlers({
+        profitEngine: {
+          calculateProfit: () => PROFIT_RESULT,
+          simulateProfit: () => ({ scenarios: [] }),
+        },
+        profits: {
+          saveScenario: (input) => ({ ...input, createdAt: '2026-12-08T00:00:00.000Z' }),
+          listScenarios: () => [],
+          deleteScenario: () => true,
+        },
+      }),
+      sourcing: createSourcingIpcHandlers({
+        profits: {
+          listSuppliers: () => [],
+          listQuotes: () => [],
+          listQuotesByProduct: () => [],
+          listAllQuotes: () => [],
+          findSupplier: () => undefined,
+          upsertSupplier: (input) => input,
+          deleteSupplier: () => true,
+          upsertQuote: (input) => input,
+          deleteQuote: () => true,
+        },
+        createId: () => 'supplier-1',
+      }),
+      reports: createReportsIpcHandlers({
+        research: {
+          findReport: () => reportRecord,
+          listReportRecords: () => [],
+          deleteReport,
+        },
+        appPaths: { reports: '/tmp/product-intelligence-reports' },
+        openPath,
+      }),
+    });
+
+    await expect(
+      router.invoke('research.update', FILE_EVENT, { id: 'task-1', name: 'Renamed' }),
+    ).resolves.toMatchObject({ id: 'task-1', name: 'Renamed' });
+    await expect(router.invoke('research.delete', FILE_EVENT, { id: 'task-1' })).resolves.toEqual({
+      deleted: true,
+    });
+    await expect(
+      router.invoke('platforms.update', FILE_EVENT, { id: 'etsy', displayName: 'Etsy US' }),
+    ).resolves.toEqual({ ...platform, displayName: 'Etsy US' });
+    await expect(router.invoke('profit.listScenarios', FILE_EVENT, {})).resolves.toEqual([]);
+    await expect(
+      router.invoke('profit.deleteScenario', FILE_EVENT, { id: 'scenario-1' }),
+    ).resolves.toEqual({ deleted: true });
+    await expect(
+      router.invoke('sourcing.saveSupplier', FILE_EVENT, {
+        name: 'Printful',
+        verificationStatus: 'unverified',
+      }),
+    ).resolves.toMatchObject({ id: 'supplier-1', name: 'Printful' });
+    await expect(
+      router.invoke('sourcing.deleteSupplier', FILE_EVENT, { id: 'supplier-1' }),
+    ).resolves.toEqual({ deleted: true });
+    await expect(
+      router.invoke('reports.delete', FILE_EVENT, { reportId: 'report-1' }),
+    ).resolves.toEqual({ deleted: true });
+    expect(deleteReport).toHaveBeenCalledWith('report-1');
+    await expect(
+      router.invoke('reports.open', FILE_EVENT, { reportId: 'report-1' }),
+    ).resolves.toEqual({ opened: true });
+    expect(openPath).toHaveBeenCalledWith('/tmp/product-intelligence-reports/r.md');
+  });
+
   it('keeps analysis channels NOT_IMPLEMENTED without services', async () => {
     const router = trustedRouter();
     const channels: Array<[IpcChannel, unknown]> = [
@@ -502,8 +627,28 @@ describe('createIpcRouter', () => {
       ['profit.calculate', PROFIT_INPUT],
       ['profit.simulate', { base: PROFIT_INPUT }],
       ['profit.saveScenario', { name: 'Base case', input: PROFIT_INPUT }],
+      ['profit.listScenarios', {}],
+      ['profit.deleteScenario', { id: 'scenario-1' }],
       ['sourcing.listSuppliers', {}],
       ['sourcing.getQuotes', {}],
+      ['sourcing.saveSupplier', { name: 'Printful', verificationStatus: 'unverified' }],
+      ['sourcing.deleteSupplier', { id: 's1' }],
+      [
+        'sourcing.saveQuote',
+        {
+          supplierId: 's1',
+          unitPrice: 3.5,
+          currency: 'USD',
+          minimumOrderQuantity: 100,
+        },
+      ],
+      ['sourcing.deleteQuote', { id: 'q1' }],
+      ['platforms.update', { id: 'etsy', displayName: 'Etsy US' }],
+      ['research.update', { id: 'task-1', name: 'Renamed' }],
+      ['research.delete', { id: 'task-1' }],
+      ['reports.delete', { reportId: 'report-1' }],
+      ['reports.open', { reportId: 'report-1' }],
+      ['ai.deleteProvider', { providerId: 'p1' }],
     ];
 
     for (const [channel, input] of channels) {
@@ -657,7 +802,11 @@ describe('registerIpcHandlers', () => {
 
   it('registers reports.export with validation and structured errors', async () => {
     const reports = createReportsIpcHandlers({
-      research: { findReport: () => undefined, listReportRecords: () => [] },
+      research: {
+        findReport: () => undefined,
+        listReportRecords: () => [],
+        deleteReport: () => false,
+      },
       appPaths: { reports: '/tmp/product-intelligence-reports' },
     });
 
@@ -679,7 +828,7 @@ describe('registerIpcHandlers', () => {
   it('registers reports.list and delegates filters through the router', async () => {
     const listReportRecords = vi.fn(() => []);
     const reports = createReportsIpcHandlers({
-      research: { findReport: () => undefined, listReportRecords },
+      research: { findReport: () => undefined, listReportRecords, deleteReport: () => false },
       appPaths: { reports: '/tmp/product-intelligence-reports' },
     });
 

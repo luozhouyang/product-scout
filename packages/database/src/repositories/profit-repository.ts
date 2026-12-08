@@ -96,6 +96,17 @@ export class ProfitRepository {
     return row ? toSupplier(row) : undefined;
   }
 
+  /**
+   * Deletes a supplier and every quote recorded for it in one transaction.
+   * Returns `false` (and writes nothing) when the supplier is absent.
+   */
+  deleteSupplier(id: string): boolean {
+    return this.db.transaction((tx) => {
+      tx.delete(supplierQuotes).where(eq(supplierQuotes.supplierId, id)).run();
+      return tx.delete(suppliers).where(eq(suppliers.id, id)).run().changes > 0;
+    });
+  }
+
   listSuppliers(): Supplier[] {
     return this.db
       .select()
@@ -149,6 +160,11 @@ export class ProfitRepository {
       .orderBy(desc(supplierQuotes.createdAt), asc(supplierQuotes.id))
       .all()
       .map(toQuote);
+  }
+
+  /** Deletes one quote; returns `false` when it did not exist. */
+  deleteQuote(id: string): boolean {
+    return this.db.delete(supplierQuotes).where(eq(supplierQuotes.id, id)).run().changes > 0;
   }
 
   /** Quotes recorded for one product, newest first. */
@@ -301,14 +317,20 @@ export class ProfitRepository {
     return row ? toScenario(row) : undefined;
   }
 
-  listScenarios(limit = 50): ProfitScenario[] {
+  listScenarios(limit = 50, offset = 0): ProfitScenario[] {
     return this.db
       .select()
       .from(profitScenarios)
-      .orderBy(desc(profitScenarios.createdAt))
+      .orderBy(desc(profitScenarios.createdAt), asc(profitScenarios.id))
       .limit(limit)
+      .offset(offset)
       .all()
       .map(toScenario);
+  }
+
+  /** Deletes one saved scenario; returns `false` when it did not exist. */
+  deleteScenario(id: string): boolean {
+    return this.db.delete(profitScenarios).where(eq(profitScenarios.id, id)).run().changes > 0;
   }
 }
 
