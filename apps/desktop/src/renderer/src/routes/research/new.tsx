@@ -14,6 +14,7 @@ import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { AgentChat } from '../../features/agent/agent-chat';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 
 /** Combines the typed goal with the platforms the user chose to focus on. */
 export function composeResearchPrompt(goal: string, platforms: readonly string[]): string {
@@ -34,6 +35,7 @@ interface Submission {
  * before any main-process state exists.
  */
 export function NewResearchPage() {
+  const t = useT();
   const [goal, setGoal] = useState('');
   const [selectedOverride, setSelectedOverride] = useState<ReadonlySet<string> | null>(null);
   const [submission, setSubmission] = useState<Submission | null>(null);
@@ -76,24 +78,18 @@ export function NewResearchPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title="New Research"
-        description="Describe a research goal, pick platforms and let the workspace build an evidence-backed plan."
-      />
+      <PageHeader title={t('research.new.title')} description={t('research.new.description')} />
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Research goal</CardTitle>
-          <CardDescription>
-            What opportunity should the agent investigate? It plans, searches and cites evidence as
-            it works.
-          </CardDescription>
+          <CardTitle>{t('research.new.goal.title')}</CardTitle>
+          <CardDescription>{t('research.new.goal.description')}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="flex flex-col gap-4" onSubmit={submit}>
             <Textarea
-              aria-label="Research goal"
-              placeholder="e.g. Find under-served wall-art niches on Etsy with light competition…"
+              aria-label={t('research.new.goal.label')}
+              placeholder={t('research.new.goal.placeholder')}
               value={goal}
               onChange={(event) => {
                 setGoal(event.target.value);
@@ -102,18 +98,24 @@ export function NewResearchPage() {
 
             <div className="flex flex-col gap-2">
               <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                Platforms
+                {t('research.new.platforms.label')}
               </p>
               {platformsQuery.isLoading ? (
-                <p className="text-sm text-muted-foreground">Loading platforms…</p>
+                <p className="text-sm text-muted-foreground">
+                  {t('research.new.platforms.loading')}
+                </p>
               ) : platforms.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {platformsQuery.error === null
-                    ? 'No platforms are configured yet; the agent will research with its defaults.'
-                    : 'Platforms are unavailable right now; the agent will research with its defaults.'}
+                    ? t('research.new.platforms.empty')
+                    : t('research.new.platforms.unavailable')}
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Platforms">
+                <div
+                  className="flex flex-wrap gap-2"
+                  role="group"
+                  aria-label={t('research.new.platforms.aria')}
+                >
                   {platforms.map((platform) => {
                     const isSelected = selected.has(platform.id);
                     return (
@@ -137,7 +139,7 @@ export function NewResearchPage() {
 
             <div className="flex justify-end">
               <Button type="submit" disabled={goal.trim() === ''}>
-                Start research
+                {t('research.new.submit')}
               </Button>
             </div>
           </form>

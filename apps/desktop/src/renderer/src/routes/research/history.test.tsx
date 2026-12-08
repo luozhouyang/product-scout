@@ -1,15 +1,24 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AgentMessage, AgentSession } from '@product-intelligence/contracts';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentUIMessage } from '../../features/agent/types';
+import { I18nProvider } from '../../i18n';
 import { ResearchHistoryPage, toAgentUiMessages } from './history';
 
-const { useIpcQueryMock } = vi.hoisted(() => ({ useIpcQueryMock: vi.fn() }));
+const { useIpcQueryMock, invokeIpcMock } = vi.hoisted(() => ({
+  useIpcQueryMock: vi.fn(),
+  invokeIpcMock: vi.fn(),
+}));
 
 vi.mock('../../hooks/use-ipc-query', () => ({
   useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
+}));
+
+vi.mock('../../lib/ipc', () => ({
+  invokeIpc: (...args: unknown[]) => invokeIpcMock(...args),
 }));
 
 vi.mock('../../features/agent/agent-chat', () => ({
@@ -69,13 +78,32 @@ interface QueryResult {
   error?: unknown;
 }
 
-function mockQueries({ list, detail }: { list: QueryResult; detail: QueryResult }): void {
+function mockQueries({ list, detail }: { list: QueryResult; detail: QueryResult }): {
+  listRefetch: ReturnType<typeof vi.fn>;
+} {
+  const listRefetch = vi.fn().mockResolvedValue(undefined);
+  const detailRefetch = vi.fn().mockResolvedValue(undefined);
   useIpcQueryMock.mockImplementation((channel: string) => {
     if (channel === 'agent.listSessions') {
-      return { data: list.data, isLoading: list.isLoading ?? false, error: list.error ?? null };
+      return {
+        data: list.data,
+        isLoading: list.isLoading ?? false,
+        error: list.error ?? null,
+        refetch: listRefetch,
+      };
     }
-    return { data: detail.data, isLoading: detail.isLoading ?? false, error: detail.error ?? null };
+    return {
+      data: detail.data,
+      isLoading: detail.isLoading ?? false,
+      error: detail.error ?? null,
+      refetch: detailRefetch,
+    };
   });
+  return { listRefetch };
+}
+
+function renderEn(ui: ReactElement): ReturnType<typeof render> {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
 }
 
 describe('toAgentUiMessages', () => {
@@ -99,23 +127,28 @@ describe('toAgentUiMessages', () => {
 describe('ResearchHistoryPage', () => {
   beforeEach(() => {
     useIpcQueryMock.mockReset();
+    invokeIpcMock.mockReset();
   });
 
   it('shows a loading state while sessions load', () => {
     mockQueries({ list: { isLoading: true }, detail: {} });
 
-    render(<ResearchHistoryPage />);
+    renderEn(<ResearchHistoryPage />);
 
     expect(screen.getByText('Loading research sessions…')).toBeInTheDocument();
   });
 
   it('shows honest empty and error states', () => {
     mockQueries({ list: { data: [] }, detail: {} });
-    const { rerender } = render(<ResearchHistoryPage />);
+    const { rerender } = renderEn(<ResearchHistoryPage />);
     expect(screen.getByText('No research sessions yet')).toBeInTheDocument();
 
     mockQueries({ list: { error: new Error('Service offline') }, detail: {} });
-    rerender(<ResearchHistoryPage />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ResearchHistoryPage />
+      </I18nProvider>,
+    );
     expect(screen.getByText('Sessions unavailable')).toBeInTheDocument();
     expect(screen.getByText('Service offline')).toBeInTheDocument();
   });
@@ -127,11 +160,11 @@ describe('ResearchHistoryPage', () => {
       detail: { data: { session: SESSION, messages: MESSAGES } },
     });
 
-    render(<ResearchHistoryPage />);
+    renderEn(<ResearchHistoryPage />);
 
     expect(screen.getByText('Find low-competition niches')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Find low-competition niches/ }));
+    await user.click(screen.getByRole('button', { name: /^Find low-competition niches/ }));
 
     await waitFor(() => {
       expect(useIpcQueryMock).toHaveBeenCalledWith(
@@ -154,10 +187,129 @@ describe('ResearchHistoryPage', () => {
       detail: { error: new Error('Session vanished') },
     });
 
-    render(<ResearchHistoryPage />);
-    await user.click(screen.getByRole('button', { name: /Find low-competition niches/ }));
+    renderEn(<ResearchHistoryPage />);
+    await user.click(screen.getByRole('button', { name: /^Find low-competition niches/ }));
 
     expect(await screen.findByText('Conversation unavailable')).toBeInTheDocument();
     expect(screen.getByText('Session vanished')).toBeInTheDocument();
+  });
+
+  it('renames a session through IPC and refetches the list', async () => {
+    const user = userEvent.setup();
+    const { listRefetch } = mockQueries({ list: { data: [SESSION] }, detail: {} });
+    invokeIpcMock.mockResolvedValue({ ...SESSION, name: 'Renamed session' });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Rename Find low-competition niches' }));
+
+    const input = screen.getByRole('textbox', { name: 'Session name' });
+    await user.clear(input);
+    await user.type(input, 'Renamed session');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(invokeIpcMock).toHaveBeenCalledWith('research.update', {
+        id: 's1',
+        name: 'Renamed session',
+      }),
+    );
+    expect(listRefetch).toHaveBeenCalled();
+    expect(await screen.findByText('Research session renamed.')).toBeInTheDocument();
+    expect(screen.getByText('Renamed session')).toBeInTheDocument();
+  });
+
+  it('confirms before deleting, clears the selected session and refetches', async () => {
+    const user = userEvent.setup();
+    const { listRefetch } = mockQueries({
+      list: { data: [SESSION] },
+      detail: { data: { session: SESSION, messages: MESSAGES } },
+    });
+    invokeIpcMock.mockResolvedValue({ deleted: true });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: /^Find low-competition niches/ }));
+    expect(await screen.findByTestId('agent-chat')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Delete Find low-competition niches' }));
+    expect(
+      screen.getByText(
+        'This permanently deletes “Find low-competition niches” and its conversation. This cannot be undone.',
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    await waitFor(() =>
+      expect(invokeIpcMock).toHaveBeenCalledWith('research.delete', { id: 's1' }),
+    );
+    expect(listRefetch).toHaveBeenCalled();
+    expect(await screen.findByText('Select a session')).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-chat')).not.toBeInTheDocument();
+  });
+
+  it('shows the IPC error code and message instead of claiming success', async () => {
+    const user = userEvent.setup();
+    mockQueries({ list: { data: [SESSION] }, detail: {} });
+    invokeIpcMock.mockRejectedValue({
+      code: 'DATABASE_ERROR',
+      message: 'Unable to update the research session',
+    });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Find low-competition niches' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(await screen.findByText('DATABASE_ERROR')).toBeInTheDocument();
+    expect(screen.getByText('Unable to update the research session')).toBeInTheDocument();
+    expect(screen.queryByText('Research session deleted.')).not.toBeInTheDocument();
+  });
+
+  it('does not delete until the confirmation is accepted', async () => {
+    const user = userEvent.setup();
+    mockQueries({ list: { data: [SESSION] }, detail: {} });
+
+    renderEn(<ResearchHistoryPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Find low-competition niches' }));
+
+    expect(
+      screen.getByText(
+        'This permanently deletes “Find low-competition niches” and its conversation. This cannot be undone.',
+      ),
+    ).toBeInTheDocument();
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(
+      screen.queryByText(
+        'This permanently deletes “Find low-competition niches” and its conversation. This cannot be undone.',
+      ),
+    ).not.toBeInTheDocument();
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it('renders Chinese copy by default and English when requested', () => {
+    mockQueries({ list: { data: [] }, detail: {} });
+    const { unmount } = render(
+      <I18nProvider initialLocale="zh-CN">
+        <ResearchHistoryPage />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '研究历史' })).toBeInTheDocument();
+    expect(screen.getByText('会话')).toBeInTheDocument();
+    expect(screen.getByText('暂无研究会话')).toBeInTheDocument();
+
+    unmount();
+    mockQueries({ list: { data: [] }, detail: {} });
+    renderEn(<ResearchHistoryPage />);
+
+    expect(screen.getByRole('heading', { name: 'Research History' })).toBeInTheDocument();
+    expect(screen.getByText('Sessions')).toBeInTheDocument();
+    expect(screen.getByText('No research sessions yet')).toBeInTheDocument();
   });
 });

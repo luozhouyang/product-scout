@@ -1,4 +1,9 @@
 import type { ResearchTask } from '@product-intelligence/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import { Button } from '@product-intelligence/ui/components/button';
+import { Input } from '@product-intelligence/ui/components/input';
+import { CircleAlert } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 
 import { useIpcQuery } from '../../hooks/use-ipc-query';
 import { EmptyState } from '../../components/empty-state';
@@ -8,6 +13,8 @@ import { TaskDiagnostics, type TaskDiagnosticsData } from '../../components/task
 import { AgentChat } from '../../features/agent/agent-chat';
 import { toAgentUiMessages } from '../../features/agent/session-messages';
 import { TaskMonitor, type TaskMonitorTask } from '../../features/research/task-monitor';
+import { useT } from '../../i18n';
+import { invokeIpc } from '../../lib/ipc';
 
 /**
  * Reads an explicit task id from the hash query, e.g.
@@ -33,6 +40,22 @@ function errorCodeOf(error: unknown): string | undefined {
   return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
+interface ActionError {
+  code?: string;
+  message: string;
+}
+
+function toActionError(error: unknown, fallback: string): ActionError {
+  const record =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown; message?: unknown })
+      : undefined;
+  const code = typeof record?.code === 'string' && record.code.length > 0 ? record.code : undefined;
+  const message =
+    typeof record?.message === 'string' && record.message.length > 0 ? record.message : fallback;
+  return { ...(code === undefined ? {} : { code }), message };
+}
+
 function taskDurationMs(task: {
   startedAt?: string | undefined;
   completedAt?: string | undefined;
@@ -56,6 +79,9 @@ function taskDurationMs(task: {
  * progress. If the service is unavailable the route says so honestly.
  */
 export function RunningResearchPage() {
+  const t = useT();
+  const [taskNameOverride, setTaskNameOverride] = useState<string | undefined>(undefined);
+  const [taskDeleted, setTaskDeleted] = useState(false);
   const hash = window.location.hash;
   const sessionId = readResearchSessionId(hash);
   const explicitId = readResearchTaskId(hash);
@@ -86,6 +112,19 @@ export function RunningResearchPage() {
     { enabled: sessionId !== undefined, retry: false },
   );
 
+  const taskActions = (task: ResearchTask) => (
+    <ResearchTaskActions
+      task={task}
+      refetch={detailQuery.refetch}
+      onRenamed={(name) => {
+        setTaskNameOverride(name);
+      }}
+      onDeleted={() => {
+        setTaskDeleted(true);
+      }}
+    />
+  );
+
   if (sessionId !== undefined) {
     const detailErrorCode = errorCodeOf(detailQuery.error);
     // `useChat` resumes an in-flight run as soon as `AgentChat` mounts. On a
@@ -97,13 +136,13 @@ export function RunningResearchPage() {
       return (
         <PageShell>
           <PageHeader
-            title="Research session"
-            description="Follow the agent's plan, tool calls and findings as they stream in."
-            eyebrow="Running session"
+            title={t('research.running.session.title')}
+            description={t('research.running.session.description')}
+            eyebrow={t('research.running.session.eyebrow')}
           />
           <EmptyState
-            title="Loading conversation…"
-            description="The persisted conversation is loading before the chat resumes."
+            title={t('research.running.session.loading.title')}
+            description={t('research.running.session.loading.description')}
           />
         </PageShell>
       );
@@ -116,14 +155,14 @@ export function RunningResearchPage() {
     return (
       <PageShell>
         <PageHeader
-          title="Research session"
-          description="Follow the agent's plan, tool calls and findings as they stream in."
-          eyebrow="Running session"
+          title={t('research.running.session.title')}
+          description={t('research.running.session.description')}
+          eyebrow={t('research.running.session.eyebrow')}
         />
         {historyUnavailable ? (
           <EmptyState
-            title="Conversation history unavailable"
-            description="The chat can still resume an active run, but earlier messages could not be loaded."
+            title={t('research.running.session.historyUnavailable.title')}
+            description={t('research.running.session.historyUnavailable.description')}
           />
         ) : null}
         <AgentChat
@@ -133,19 +172,25 @@ export function RunningResearchPage() {
             ? {}
             : { initialMessages: toAgentUiMessages(sessionQuery.data.messages) })}
         />
-        {explicitId === undefined ? null : detailQuery.isLoading ? (
-          <EmptyState title="Loading task diagnostics…" />
+        {explicitId === undefined ? null : taskDeleted ? (
+          <EmptyState
+            title={t('research.running.delete.success.title')}
+            description={t('research.running.delete.success.description')}
+          />
+        ) : detailQuery.isLoading ? (
+          <EmptyState title={t('research.running.diagnostics.loading')} />
         ) : detailQuery.error !== null || detailQuery.data === undefined ? (
           <EmptyState
-            title="Task diagnostics unavailable"
+            title={t('research.running.diagnostics.unavailable.title')}
             description={
               detailErrorCode === undefined
-                ? 'The desktop service did not return this research task.'
-                : `The desktop service returned ${detailErrorCode}.`
+                ? t('research.running.diagnostics.unavailable.fallback')
+                : t('research.running.errorWithCode', { code: detailErrorCode })
             }
           />
         ) : (
           <div className="flex flex-col gap-4">
+            {taskActions(detailQuery.data)}
             <TaskDiagnostics task={diagnosticsFor(detailQuery.data)} />
             <TaskMonitor task={monitorFor(detailQuery.data)} />
           </div>
@@ -159,17 +204,21 @@ export function RunningResearchPage() {
     return (
       <PageShell>
         <PageHeader
-          title="Running Tasks"
-          description="Follow live research steps, data sources and per-step progress."
+          title={t('research.running.title')}
+          description={t('research.running.description')}
         />
         <EmptyState
-          title={listQuery.isLoading ? 'Loading research tasks…' : 'No research task selected'}
+          title={
+            listQuery.isLoading
+              ? t('research.running.loadingTasks.title')
+              : t('research.running.empty.title')
+          }
           description={
             listQuery.isLoading
-              ? 'The task list is loading from the desktop service.'
+              ? t('research.running.loadingTasks.description')
               : listErrorCode === undefined
-                ? 'Start a research task or open this page with ?taskId=… to inspect its diagnostics.'
-                : `Task details are unavailable (${listErrorCode}).`
+                ? t('research.running.empty.description')
+                : t('research.running.listErrorWithCode', { code: listErrorCode })
           }
         />
       </PageShell>
@@ -180,10 +229,10 @@ export function RunningResearchPage() {
     return (
       <PageShell>
         <PageHeader
-          title="Running Tasks"
-          description="Follow live research steps, data sources and per-step progress."
+          title={t('research.running.title')}
+          description={t('research.running.description')}
         />
-        <EmptyState title="Loading task details…" />
+        <EmptyState title={t('research.running.loadingDetails')} />
       </PageShell>
     );
   }
@@ -193,15 +242,15 @@ export function RunningResearchPage() {
     return (
       <PageShell>
         <PageHeader
-          title="Running Tasks"
-          description="Follow live research steps, data sources and per-step progress."
+          title={t('research.running.title')}
+          description={t('research.running.description')}
         />
         <EmptyState
-          title="Task details unavailable"
+          title={t('research.running.detailsUnavailable.title')}
           description={
             errorCode === undefined
-              ? 'The desktop service did not return this research task.'
-              : `The desktop service returned ${errorCode}.`
+              ? t('research.running.detailsUnavailable.fallback')
+              : t('research.running.errorWithCode', { code: errorCode })
           }
         />
       </PageShell>
@@ -209,18 +258,231 @@ export function RunningResearchPage() {
   }
 
   const task = detailQuery.data;
+  if (taskDeleted) {
+    return (
+      <PageShell>
+        <PageHeader
+          title={t('research.running.title')}
+          description={t('research.running.description')}
+        />
+        <EmptyState
+          title={t('research.running.delete.success.title')}
+          description={t('research.running.delete.success.description')}
+        />
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell>
       <PageHeader
-        title={task.name}
-        description={`Live diagnostics for ${task.input.goal}`}
-        eyebrow="Running task"
+        title={taskNameOverride ?? task.name}
+        description={t('research.running.task.description', { goal: task.input.goal })}
+        eyebrow={t('research.running.eyebrow')}
       />
       <div className="flex flex-col gap-4">
+        {explicitId === undefined ? null : taskActions(task)}
         <TaskDiagnostics task={diagnosticsFor(task)} />
         {explicitId === undefined ? null : <TaskMonitor task={monitorFor(task)} />}
       </div>
     </PageShell>
+  );
+}
+
+interface ResearchTaskActionsProps {
+  task: ResearchTask;
+  refetch: () => Promise<unknown>;
+  onRenamed: (name: string) => void;
+  onDeleted: () => void;
+}
+
+/**
+ * Rename/delete controls for an explicitly opened task. They call the same
+ * `research.update` / `research.delete` channels as the history list and only
+ * report success once the desktop service confirms it.
+ */
+function ResearchTaskActions({ task, refetch, onRenamed, onDeleted }: ResearchTaskActionsProps) {
+  const t = useT();
+  const [mode, setMode] = useState<'idle' | 'renaming' | 'confirmingDelete'>('idle');
+  const [draftName, setDraftName] = useState(task.name);
+  const [pending, setPending] = useState<'rename' | 'delete' | null>(null);
+  const [actionError, setActionError] = useState<ActionError | undefined>(undefined);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+
+  const beginRename = (): void => {
+    setMode('renaming');
+    setDraftName(task.name);
+    setActionError(undefined);
+    setNotice(undefined);
+  };
+
+  const submitRename = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const name = draftName.trim();
+    if (name === '') {
+      return;
+    }
+
+    setPending('rename');
+    setActionError(undefined);
+    setNotice(undefined);
+    void (async () => {
+      try {
+        await invokeIpc('research.update', { id: task.id, name });
+        onRenamed(name);
+        setMode('idle');
+        setNotice('research.running.rename.success');
+        await refetch();
+      } catch (caught) {
+        setActionError(toActionError(caught, t('research.running.actionError.fallback')));
+      } finally {
+        setPending(null);
+      }
+    })();
+  };
+
+  const confirmDelete = (): void => {
+    setPending('delete');
+    setActionError(undefined);
+    setNotice(undefined);
+    void (async () => {
+      try {
+        await invokeIpc('research.delete', { id: task.id });
+        onDeleted();
+        await refetch();
+      } catch (caught) {
+        setActionError(toActionError(caught, t('research.running.actionError.fallback')));
+      } finally {
+        setPending(null);
+      }
+    })();
+  };
+
+  return (
+    <section className="flex flex-col gap-2" aria-label={t('research.running.actions.aria')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={t('research.running.rename.aria', { name: task.name })}
+          disabled={pending !== null}
+          onClick={beginRename}
+        >
+          {t('research.action.rename')}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={t('research.running.delete.aria', { name: task.name })}
+          disabled={pending !== null}
+          onClick={() => {
+            setMode('confirmingDelete');
+            setActionError(undefined);
+            setNotice(undefined);
+          }}
+        >
+          {t('research.action.delete')}
+        </Button>
+      </div>
+
+      {mode === 'renaming' ? (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            submitRename(event);
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label={t('research.running.rename.inputLabel')}
+              value={draftName}
+              disabled={pending === 'rename'}
+              onChange={(event) => {
+                setDraftName(event.target.value);
+              }}
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={pending === 'rename' || draftName.trim() === ''}
+          >
+            {pending === 'rename' ? t('research.action.saving') : t('research.action.save')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setMode('idle');
+            }}
+          >
+            {t('research.action.cancel')}
+          </Button>
+        </form>
+      ) : null}
+
+      {mode === 'confirmingDelete' ? (
+        <div
+          role="alertdialog"
+          aria-label={t('research.running.delete.confirmTitle')}
+          className="flex flex-col gap-2 rounded-lg border border-destructive/40 p-3"
+        >
+          <p className="text-sm font-medium text-destructive">
+            {t('research.running.delete.confirmTitle')}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {t('research.running.delete.confirmDescription', { name: task.name })}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={pending === 'delete'}
+              onClick={confirmDelete}
+            >
+              {pending === 'delete'
+                ? t('research.action.deleting')
+                : t('research.action.confirmDelete')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setMode('idle');
+              }}
+            >
+              {t('research.action.cancel')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {actionError === undefined ? null : (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertTitle>
+            {actionError.code ??
+              t(
+                mode === 'confirmingDelete' || pending === 'delete'
+                  ? 'research.running.actionError.deleteTitle'
+                  : 'research.running.actionError.renameTitle',
+              )}
+          </AlertTitle>
+          <AlertDescription>{actionError.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {notice === undefined ? null : (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t(notice)}
+        </p>
+      )}
+    </section>
   );
 }
 
