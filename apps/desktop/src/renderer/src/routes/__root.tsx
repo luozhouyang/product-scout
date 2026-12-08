@@ -10,9 +10,12 @@ import { Moon, Monitor, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 
 import { AppSidebar, findNavItem } from '../components/app-sidebar';
+import { LanguageToggle } from '../components/language-toggle';
+import { useT } from '../i18n';
 import { applyTheme, cycleTheme, resolveTheme, useTheme } from '../stores/ui-store';
 
 function ThemeToggle() {
+  const t = useT();
   const theme = useTheme();
   const resolved = resolveTheme(theme);
   const next = resolved === 'dark' ? 'light' : 'dark';
@@ -22,8 +25,11 @@ function ThemeToggle() {
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={`Switch to ${next} theme`}
-      title={`Theme: ${theme} (click for ${next})`}
+      aria-label={t(next === 'dark' ? 'common.theme.switchToDark' : 'common.theme.switchToLight')}
+      title={t('common.theme.tooltip', {
+        theme: t(`common.theme.${theme}`),
+        next: t(`common.theme.${next}`),
+      })}
       onClick={cycleTheme}
     >
       <Icon aria-hidden="true" />
@@ -42,6 +48,7 @@ interface RootLayoutProps {
  * setting; the `.dark` class is toggled on `<html>`.
  */
 export function RootLayout({ path, children }: RootLayoutProps) {
+  const t = useT();
   const theme = useTheme();
   const current = findNavItem(path);
 
@@ -69,12 +76,13 @@ export function RootLayout({ path, children }: RootLayoutProps) {
         <AppSidebar path={path} />
         <SidebarInset>
           <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
-            <SidebarTrigger aria-label="Toggle sidebar" />
+            <SidebarTrigger aria-label={t('common.sidebar.toggle')} />
             <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
             <span className="truncate text-sm font-medium text-foreground">
-              {current?.title ?? 'Product Intelligence'}
+              {current === undefined ? t('common.app.title') : t(current.title)}
             </span>
             <div className="ml-auto flex items-center gap-1">
+              <LanguageToggle />
               <ThemeToggle />
             </div>
           </header>

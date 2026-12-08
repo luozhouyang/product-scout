@@ -2,8 +2,10 @@ import { cn } from '@product-intelligence/ui/lib/utils';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { useT } from '../i18n';
+
 interface EmptyStateProps {
-  title: string;
+  title?: string;
   description?: string;
   icon?: LucideIcon;
   action?: ReactNode;
@@ -15,6 +17,7 @@ interface EmptyStateProps {
  * metrics: an empty section stays visibly empty until IPC supplies real data.
  */
 export function EmptyState({ title, description, icon: Icon, action, className }: EmptyStateProps) {
+  const t = useT();
   return (
     <div
       className={cn(
@@ -25,7 +28,9 @@ export function EmptyState({ title, description, icon: Icon, action, className }
       {Icon === undefined ? null : (
         <Icon aria-hidden="true" className="size-6 text-muted-foreground" />
       )}
-      <h2 className="text-sm font-medium text-foreground">{title}</h2>
+      <h2 className="text-sm font-medium text-foreground">
+        {title ?? t('common.emptyState.title')}
+      </h2>
       {description === undefined ? null : (
         <p className="max-w-sm text-sm leading-6 text-muted-foreground">{description}</p>
       )}

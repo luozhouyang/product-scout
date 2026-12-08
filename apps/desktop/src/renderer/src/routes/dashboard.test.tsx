@@ -41,6 +41,7 @@ const emptySummary = {
 describe('DashboardPage', () => {
   beforeEach(() => {
     useIpcQueryMock.mockReset();
+    window.localStorage.clear();
   });
 
   it('queries the dashboard summary through the IPC contract', () => {
@@ -53,16 +54,14 @@ describe('DashboardPage', () => {
     mockSummary(emptySummary);
     render(<DashboardPage />);
 
-    expect(screen.getByText('No recent research')).toBeInTheDocument();
-    expect(screen.getByText('No opportunities yet')).toBeInTheDocument();
-    expect(screen.getByText('No growing niches yet')).toBeInTheDocument();
-    expect(screen.getByText('No competition changes yet')).toBeInTheDocument();
-    expect(screen.getByText('No profitable opportunities yet')).toBeInTheDocument();
-    expect(screen.getByText('Collector disconnected')).toBeInTheDocument();
+    expect(screen.getByText('暂无研究记录')).toBeInTheDocument();
+    expect(screen.getByText('暂无机会')).toBeInTheDocument();
+    expect(screen.getByText('暂无增长中的细分市场')).toBeInTheDocument();
+    expect(screen.getByText('暂无竞争变化')).toBeInTheDocument();
+    expect(screen.getByText('暂无高利润机会')).toBeInTheDocument();
+    expect(screen.getByText('采集器未连接')).toBeInTheDocument();
     expect(screen.queryByText('0')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Recent research tasks' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: '最近的研究任务' })).toBeInTheDocument();
   });
 
   it('never renders non-zero IPC counts as inferred metrics', () => {
@@ -81,16 +80,16 @@ describe('DashboardPage', () => {
     mockSummary(withoutNewOpportunities);
     render(<DashboardPage />);
 
-    expect(screen.getByText('Top opportunities')).toBeInTheDocument();
-    expect(screen.queryByText('Newly discovered opportunities')).not.toBeInTheDocument();
+    expect(screen.getByText('热门机会')).toBeInTheDocument();
+    expect(screen.queryByText('新发现的机会')).not.toBeInTheDocument();
   });
 
   it('shows a loading state without rendering counts', () => {
     mockSummary(undefined, { isLoading: true });
     render(<DashboardPage />);
 
-    expect(screen.getByText('Loading dashboard…')).toBeInTheDocument();
-    expect(screen.queryByText('No recent research')).not.toBeInTheDocument();
+    expect(screen.getByText('正在加载仪表盘…')).toBeInTheDocument();
+    expect(screen.queryByText('暂无研究记录')).not.toBeInTheDocument();
   });
 
   it('renders an honest unavailable state when aggregation is not implemented', () => {
@@ -99,12 +98,12 @@ describe('DashboardPage', () => {
     });
     render(<DashboardPage />);
 
-    expect(screen.getByText('Dashboard unavailable')).toBeInTheDocument();
+    expect(screen.getByText('仪表盘不可用')).toBeInTheDocument();
     expect(
       screen.getByText('Dashboard aggregation is not available yet.', { exact: false }),
     ).toBeInTheDocument();
-    expect(screen.getByText('No recent research')).toBeInTheDocument();
-    expect(screen.getByText('Collector status unavailable')).toBeInTheDocument();
+    expect(screen.getByText('暂无研究记录')).toBeInTheDocument();
+    expect(screen.getByText('采集器状态不可用')).toBeInTheDocument();
   });
 
   it('renders the generic error branch for non-NOT_IMPLEMENTED failures', () => {
@@ -113,7 +112,7 @@ describe('DashboardPage', () => {
     });
     render(<DashboardPage />);
 
-    expect(screen.getByText('Could not load dashboard')).toBeInTheDocument();
+    expect(screen.getByText('无法加载仪表盘')).toBeInTheDocument();
     expect(screen.getByText('Capture pipeline exploded.')).toBeInTheDocument();
   });
 
@@ -125,7 +124,7 @@ describe('DashboardPage', () => {
     });
     render(<DashboardPage />);
 
-    expect(screen.getByText('Dashboard data is not available yet')).toBeInTheDocument();
-    expect(screen.getByText('No recent research')).toBeInTheDocument();
+    expect(screen.getByText('仪表盘数据尚不可用')).toBeInTheDocument();
+    expect(screen.getByText('暂无研究记录')).toBeInTheDocument();
   });
 });

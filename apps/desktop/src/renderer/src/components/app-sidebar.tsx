@@ -32,7 +32,10 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import { useT } from '../i18n';
+
 export interface NavItem {
+  /** Message key; callers resolve it with `t(title)` for the active locale. */
   title: string;
   to: string;
   icon: LucideIcon;
@@ -44,7 +47,7 @@ export interface NavSection {
 }
 
 export const DASHBOARD_NAV_ITEM: NavItem = {
-  title: 'Dashboard',
+  title: 'common.nav.dashboard',
   to: '/dashboard',
   icon: LayoutDashboard,
 };
@@ -52,47 +55,47 @@ export const DASHBOARD_NAV_ITEM: NavItem = {
 /** Primary navigation, matching spec §15.1 exactly. */
 export const NAV_SECTIONS: readonly NavSection[] = [
   {
-    label: 'Product Discovery',
+    label: 'common.nav.sections.discovery',
     items: [
-      { title: 'Trending Products', to: '/discovery/trending', icon: TrendingUp },
-      { title: 'Emerging Niches', to: '/discovery/niches', icon: Compass },
-      { title: 'Opportunity Explorer', to: '/discovery/opportunities', icon: PackageSearch },
+      { title: 'common.nav.trending', to: '/discovery/trending', icon: TrendingUp },
+      { title: 'common.nav.niches', to: '/discovery/niches', icon: Compass },
+      { title: 'common.nav.opportunities', to: '/discovery/opportunities', icon: PackageSearch },
     ],
   },
   {
-    label: 'Research Workspace',
+    label: 'common.nav.sections.research',
     items: [
-      { title: 'New Research', to: '/research/new', icon: FlaskConical },
-      { title: 'Running Tasks', to: '/research/running', icon: ListChecks },
-      { title: 'Research History', to: '/research/history', icon: FileBarChart },
+      { title: 'common.nav.researchNew', to: '/research/new', icon: FlaskConical },
+      { title: 'common.nav.researchRunning', to: '/research/running', icon: ListChecks },
+      { title: 'common.nav.researchHistory', to: '/research/history', icon: FileBarChart },
     ],
   },
   {
-    label: 'Market Intelligence',
+    label: 'common.nav.sections.market',
     items: [
-      { title: 'Market Overview', to: '/market/overview', icon: Compass },
-      { title: 'Customer Analysis', to: '/market/customer', icon: Users },
-      { title: 'Competition Analysis', to: '/market/competition', icon: Swords },
-      { title: 'Trend Analysis', to: '/market/trend', icon: LineChart },
+      { title: 'common.nav.marketOverview', to: '/market/overview', icon: Compass },
+      { title: 'common.nav.marketCustomer', to: '/market/customer', icon: Users },
+      { title: 'common.nav.marketCompetition', to: '/market/competition', icon: Swords },
+      { title: 'common.nav.marketTrend', to: '/market/trend', icon: LineChart },
     ],
   },
   {
-    label: 'Workspace',
+    label: 'common.nav.sections.workspace',
     items: [
-      { title: 'Profit Calculator', to: '/profit', icon: Calculator },
-      { title: 'Sourcing', to: '/sourcing', icon: PackageSearch },
-      { title: 'Reports', to: '/reports', icon: FileBarChart },
+      { title: 'common.nav.profit', to: '/profit', icon: Calculator },
+      { title: 'common.nav.sourcing', to: '/sourcing', icon: PackageSearch },
+      { title: 'common.nav.reports', to: '/reports', icon: FileBarChart },
     ],
   },
   {
-    label: 'Settings',
+    label: 'common.nav.sections.settings',
     items: [
-      { title: 'Platforms', to: '/settings/platforms', icon: Settings2 },
-      { title: 'Data Sources', to: '/settings/data-sources', icon: Database },
-      { title: 'Browser Extension', to: '/settings/extension', icon: Plug },
-      { title: 'AI Providers', to: '/settings/ai-providers', icon: Brain },
-      { title: 'Skills', to: '/settings/skills', icon: Sparkles },
-      { title: 'Database', to: '/settings/database', icon: Database },
+      { title: 'common.nav.platforms', to: '/settings/platforms', icon: Settings2 },
+      { title: 'common.nav.dataSources', to: '/settings/data-sources', icon: Database },
+      { title: 'common.nav.extension', to: '/settings/extension', icon: Plug },
+      { title: 'common.nav.aiProviders', to: '/settings/ai-providers', icon: Brain },
+      { title: 'common.nav.skills', to: '/settings/skills', icon: Sparkles },
+      { title: 'common.nav.database', to: '/settings/database', icon: Database },
     ],
   },
 ];
@@ -117,16 +120,18 @@ interface NavMenuProps {
 }
 
 function NavMenu({ items, path }: NavMenuProps) {
+  const t = useT();
   return (
     <SidebarMenu>
       {items.map((item) => {
         const Icon = item.icon;
         const isActive = isNavItemActive(item, path);
+        const title = t(item.title);
         return (
           <SidebarMenuItem key={item.to}>
             <SidebarMenuButton
               isActive={isActive}
-              tooltip={item.title}
+              tooltip={title}
               render={
                 <a
                   href={`#${item.to}`}
@@ -136,7 +141,7 @@ function NavMenu({ items, path }: NavMenuProps) {
               }
             >
               <Icon aria-hidden="true" />
-              <span>{item.title}</span>
+              <span>{title}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         );
@@ -150,6 +155,7 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ path }: AppSidebarProps) {
+  const t = useT();
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -159,14 +165,16 @@ export function AppSidebar({ path }: AppSidebarProps) {
           </div>
           <div className="flex min-w-0 flex-col group-data-[collapsible=icon]:hidden">
             <span className="truncate text-sm font-semibold leading-tight">
-              Product Intelligence
+              {t('common.app.title')}
             </span>
-            <span className="truncate text-xs text-muted-foreground">Opportunity research</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {t('common.app.tagline')}
+            </span>
           </div>
         </div>
       </SidebarHeader>
       <SidebarSeparator />
-      <SidebarContent role="navigation" aria-label="Primary">
+      <SidebarContent role="navigation" aria-label={t('common.sidebar.primary')}>
         <SidebarGroup>
           <SidebarGroupContent>
             <NavMenu items={[DASHBOARD_NAV_ITEM]} path={path} />
@@ -174,7 +182,7 @@ export function AppSidebar({ path }: AppSidebarProps) {
         </SidebarGroup>
         {NAV_SECTIONS.map((section) => (
           <SidebarGroup key={section.label}>
-            <SidebarGroupLabel>{section.label}</SidebarGroupLabel>
+            <SidebarGroupLabel>{t(section.label)}</SidebarGroupLabel>
             <SidebarGroupContent>
               <NavMenu items={section.items} path={path} />
             </SidebarGroupContent>
@@ -183,7 +191,7 @@ export function AppSidebar({ path }: AppSidebarProps) {
       </SidebarContent>
       <SidebarFooter>
         <p className="px-2 py-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-          Local-first workspace
+          {t('common.app.localFirst')}
         </p>
       </SidebarFooter>
       <SidebarRail />

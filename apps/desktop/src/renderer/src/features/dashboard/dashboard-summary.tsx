@@ -21,6 +21,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { useT } from '../../i18n';
+
 export interface DashboardNamedItem {
   id: string;
   name: string;
@@ -86,8 +88,9 @@ function EmptyMessage({ children }: { children: ReactNode }) {
 }
 
 function ResearchTaskList({ tasks }: { tasks: readonly ResearchTask[] }) {
+  const t = useT();
   if (tasks.length === 0) {
-    return <EmptyMessage>No recent research</EmptyMessage>;
+    return <EmptyMessage>{t('common.dashboard.cards.recentResearch.empty')}</EmptyMessage>;
   }
   return (
     <ul className="flex flex-col gap-2">
@@ -108,6 +111,7 @@ function OpportunityList({
   items: readonly Opportunity[];
   emptyMessage: string;
 }) {
+  const t = useT();
   if (items.length === 0) {
     return <EmptyMessage>{emptyMessage}</EmptyMessage>;
   }
@@ -116,7 +120,9 @@ function OpportunityList({
       {items.slice(0, 4).map((item) => (
         <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
           <span className="truncate font-medium text-foreground">{item.name}</span>
-          {item.score === undefined ? null : <Badge variant="outline">score {item.score}</Badge>}
+          {item.score === undefined ? null : (
+            <Badge variant="outline">{t('common.dashboard.score', { score: item.score })}</Badge>
+          )}
         </li>
       ))}
     </ul>
@@ -145,20 +151,23 @@ function NamedItemList({
 }
 
 function CollectionStatus({ status }: { status: DashboardCollectionStatus | undefined }) {
+  const t = useT();
   if (status === undefined) {
-    return <EmptyMessage>Collector status unavailable</EmptyMessage>;
+    return <EmptyMessage>{t('common.dashboard.collection.unavailable')}</EmptyMessage>;
   }
   if (!status.connected) {
-    return <EmptyMessage>Collector disconnected</EmptyMessage>;
+    return <EmptyMessage>{t('common.dashboard.collection.disconnected')}</EmptyMessage>;
   }
   return (
     <div className="flex flex-col gap-1">
       <p className="flex items-center gap-2 text-sm font-medium text-foreground">
         <span aria-hidden="true" className="size-2 rounded-full bg-success" />
-        Collector connected
+        {t('common.dashboard.collection.connected')}
       </p>
       {status.pendingTasks > 0 ? (
-        <p className="text-sm text-muted-foreground">{status.pendingTasks} pending tasks</p>
+        <p className="text-sm text-muted-foreground">
+          {t('common.dashboard.collection.pending', { count: status.pendingTasks })}
+        </p>
       ) : null}
     </div>
   );
@@ -166,6 +175,7 @@ function CollectionStatus({ status }: { status: DashboardCollectionStatus | unde
 
 /** Six-section dashboard surface. All values come from the IPC payload. */
 export function DashboardSummary({ summary }: DashboardSummaryProps) {
+  const t = useT();
   const newOpportunities = summary.newOpportunities ?? summary.topOpportunities ?? [];
   const warnings = summary.warnings ?? [];
   const hasNewOpportunities = summary.newOpportunities !== undefined;
@@ -176,7 +186,9 @@ export function DashboardSummary({ summary }: DashboardSummaryProps) {
         <Alert variant={summary.available ? 'default' : 'destructive'}>
           <CircleAlert />
           <AlertTitle>
-            {summary.available ? 'Data quality warnings' : 'Dashboard data is not available yet'}
+            {summary.available
+              ? t('common.dashboard.warnings.dataQuality')
+              : t('common.dashboard.warnings.unavailable')}
           </AlertTitle>
           <AlertDescription>
             <ul className="flex list-disc flex-col gap-1 pl-4">
@@ -190,58 +202,68 @@ export function DashboardSummary({ summary }: DashboardSummaryProps) {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <SummaryCard
-          title="Recent research tasks"
-          description="The latest research runs and where they stand."
+          title={t('common.dashboard.cards.recentResearch.title')}
+          description={t('common.dashboard.cards.recentResearch.description')}
           icon={FlaskConical}
         >
           <ResearchTaskList tasks={summary.recentTasks ?? []} />
         </SummaryCard>
 
         <SummaryCard
-          title={hasNewOpportunities ? 'Newly discovered opportunities' : 'Top opportunities'}
+          title={
+            hasNewOpportunities
+              ? t('common.dashboard.cards.newOpportunities.title')
+              : t('common.dashboard.cards.topOpportunities.title')
+          }
           description={
             hasNewOpportunities
-              ? 'Products surfaced by the discovery pipeline.'
-              : 'The highest-ranked opportunities from the latest analysis.'
+              ? t('common.dashboard.cards.newOpportunities.description')
+              : t('common.dashboard.cards.topOpportunities.description')
           }
           icon={Compass}
         >
-          <OpportunityList items={newOpportunities} emptyMessage="No opportunities yet" />
+          <OpportunityList
+            items={newOpportunities}
+            emptyMessage={t('common.dashboard.cards.opportunities.empty')}
+          />
         </SummaryCard>
 
         <SummaryCard
-          title="High-growth niches"
-          description="Niches with accelerating demand signals."
+          title={t('common.dashboard.cards.niches.title')}
+          description={t('common.dashboard.cards.niches.description')}
           icon={TrendingUp}
         >
-          <NamedItemList items={summary.growingNiches ?? []} emptyMessage="No growing niches yet" />
+          <NamedItemList
+            items={summary.growingNiches ?? []}
+            emptyMessage={t('common.dashboard.cards.niches.empty')}
+          />
         </SummaryCard>
 
         <SummaryCard
-          title="Competition changes"
-          description="Shifts in seller concentration and pricing."
+          title={t('common.dashboard.cards.competition.title')}
+          description={t('common.dashboard.cards.competition.description')}
           icon={ChartNoAxesCombined}
         >
           <NamedItemList
             items={summary.competitionChanges ?? []}
-            emptyMessage="No competition changes yet"
+            emptyMessage={t('common.dashboard.cards.competition.empty')}
           />
         </SummaryCard>
 
         <SummaryCard
-          title="High-profit opportunities"
-          description="Opportunities with the strongest margin potential."
+          title={t('common.dashboard.cards.profit.title')}
+          description={t('common.dashboard.cards.profit.description')}
           icon={Sparkles}
         >
           <OpportunityList
             items={summary.profitableOpportunities ?? []}
-            emptyMessage="No profitable opportunities yet"
+            emptyMessage={t('common.dashboard.cards.profit.empty')}
           />
         </SummaryCard>
 
         <SummaryCard
-          title="Data collection status"
-          description="Whether collectors are feeding this workspace."
+          title={t('common.dashboard.cards.collection.title')}
+          description={t('common.dashboard.cards.collection.description')}
           icon={summary.collectionStatus?.connected === true ? Activity : Plug}
         >
           <CollectionStatus status={summary.collectionStatus} />

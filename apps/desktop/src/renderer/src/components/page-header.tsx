@@ -1,8 +1,10 @@
 import { cn } from '@product-intelligence/ui/lib/utils';
 import type { ReactNode } from 'react';
 
+import { useT } from '../i18n';
+
 interface PageHeaderProps {
-  title: string;
+  title?: string;
   description?: string;
   eyebrow?: string;
   actions?: ReactNode;
@@ -11,6 +13,7 @@ interface PageHeaderProps {
 
 /** Consistent page title block shared by every route shell. */
 export function PageHeader({ title, description, eyebrow, actions, className }: PageHeaderProps) {
+  const t = useT();
   return (
     <div
       className={cn(
@@ -24,7 +27,9 @@ export function PageHeader({ title, description, eyebrow, actions, className }: 
             {eyebrow}
           </span>
         )}
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          {title ?? t('common.pageHeader.untitled')}
+        </h1>
         {description === undefined ? null : (
           <p className="max-w-3xl text-sm leading-6 text-muted-foreground">{description}</p>
         )}

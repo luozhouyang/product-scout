@@ -11,6 +11,7 @@ import {
   type DashboardSummaryData,
 } from '../features/dashboard/dashboard-summary';
 import { useIpcQuery } from '../hooks/use-ipc-query';
+import { useT } from '../i18n';
 
 const NO_DATA_SUMMARY: DashboardSummaryData = { available: false };
 
@@ -22,7 +23,7 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message !== '') {
     return error.message;
   }
@@ -32,13 +33,14 @@ function errorMessage(error: unknown): string {
       return message;
     }
   }
-  return 'The dashboard summary could not be loaded.';
+  return fallback;
 }
 
 function LoadingDashboard() {
+  const t = useT();
   return (
     <div role="status" aria-live="polite" className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">Loading dashboard…</p>
+      <p className="text-sm text-muted-foreground">{t('common.dashboard.loading')}</p>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 6 }, (_, index) => (
           <Skeleton key={index} className="h-40 w-full rounded-xl" />
@@ -53,6 +55,7 @@ function LoadingDashboard() {
  * unavailable the page says so and renders empty sections instead of metrics.
  */
 export function DashboardPage() {
+  const t = useT();
   const { data, error, isLoading, refetch } = useIpcQuery('dashboard.getSummary');
 
   const summary = (data as DashboardSummaryData | undefined) ?? NO_DATA_SUMMARY;
@@ -62,13 +65,13 @@ export function DashboardPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Dashboard"
-        description="A live overview of discovery, research and collection activity in this workspace."
+        title={t('common.dashboard.title')}
+        description={t('common.dashboard.description')}
         actions={
           unavailable ? (
-            <Badge variant="destructive">{code ?? 'Unavailable'}</Badge>
+            <Badge variant="destructive">{code ?? t('common.dashboard.badge.unavailable')}</Badge>
           ) : summary.available ? null : (
-            <Badge variant="outline">No data yet</Badge>
+            <Badge variant="outline">{t('common.dashboard.badge.noData')}</Badge>
           )
         }
       />
@@ -77,10 +80,12 @@ export function DashboardPage() {
         <Alert variant="destructive">
           <CircleAlert />
           <AlertTitle>
-            {code === 'NOT_IMPLEMENTED' ? 'Dashboard unavailable' : 'Could not load dashboard'}
+            {code === 'NOT_IMPLEMENTED'
+              ? t('common.dashboard.error.notImplemented')
+              : t('common.dashboard.error.generic')}
           </AlertTitle>
           <AlertDescription>
-            <p>{errorMessage(error)}</p>
+            <p>{errorMessage(error, t('common.dashboard.error.fallback'))}</p>
             <Button
               variant="outline"
               size="sm"
@@ -89,7 +94,7 @@ export function DashboardPage() {
                 void refetch();
               }}
             >
-              Retry
+              {t('common.dashboard.retry')}
             </Button>
           </AlertDescription>
         </Alert>
