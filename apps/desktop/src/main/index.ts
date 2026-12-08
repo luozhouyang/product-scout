@@ -47,6 +47,24 @@ import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/mai
 
 const APP_NAME = 'Product Intelligence';
 
+/**
+ * Loopback channel port. E2E specs run in parallel and each needs its own
+ * port; the Playwright config sets `PI_CHANNEL_PORT=0` so the OS assigns a
+ * free one. Unset (or invalid) keeps the documented production default.
+ */
+function readChannelPort(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    return undefined;
+  }
+  return port;
+}
+
+const channelPortOverride = readChannelPort(process.env.PI_CHANNEL_PORT);
+
 app.setName(APP_NAME);
 // Enforced before the app is ready so every renderer is sandboxed, including
 // windows created before our own lifecycle hooks run.
@@ -158,6 +176,7 @@ async function bootstrap(): Promise<void> {
       migrationsFolder,
       appVersion: app.getVersion(),
       onStatusChanged: forwardChannelStatus,
+      ...(channelPortOverride === undefined ? {} : { channelPort: channelPortOverride }),
     });
   } catch (error) {
     // A migration/schema failure must stop startup instead of continuing with

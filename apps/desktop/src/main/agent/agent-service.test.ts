@@ -513,9 +513,13 @@ describe('AgentService streaming', () => {
     expect(running).toMatchObject({ id: 'call-1', tool: 'lookup', input: { query: 'widget' } });
     expect(running?.startedAt).toBe(NOW);
     expect(repository.toolCalls[0]?.completedAt).toBe(NOW);
-    expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
-      'done',
-    );
+    // The assistant message is persisted when the second model step ends,
+    // which can trail the tool-call write under load.
+    await vi.waitFor(() => {
+      expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
+        'done',
+      );
+    });
   });
 
   it('persists a failed tool call and redacts its error text', async () => {

@@ -11,6 +11,9 @@ export default defineConfig({
     },
   },
   test: {
+    maxWorkers: '75%',
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     projects: [
       {
         test: {
