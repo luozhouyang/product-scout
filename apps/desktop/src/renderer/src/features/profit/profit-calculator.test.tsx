@@ -8,7 +8,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { I18nProvider } from '../../i18n';
+import { I18nProvider, type Locale } from '../../i18n';
 import { ProfitCalculator } from './profit-calculator';
 
 const { invokeIpcMock, useIpcQueryMock } = vi.hoisted(() => ({
@@ -107,9 +107,9 @@ function mockScenarioList(data: unknown[]): void {
   });
 }
 
-function renderCalculator() {
+function renderCalculator(initialLocale: Locale = 'en') {
   return render(
-    <I18nProvider initialLocale="en">
+    <I18nProvider initialLocale={initialLocale}>
       <ProfitCalculator />
     </I18nProvider>,
   );
@@ -161,6 +161,36 @@ describe('ProfitCalculator', () => {
     expect(screen.getByLabelText('Currency')).toHaveValue('USD');
     expect(screen.getByLabelText('Quantity')).toHaveValue(1);
   });
+
+  it.each<{
+    locale: Locale;
+    notSpecified: string;
+    notVerified: string;
+    notProvided: string;
+  }>([
+    {
+      locale: 'en',
+      notSpecified: 'Not specified',
+      notVerified: 'Not verified',
+      notProvided: 'Not provided',
+    },
+    {
+      locale: 'zh-CN',
+      notSpecified: '未指定',
+      notVerified: '未核实',
+      notProvided: '未提供',
+    },
+  ])(
+    'localizes the empty fee-source panel in $locale',
+    ({ locale, notSpecified, notVerified, notProvided }) => {
+      renderCalculator(locale);
+
+      expect(screen.queryByText(/^profit\./)).not.toBeInTheDocument();
+      expect(screen.getAllByText(notSpecified)).toHaveLength(2);
+      expect(screen.getByText(notVerified)).toBeInTheDocument();
+      expect(screen.getByText(notProvided)).toBeInTheDocument();
+    },
+  );
 
   it('maps profit.calculate output into the result cards', async () => {
     const user = userEvent.setup();

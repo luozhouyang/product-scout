@@ -956,13 +956,13 @@ export function ProfitCalculator() {
             <div className="min-w-0">
               <dt className="text-xs text-muted-foreground">{t('profit.form.platform')}</dt>
               <dd className="truncate text-sm">
-                {form.platform.trim() || t('profit.value.notSpecified')}
+                {form.platform.trim() || t('profit.form.value.notSpecified')}
               </dd>
             </div>
             <div className="min-w-0">
               <dt className="text-xs text-muted-foreground">{t('profit.form.market')}</dt>
               <dd className="truncate text-sm">
-                {form.market.trim() || t('profit.value.notSpecified')}
+                {form.market.trim() || t('profit.form.value.notSpecified')}
               </dd>
             </div>
             <div className="min-w-0">
@@ -970,21 +970,21 @@ export function ProfitCalculator() {
                 {t('profit.form.feeSource.effective')}
               </dt>
               <dd className="truncate text-sm">
-                {form.effectiveFrom || t('profit.value.notSpecified')}
+                {form.effectiveFrom || t('profit.form.value.notSpecified')}
                 {form.effectiveTo === '' ? '' : ` – ${form.effectiveTo}`}
               </dd>
             </div>
             <div className="min-w-0">
               <dt className="text-xs text-muted-foreground">{t('profit.form.verifiedAt')}</dt>
               <dd className="truncate text-sm">
-                {form.verifiedAt || t('profit.value.notVerified')}
+                {form.verifiedAt || t('profit.form.value.notVerified')}
               </dd>
             </div>
             <div className="min-w-0 sm:col-span-2 xl:col-span-4">
               <dt className="text-xs text-muted-foreground">{t('profit.form.sourceUrl')}</dt>
               <dd className="truncate text-sm">
                 {form.sourceUrl.trim() === '' ? (
-                  t('profit.value.notProvided')
+                  t('profit.form.value.notProvided')
                 ) : (
                   <a
                     className="underline underline-offset-3"
