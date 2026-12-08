@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { rm, stat } from 'node:fs/promises';
+import { rm as rmFs, stat as statFs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -27,14 +27,27 @@ const WINDOWS_REGISTRY_ROOTS = [
   ['Software', 'BraveSoftware', 'Brave-Browser'],
 ] as const;
 
+export type ExecFn = (file: string, args: string[]) => Promise<void>;
+export type StatFn = (target: string) => Promise<void>;
+export type RmFn = (
+  target: string,
+  options: { recursive?: boolean; force?: boolean },
+) => Promise<void>;
+
 export interface LegacyCleanupOptions {
   userDataDir: string;
   platform?: NodeJS.Platform;
   home?: string;
-  exec?: (file: string, args: string[]) => Promise<void>;
+  exec?: ExecFn;
+  stat?: StatFn;
+  rm?: RmFn;
 }
 
 export interface LegacyCleanupResult {
+  /** False when any removal step failed; the marker must stay at 0 then. */
+  ok: boolean;
+  /** Human-readable descriptions of every failed removal step. */
+  failures: string[];
   removedManifests: string[];
   removedUserData: boolean;
 }
@@ -51,21 +64,43 @@ function defaultExec(file: string, args: string[]): Promise<void> {
   });
 }
 
+const defaultStat: StatFn = async (target) => {
+  await statFs(target);
+};
+const defaultRm: RmFn = (target, options) => rmFs(target, options);
+
+function isMissingError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export async function cleanupLegacyNativeMessaging(
   options: LegacyCleanupOptions,
 ): Promise<LegacyCleanupResult> {
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
   const exec = options.exec ?? defaultExec;
+  const stat = options.stat ?? defaultStat;
+  const rm = options.rm ?? defaultRm;
   const removedManifests: string[] = [];
+  const failures: string[] = [];
 
   if (platform === 'win32') {
     for (const root of WINDOWS_REGISTRY_ROOTS) {
       const key = ['HKCU', ...root, 'NativeMessagingHosts', REGISTRY_HOST].join('\\');
+      // Query first so a missing key is a no-op success, never a delete failure.
+      try {
+        await exec('reg.exe', ['query', key]);
+      } catch {
+        continue;
+      }
       try {
         await exec('reg.exe', ['delete', key, '/f']);
-      } catch {
-        // Missing keys are fine.
+      } catch (error) {
+        failures.push(`failed to delete registry key ${key}: ${describeError(error)}`);
       }
     }
   } else {
@@ -74,25 +109,41 @@ export async function cleanupLegacyNativeMessaging(
       const manifestPath = path.join(home, ...root, 'NativeMessagingHosts', MANIFEST_NAME);
       try {
         await stat(manifestPath);
-      } catch {
+      } catch (error) {
+        if (isMissingError(error)) {
+          continue;
+        }
+        failures.push(`failed to inspect ${manifestPath}: ${describeError(error)}`);
         continue;
       }
       try {
         await rm(manifestPath, { force: true });
         removedManifests.push(manifestPath);
-      } catch {
-        // Permission errors are non-fatal; the next startup retries.
+      } catch (error) {
+        failures.push(`failed to remove ${manifestPath}: ${describeError(error)}`);
       }
     }
   }
 
   let removedUserData = false;
+  const nativeHostDir = path.join(options.userDataDir, 'native-host');
   try {
-    await rm(path.join(options.userDataDir, 'native-host'), { recursive: true, force: true });
+    await stat(nativeHostDir);
+  } catch (error) {
+    if (isMissingError(error)) {
+      return { ok: failures.length === 0, failures, removedManifests, removedUserData: false };
+    }
+    failures.push(`failed to inspect ${nativeHostDir}: ${describeError(error)}`);
+    return { ok: false, failures, removedManifests, removedUserData: false };
+  }
+
+  try {
+    await rm(nativeHostDir, { recursive: true, force: true });
     removedUserData = true;
-  } catch {
+  } catch (error) {
+    failures.push(`failed to remove ${nativeHostDir}: ${describeError(error)}`);
     removedUserData = false;
   }
 
-  return { removedManifests, removedUserData };
+  return { ok: failures.length === 0, failures, removedManifests, removedUserData };
 }

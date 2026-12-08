@@ -91,17 +91,22 @@ async function bootstrap(): Promise<void> {
 
   // One-time removal of the native-messaging configuration written by the
   // pre-WebSocket transport. Idempotent: the version marker is only recorded
-  // after a successful pass, and a failure never blocks startup.
-  const startupStateStore = new ChannelStateStore(
-    path.join(appPaths.userData, 'channel', 'state.json'),
-  );
-  if ((await startupStateStore.read()).legacyCleanupVersion < 1) {
-    try {
-      await cleanupLegacyNativeMessaging({ userDataDir: appPaths.userData });
-      await startupStateStore.update({ legacyCleanupVersion: 1 });
-    } catch (error) {
-      logger.warn({ err: error }, 'legacy native messaging cleanup failed');
+  // after a fully successful pass, and any failure (including an unreadable
+  // state file) is logged without blocking startup so the next launch retries.
+  try {
+    const startupStateStore = new ChannelStateStore(
+      path.join(appPaths.userData, 'channel', 'state.json'),
+    );
+    if ((await startupStateStore.read()).legacyCleanupVersion < 1) {
+      const result = await cleanupLegacyNativeMessaging({ userDataDir: appPaths.userData });
+      if (result.ok) {
+        await startupStateStore.update({ legacyCleanupVersion: 1 });
+      } else {
+        logger.warn({ failures: result.failures }, 'legacy native messaging cleanup incomplete');
+      }
     }
+  } catch (error) {
+    logger.warn({ err: error }, 'legacy native messaging cleanup failed');
   }
 
   const defaultSession = session.defaultSession;
