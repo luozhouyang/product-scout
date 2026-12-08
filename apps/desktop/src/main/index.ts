@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import {
@@ -16,7 +16,9 @@ import type { IpcEventChannel } from '@product-intelligence/contracts';
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
+import { cleanupLegacyNativeMessaging } from './channel/legacy-cleanup.ts';
 import { createDesktopChannelService, type ChannelService } from './channel/service';
+import { ChannelStateStore } from './channel/state-store.ts';
 import { createStatusForwarder } from './channel/status-forwarder';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
@@ -86,6 +88,21 @@ async function bootstrap(): Promise<void> {
   const logger = createLogger({ logsDir: appPaths.logs });
   appLogger = logger;
   logger.info({ userData: appPaths.userData }, 'product intelligence starting');
+
+  // One-time removal of the native-messaging configuration written by the
+  // pre-WebSocket transport. Idempotent: the version marker is only recorded
+  // after a successful pass, and a failure never blocks startup.
+  const startupStateStore = new ChannelStateStore(
+    path.join(appPaths.userData, 'channel', 'state.json'),
+  );
+  if ((await startupStateStore.read()).legacyCleanupVersion < 1) {
+    try {
+      await cleanupLegacyNativeMessaging({ userDataDir: appPaths.userData });
+      await startupStateStore.update({ legacyCleanupVersion: 1 });
+    } catch (error) {
+      logger.warn({ err: error }, 'legacy native messaging cleanup failed');
+    }
+  }
 
   const defaultSession = session.defaultSession;
   installCsp(defaultSession, buildContentSecurityPolicy({ devServerUrl }));
