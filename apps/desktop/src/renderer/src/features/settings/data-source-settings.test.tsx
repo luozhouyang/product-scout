@@ -64,13 +64,26 @@ describe('DataSourceForm', () => {
     expect(screen.getByLabelText('Enabled')).toBeChecked();
   });
 
+  it('preserves a legacy source type outside the canonical list', async () => {
+    const onSave = vi.fn<(input: DataSourceUpsert) => Promise<void>>().mockResolvedValue(undefined);
+    const legacy: DataSource = { ...SOURCE, sourceType: 'schedule' };
+
+    renderForm(<DataSourceForm source={legacy} onSave={onSave} />);
+
+    expect(screen.getByLabelText('Source type')).toHaveValue('schedule');
+    await userEvent.click(screen.getByRole('button', { name: 'Save source' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'schedule' }));
+  });
+
   it('creates a source, trims text fields and parses the JSON config', async () => {
     const onSave = vi.fn<(input: DataSourceUpsert) => Promise<void>>().mockResolvedValue(undefined);
 
     renderForm(<DataSourceForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), '  New collector  ');
-    await userEvent.type(screen.getByLabelText('Source type'), ' marketplace ');
+    await userEvent.selectOptions(screen.getByLabelText('Source type'), 'marketplace');
     fireEvent.change(screen.getByLabelText('Config (JSON)'), {
       target: { value: '{"endpoint":"https://example.com"}' },
     });
@@ -91,7 +104,7 @@ describe('DataSourceForm', () => {
     renderForm(<DataSourceForm onSave={onSave} />);
 
     await userEvent.type(screen.getByLabelText('Name'), 'New collector');
-    await userEvent.type(screen.getByLabelText('Source type'), 'schedule');
+    await userEvent.selectOptions(screen.getByLabelText('Source type'), 'trend');
     await userEvent.click(screen.getByRole('button', { name: 'Save source' }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));

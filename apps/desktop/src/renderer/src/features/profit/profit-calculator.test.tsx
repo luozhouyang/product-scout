@@ -64,7 +64,7 @@ const INPUT: ProfitCalculationInput = {
     currency: 'USD',
   },
   feeRule: {
-    platform: 'Etsy',
+    platform: 'etsy',
     market: 'US',
     effectiveFrom: '2026-01-01T00:00:00.000Z',
   },
@@ -94,8 +94,8 @@ type User = ReturnType<typeof userEvent.setup>;
 async function fillRequiredBase(user: User): Promise<void> {
   await user.type(screen.getByLabelText('Selling price'), '24.99');
   await user.type(screen.getByLabelText('Purchase cost'), '8');
-  await user.type(screen.getByLabelText('Platform'), 'Etsy');
-  await user.type(screen.getByLabelText('Market'), 'US');
+  await user.selectOptions(screen.getByLabelText('Platform'), 'etsy');
+  await user.selectOptions(screen.getByLabelText('Market'), 'US');
 }
 
 function mockScenarioList(data: unknown[]): void {
@@ -222,7 +222,7 @@ describe('ProfitCalculator', () => {
             currency: 'USD',
           }),
           feeRule: expect.objectContaining({
-            platform: 'Etsy',
+            platform: 'etsy',
             market: 'US',
             effectiveFrom: expect.stringMatching(/T00:00:00\.000Z$/),
             transactionFeeRate: 0.065,
@@ -329,7 +329,7 @@ describe('ProfitCalculator', () => {
     expect(screen.getByLabelText('Quantity')).toHaveValue(1);
     expect(screen.getByLabelText('Currency')).toHaveValue('USD');
     expect(screen.getByLabelText('Purchase cost')).toHaveValue(8);
-    expect(screen.getByLabelText('Platform')).toHaveValue('Etsy');
+    expect(screen.getByLabelText('Platform')).toHaveValue('etsy');
     expect(screen.getByLabelText('Market')).toHaveValue('US');
     expect(screen.getByLabelText('Transaction fee rate (%)')).toHaveValue(6.5);
     expect(await screen.findByText('Scenario loaded')).toBeInTheDocument();

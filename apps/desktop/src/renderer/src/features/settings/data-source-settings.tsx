@@ -17,6 +17,14 @@ import { useState, type FormEvent } from 'react';
 import { useT } from '../../i18n';
 import { isIpcClientError } from '../../lib/ipc';
 
+/** Source types understood by the connector SDK. */
+const SOURCE_TYPES = ['marketplace', 'trend', 'sourcing', 'consumer_research'] as const;
+
+const KNOWN_SOURCE_TYPES = new Set<string>(SOURCE_TYPES);
+
+const selectClassName =
+  'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
+
 /** Compact, untranslated JSON preview of a source's config payload. */
 export function summarizeConfig(config: JsonObject): string {
   return JSON.stringify(config);
@@ -53,7 +61,7 @@ export function DataSourceForm({
 }: DataSourceFormProps) {
   const t = useT();
   const [name, setName] = useState(source?.name ?? '');
-  const [sourceType, setSourceType] = useState(source?.sourceType ?? '');
+  const [sourceType, setSourceType] = useState(source?.sourceType ?? 'marketplace');
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
   const [configText, setConfigText] = useState(
     source === undefined ? '' : JSON.stringify(source.config, null, 2),
@@ -141,15 +149,21 @@ export function DataSourceForm({
               <Label htmlFor="data-source-source-type">
                 {t('settings.dataSources.form.sourceType')}
               </Label>
-              <Input
+              <select
                 id="data-source-source-type"
                 value={sourceType}
-                placeholder={t('settings.dataSources.form.sourceTypePlaceholder')}
-                autoComplete="off"
-                spellCheck={false}
-                className="font-mono"
+                className={`${selectClassName} font-mono`}
                 onChange={(event) => setSourceType(event.target.value)}
-              />
+              >
+                {SOURCE_TYPES.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`settings.dataSources.sourceType.${value}`)}
+                  </option>
+                ))}
+                {sourceType.trim() !== '' && !KNOWN_SOURCE_TYPES.has(sourceType.trim()) ? (
+                  <option value={sourceType}>{sourceType}</option>
+                ) : null}
+              </select>
             </div>
           </div>
 

@@ -32,6 +32,25 @@ const VERIFICATION_OPTIONS: readonly SupplierVerificationStatus[] = [
   'stale',
 ];
 
+/** Connector platform ids; supplier.platform stays free text over IPC. */
+const SUPPLIER_PLATFORMS = ['alibaba', '1688', 'etsy', 'temu'] as const;
+
+const SUPPLIER_PLATFORM_LABELS: Record<(typeof SUPPLIER_PLATFORMS)[number], string> = {
+  alibaba: 'Alibaba',
+  '1688': '1688',
+  etsy: 'Etsy',
+  temu: 'Temu',
+};
+
+const KNOWN_SUPPLIER_PLATFORMS = new Set<string>(SUPPLIER_PLATFORMS);
+
+/** Canonicalize a known platform; an unknown legacy value is kept verbatim. */
+function normalizePlatform(value: string): string {
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  return KNOWN_SUPPLIER_PLATFORMS.has(lower) ? lower : trimmed;
+}
+
 const selectClassName =
   'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
 
@@ -62,7 +81,7 @@ export function SupplierForm({
 }: SupplierFormProps) {
   const t = useT();
   const [name, setName] = useState(supplier?.name ?? '');
-  const [platform, setPlatform] = useState(supplier?.platform ?? '');
+  const [platform, setPlatform] = useState(normalizePlatform(supplier?.platform ?? ''));
   const [url, setUrl] = useState(supplier?.url ?? '');
   const [country, setCountry] = useState(supplier?.country ?? '');
   const [contact, setContact] = useState(supplier?.contact ?? '');
@@ -172,14 +191,22 @@ export function SupplierForm({
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="supplier-platform">{t('sourcing.supplier.form.platform')}</Label>
-              <Input
+              <select
                 id="supplier-platform"
                 value={platform}
-                placeholder={t('sourcing.supplier.form.platformPlaceholder')}
-                autoComplete="off"
-                spellCheck={false}
+                className={selectClassName}
                 onChange={(event) => setPlatform(event.target.value)}
-              />
+              >
+                <option value="">{t('sourcing.supplier.form.platformNone')}</option>
+                {SUPPLIER_PLATFORMS.map((value) => (
+                  <option key={value} value={value}>
+                    {SUPPLIER_PLATFORM_LABELS[value]}
+                  </option>
+                ))}
+                {platform.trim() !== '' && !KNOWN_SUPPLIER_PLATFORMS.has(platform.trim()) ? (
+                  <option value={platform}>{platform}</option>
+                ) : null}
+              </select>
             </div>
 
             <div className="flex flex-col gap-1.5">
