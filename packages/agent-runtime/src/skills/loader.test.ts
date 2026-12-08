@@ -45,16 +45,26 @@ describe('parseSkill', () => {
     expect(() => parseSkill(`---\ndescription: test\n---\nBody`)).toThrow('name');
   });
 
-  it('rejects a skill without a description, version or tools', () => {
-    expect(() => parseSkill(`---\nname: one\nversion: 1\ntools: []\n---\nBody`)).toThrow(
-      'description',
+  it('parses a minimal skill with defaults for version and tools', () => {
+    const skill = parseSkill(`---\nname: one\ndescription: test\n---\nBody`);
+    expect(skill.name).toBe('one');
+    expect(skill.description).toBe('test');
+    expect(skill.version).toBe('1');
+    expect(skill.tools).toEqual([]);
+  });
+
+  it('rejects a skill without a description or name', () => {
+    expect(() => parseSkill(`---\nname: one\n---\nBody`)).toThrow('description');
+    expect(() => parseSkill(`---\ndescription: test\n---\nBody`)).toThrow('name');
+  });
+
+  it('reads space-separated allowed-tools as the tool list', () => {
+    const skill = parseSkill(
+      `---\nname: one\ndescription: test\nallowed-tools: get_listing list_products\n---\nBody`,
+      { knownTools: ['get_listing', 'list_products'] },
     );
-    expect(() => parseSkill(`---\nname: one\ndescription: test\ntools: []\n---\nBody`)).toThrow(
-      'version',
-    );
-    expect(() => parseSkill(`---\nname: one\ndescription: test\nversion: 1\n---\nBody`)).toThrow(
-      'tools',
-    );
+    expect(skill.tools).toEqual(['get_listing', 'list_products']);
+    expect(skill.warnings).toEqual([]);
   });
 
   it('rejects malformed frontmatter instead of guessing', () => {
