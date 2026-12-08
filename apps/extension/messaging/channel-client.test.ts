@@ -81,7 +81,6 @@ function createClient(): ChannelClient {
   return new ChannelClient({
     baseReconnectDelayMs: 10,
     maxReconnectDelayMs: 1_000,
-    stableConnectionMs: 100_000,
     tokenStore: store,
     fetchHealth: async () => ({
       service: 'product-intelligence',
@@ -119,9 +118,12 @@ describe('ChannelClient', () => {
 
     expect(sockets[0]?.sent).toHaveLength(1);
     sockets[0]?.receive({ type: 'channel.paired', protocolVersion: 1, token: 'a'.repeat(64) });
-    expect(store.token).toBe('a'.repeat(64));
-    expect(client.isReady).toBe(true);
-    expect(sockets[0]?.sent).toHaveLength(2);
+
+    await vi.waitFor(() => {
+      expect(store.token).toBe('a'.repeat(64));
+      expect(client.isReady).toBe(true);
+      expect(sockets[0]?.sent).toHaveLength(2);
+    });
     expect(JSON.parse(sockets[0]?.sent[1] ?? '{}')).toMatchObject({ type: 'task.progress' });
     client.disconnect();
   });
@@ -172,8 +174,49 @@ describe('ChannelClient', () => {
 
     await vi.waitFor(() => {
       expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
     });
-    expect(store.token).toBeUndefined();
+    client.disconnect();
+  });
+
+  it('does not flush queued envelopes during the pairing window', async () => {
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    client.send(envelope());
+
+    expect(sockets[0]?.sent).toHaveLength(1);
+    sockets[0]?.receive({ type: 'channel.pairing', protocolVersion: 1, requestId: 'req-1' });
+
+    expect(client.status.status).toBe('pairing');
+    expect(client.isReady).toBe(false);
+    expect(sockets[0]?.sent).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('reconnects after AUTH_FAILED and sends hello without the cleared token', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({
+      type: 'channel.error',
+      code: 'AUTH_FAILED',
+      message: 'Token rejected',
+    });
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+
+    client.send(envelope());
+    await client.connect();
+    expect(sockets).toHaveLength(2);
+
+    sockets[1]?.open();
+    expect(JSON.parse(sockets[1]?.sent[0] ?? '{}')).toMatchObject({ type: 'channel.hello' });
+    expect(JSON.parse(sockets[1]?.sent[0] ?? '{}').token).toBeUndefined();
     client.disconnect();
   });
 });
