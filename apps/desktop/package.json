@@ -12,7 +12,7 @@
     "preview": "electron-vite preview",
     "test": "vp test",
     "package": "electron-vite build && electron-builder",
-    "package:dir": "electron-vite build && electron-builder --dir"
+    "package:dir": "electron-vite build && node scripts/package-dir.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.115",
