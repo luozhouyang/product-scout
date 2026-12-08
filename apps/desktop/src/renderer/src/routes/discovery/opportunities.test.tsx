@@ -27,11 +27,7 @@ interface QueryResult {
 
 const IDLE: QueryResult = { data: undefined, isLoading: false, error: null };
 
-function mockQueries(results: {
-  list: QueryResult;
-  detail?: QueryResult;
-  evidence?: QueryResult;
-}) {
+function mockQueries(results: { list: QueryResult; detail?: QueryResult; evidence?: QueryResult }) {
   useIpcQueryMock.mockImplementation((channel: string) => {
     if (channel === 'opportunities.list') {
       return results.list;
@@ -81,9 +77,7 @@ const SCORE: OpportunityScore = {
 const DETAIL: OpportunityDetail = {
   opportunity: OPPORTUNITY,
   score: SCORE,
-  evidence: [
-    { opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand', weight: 0.8 },
-  ],
+  evidence: [{ opportunityId: 'opp-1', evidenceId: 'ev-1', dimension: 'demand', weight: 0.8 }],
 };
 
 const EVIDENCE: Evidence = {
@@ -198,9 +192,7 @@ describe('OpportunityExplorerPage', () => {
     render(<OpportunityExplorerPage />);
     await user.click(screen.getByRole('row', { name: 'Open Portable blender' }));
 
-    expect(
-      await screen.findByText('Opportunity detail is not available yet'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Opportunity detail is not available yet')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Overview' })).not.toBeInTheDocument();
   });
 });

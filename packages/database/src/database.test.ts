@@ -348,9 +348,9 @@ describe('database', () => {
       'opp-b',
       'opp-c',
     ]);
-    expect(opportunities.list({ status: 'new', nicheId: 'niche-1' }).map((entry) => entry.id)).toEqual(
-      ['opp-b', 'opp-c'],
-    );
+    expect(
+      opportunities.list({ status: 'new', nicheId: 'niche-1' }).map((entry) => entry.id),
+    ).toEqual(['opp-b', 'opp-c']);
     expect(opportunities.list({ limit: 2, offset: 1 }).map((entry) => entry.id)).toEqual([
       'opp-a',
       'opp-b',

@@ -42,10 +42,7 @@ interface QueryState {
   error?: Error | null;
 }
 
-function mockQueries(options: {
-  suppliers?: QueryState;
-  quotes?: QueryState;
-}): void {
+function mockQueries(options: { suppliers?: QueryState; quotes?: QueryState }): void {
   useIpcQueryMock.mockImplementation((channel: unknown) => {
     const state = channel === 'sourcing.listSuppliers' ? options.suppliers : options.quotes;
     return {
@@ -115,10 +112,9 @@ describe('SourcingPage', () => {
   });
 
   it('redacts failed sourcing requests', () => {
-    const error = Object.assign(
-      new Error('Bearer super-secret-token was rejected'),
-      { code: 'RATE_LIMITED' },
-    );
+    const error = Object.assign(new Error('Bearer super-secret-token was rejected'), {
+      code: 'RATE_LIMITED',
+    });
     mockQueries({
       suppliers: { error },
       quotes: { data: [] },

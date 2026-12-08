@@ -33,9 +33,7 @@ describe('ProfitCalculatorPage', () => {
   it('describes the page and renders the calculator form', () => {
     render(<ProfitCalculatorPage />);
 
-    expect(
-      screen.getByRole('heading', { name: 'Profit Calculator' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Profit Calculator' })).toBeInTheDocument();
     expect(
       screen.getByText(
         'Model landed cost, fees, shipping and target margin before committing to a product.',
