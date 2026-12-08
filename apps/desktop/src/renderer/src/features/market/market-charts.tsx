@@ -1,0 +1,368 @@
+import type { TrendObservation } from '@product-intelligence/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import { Button } from '@product-intelligence/ui/components/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@product-intelligence/ui/components/card';
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from '@product-intelligence/ui/components/chart';
+import { cn } from '@product-intelligence/ui/lib/utils';
+import { CircleAlert } from 'lucide-react';
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts';
+
+/**
+ * Markets exposed by the first-phase Market Intelligence workspace. The id is
+ * the market country code accepted by `market.*` inputs; the display name is
+ * only a label and never fed back into IPC.
+ */
+export const MARKET_OPTIONS = [
+  { id: 'US', name: 'United States', currency: 'USD' },
+  { id: 'UK', name: 'United Kingdom', currency: 'GBP' },
+  { id: 'DE', name: 'Germany', currency: 'EUR' },
+  { id: 'FR', name: 'France', currency: 'EUR' },
+  { id: 'CA', name: 'Canada', currency: 'CAD' },
+  { id: 'AU', name: 'Australia', currency: 'AUD' },
+] as const;
+
+export type MarketOption = (typeof MARKET_OPTIONS)[number];
+export type MarketCode = MarketOption['id'];
+
+export const DEFAULT_MARKET_ID: MarketCode = 'US';
+
+export function marketName(id: string): string {
+  return MARKET_OPTIONS.find((option) => option.id === id)?.name ?? id;
+}
+
+/** Display currency for the selector's market; never used as an IPC input. */
+export function marketCurrency(id: string): string | undefined {
+  return MARKET_OPTIONS.find((option) => option.id === id)?.currency;
+}
+
+export interface MarketViewError {
+  code?: string;
+  message: string;
+}
+
+/**
+ * Normalizes an IPC failure into display text. Only the fields that exist are
+ * copied so `exactOptionalPropertyTypes` callers can pass the result straight
+ * through and tests can build plain error objects.
+ */
+export function normalizeMarketError(error: unknown): MarketViewError | null {
+  if (error === null || error === undefined) {
+    return null;
+  }
+
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  const message =
+    typeof candidate?.message === 'string' && candidate.message.length > 0
+      ? candidate.message
+      : 'The market data could not be loaded.';
+  const code =
+    typeof candidate?.code === 'string' && candidate.code.length > 0 ? candidate.code : undefined;
+
+  return code === undefined ? { message } : { code, message };
+}
+
+export function marketErrorTitle(error: MarketViewError, subject: string): string {
+  return error.code === 'NOT_IMPLEMENTED'
+    ? `${subject} is not available yet`
+    : `Could not load ${subject.toLowerCase()}`;
+}
+
+export function formatCount(value: number): string {
+  return new Intl.NumberFormat('en-US').format(value);
+}
+
+export function formatConfidence(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+export function formatPrice(value: number, currency?: string): string {
+  if (currency === undefined) {
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
+  }
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${currency} ${formatPrice(value)}`;
+  }
+}
+
+export function formatPriceRange(
+  range: { minimum: number; maximum: number },
+  currency?: string,
+): string {
+  return `${formatPrice(range.minimum, currency)} – ${formatPrice(range.maximum, currency)}`;
+}
+
+export function formatObservedPeriod(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-US', { year: 'numeric', month: 'short' });
+}
+
+export interface MarketSelectorProps {
+  value: MarketCode;
+  onChange: (market: MarketCode) => void;
+}
+
+/** Shared market selector; the selected country code is the IPC `marketId`. */
+export function MarketSelector({ value, onChange }: MarketSelectorProps) {
+  return (
+    <div role="group" aria-label="Select market" className="flex flex-wrap gap-2">
+      {MARKET_OPTIONS.map((option) => (
+        <Button
+          key={option.id}
+          variant={value === option.id ? 'secondary' : 'outline'}
+          size="sm"
+          aria-pressed={value === option.id}
+          onClick={() => {
+            onChange(option.id);
+          }}
+        >
+          <span className="font-mono font-semibold">{option.id}</span>
+          <span className="text-muted-foreground">{option.name}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export interface MarketWarningsProps {
+  warnings: readonly string[];
+  /** Marks the warning block as blocking when the payload reports no data. */
+  unavailable?: boolean;
+  title?: string;
+}
+
+/** Data-quality warnings and source caveats, rendered verbatim. */
+export function MarketWarnings({ warnings, unavailable = false, title }: MarketWarningsProps) {
+  if (warnings.length === 0) {
+    return null;
+  }
+
+  return (
+    <Alert variant={unavailable ? 'destructive' : 'default'}>
+      <CircleAlert />
+      <AlertTitle>
+        {title ?? (unavailable ? 'Market data unavailable' : 'Data quality warnings')}
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="flex list-disc flex-col gap-1 pl-4">
+          {warnings.map((warning, index) => (
+            <li key={`${index}:${warning}`}>{warning}</li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export interface MarketMetricCardProps {
+  label: string;
+  value: string;
+  detail?: string;
+  /** Renders the value as explanatory copy instead of a large metric. */
+  unavailable?: boolean;
+}
+
+export function MarketMetricCard({
+  label,
+  value,
+  detail,
+  unavailable = false,
+}: MarketMetricCardProps) {
+  return (
+    <Card size="sm" className="min-h-32">
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          {label}
+        </CardTitle>
+        {detail === undefined ? null : <CardDescription>{detail}</CardDescription>}
+      </CardHeader>
+      <CardContent className="flex flex-1 items-end">
+        <p
+          className={cn(
+            'tabular-nums',
+            unavailable
+              ? 'text-sm leading-6 text-muted-foreground'
+              : 'text-2xl font-semibold text-foreground',
+          )}
+        >
+          {value}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+export interface PriceRangeChartProps {
+  range: { minimum: number; maximum: number };
+  average?: number | undefined;
+  currency?: string | undefined;
+}
+
+/**
+ * Price band from the competition payload. Only the supplied minimum, maximum
+ * and optional average are drawn; no synthetic distribution is invented.
+ */
+export function PriceRangeChart({ range, average, currency }: PriceRangeChartProps) {
+  const span = range.maximum - range.minimum;
+  const averagePercent =
+    average === undefined || span <= 0
+      ? undefined
+      : Math.min(100, Math.max(0, ((average - range.minimum) / span) * 100));
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        role="img"
+        aria-label={`Price range from ${formatPrice(range.minimum, currency)} to ${formatPrice(range.maximum, currency)}`}
+        className="relative h-2 rounded-full bg-muted"
+      >
+        <div className="absolute inset-0 rounded-full bg-primary/25" />
+        {averagePercent === undefined ? null : (
+          <span
+            aria-hidden="true"
+            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary"
+            style={{ left: `${averagePercent}%` }}
+          />
+        )}
+      </div>
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{formatPrice(range.minimum, currency)}</span>
+        <span>{formatPrice(range.maximum, currency)}</span>
+      </div>
+    </div>
+  );
+}
+
+export interface TrendSeriesKeyword {
+  id: string;
+  dataKey: string;
+  label: string;
+  color: string;
+}
+
+export type TrendSeriesPoint = Record<string, string | number>;
+
+export interface TrendSeries {
+  points: TrendSeriesPoint[];
+  keywords: TrendSeriesKeyword[];
+  observationCount: number;
+}
+
+/**
+ * Maps `TrendObservation[]` onto chart rows. The latest observation wins when
+ * the same keyword and period appear twice; periods without an observation
+ * are absent rather than filled with an inferred value.
+ */
+export function buildTrendSeries(observations: readonly TrendObservation[]): TrendSeries {
+  const keywordIds = [...new Set(observations.map((observation) => observation.keywordId))].sort();
+  const keywords = keywordIds.map((id, index) => ({
+    id,
+    dataKey: `keyword_${index}`,
+    label: `Keyword ${id}`,
+    color: `var(--chart-${(index % 5) + 1})`,
+  }));
+
+  const latest = new Map<string, TrendObservation>();
+  for (const observation of observations) {
+    latest.set(`${observation.keywordId}\u0000${observation.periodStart}`, observation);
+  }
+
+  const periods = [...new Set([...latest.values()].map((observation) => observation.periodStart))]
+    .sort()
+    .map((period) => ({ period }) as TrendSeriesPoint);
+  const pointByPeriod = new Map(periods.map((point) => [String(point.period), point]));
+
+  for (const observation of latest.values()) {
+    const point = pointByPeriod.get(observation.periodStart);
+    const keyword = keywords.find((candidate) => candidate.id === observation.keywordId);
+    if (point === undefined || keyword === undefined) {
+      continue;
+    }
+    point[keyword.dataKey] = observation.value;
+  }
+
+  return { points: periods, keywords, observationCount: latest.size };
+}
+
+export interface TrendLineChartProps {
+  series: TrendSeries;
+}
+
+/** Multi-keyword trend line chart built only from supplied observations. */
+export function TrendLineChart({ series }: TrendLineChartProps) {
+  const config: ChartConfig = Object.fromEntries(
+    series.keywords.map((keyword) => [
+      keyword.dataKey,
+      { label: keyword.label, color: keyword.color },
+    ]),
+  );
+
+  return (
+    <figure className="flex flex-col gap-2">
+      <ChartContainer
+        config={config}
+        className="min-h-64 w-full"
+        initialDimension={{ width: 720, height: 288 }}
+        role="img"
+        aria-label="Keyword trend line chart"
+      >
+        <LineChart data={series.points} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} />
+          <XAxis
+            dataKey="period"
+            tickLine={false}
+            axisLine={false}
+            minTickGap={24}
+            tickFormatter={formatObservedPeriod}
+          />
+          <YAxis domain={['auto', 'auto']} width={48} tickLine={false} axisLine={false} />
+          <ChartTooltip
+            content={
+              <ChartTooltipContent
+                labelFormatter={(value) =>
+                  formatObservedPeriod(typeof value === 'string' ? value : String(value ?? ''))
+                }
+              />
+            }
+          />
+          {series.keywords.map((keyword) => (
+            <Line
+              key={keyword.dataKey}
+              type="monotone"
+              dataKey={keyword.dataKey}
+              name={keyword.label}
+              stroke={keyword.color}
+              strokeWidth={2}
+              dot={false}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          ))}
+        </LineChart>
+      </ChartContainer>
+      <figcaption className="text-xs leading-5 text-muted-foreground">
+        {series.observationCount} observation{series.observationCount === 1 ? '' : 's'} across{' '}
+        {series.keywords.length} keyword{series.keywords.length === 1 ? '' : 's'}. Periods without
+        an observation are left blank; no values are interpolated.
+      </figcaption>
+    </figure>
+  );
+}
