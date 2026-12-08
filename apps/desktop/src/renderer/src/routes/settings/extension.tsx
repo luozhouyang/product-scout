@@ -24,6 +24,7 @@ import { useEffect, useState } from 'react';
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 import { invokeIpc, isIpcClientError } from '../../lib/ipc';
 
 const BROWSERS: readonly { id: Browser; label: string }[] = [
@@ -50,7 +51,7 @@ interface ActionError {
   message: string;
 }
 
-function toActionError(error: unknown): ActionError {
+function toActionError(error: unknown, fallback: string): ActionError {
   if (isIpcClientError(error)) {
     return {
       code: error.code,
@@ -64,7 +65,7 @@ function toActionError(error: unknown): ActionError {
       message: error.message,
     };
   }
-  return { message: 'The native host operation failed.' };
+  return { message: fallback };
 }
 
 function browserStatus(
@@ -75,6 +76,7 @@ function browserStatus(
 }
 
 function StatusCard({ status }: { status: ExtensionStatus | undefined }) {
+  const t = useT();
   if (status === undefined) {
     return <Skeleton className="h-32 w-full rounded-xl" />;
   }
@@ -82,28 +84,31 @@ function StatusCard({ status }: { status: ExtensionStatus | undefined }) {
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>Native messaging host</CardTitle>
-        <CardDescription>
-          Chrome launches the packaged host, which connects to the desktop app over a local socket.
-          Nothing leaves this machine.
-        </CardDescription>
+        <CardTitle>{t('settings.extension.status.title')}</CardTitle>
+        <CardDescription>{t('settings.extension.status.description')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={status.connected ? 'default' : 'secondary'}>
-            {status.connected ? 'Connected' : 'Disconnected'}
+            {status.connected
+              ? t('settings.extension.status.connected')
+              : t('settings.extension.status.disconnected')}
           </Badge>
           <Badge variant={status.installed ? 'outline' : 'secondary'}>
-            {status.installed ? 'Host installed' : 'Host not installed'}
+            {status.installed
+              ? t('settings.extension.status.hostInstalled')
+              : t('settings.extension.status.hostNotInstalled')}
           </Badge>
           {status.extensionVersion === undefined ? null : (
-            <Badge variant="outline">Extension {status.extensionVersion}</Badge>
+            <Badge variant="outline">
+              {t('settings.extension.status.version', { version: status.extensionVersion })}
+            </Badge>
           )}
         </div>
         <p className="text-sm text-muted-foreground">
           {status.connected
-            ? 'The extension is connected. Collection tasks can be sent from research pages.'
-            : 'Load the extension, then open its popup. It reconnects automatically once the host is installed.'}
+            ? t('settings.extension.status.connectedHint')
+            : t('settings.extension.status.disconnectedHint')}
         </p>
       </CardContent>
     </Card>
@@ -123,6 +128,7 @@ type PendingAction =
 export function ExtensionSettingsPage({
   extensionId: buildExtensionId = BUILD_EXTENSION_ID,
 }: ExtensionSettingsPageProps) {
+  const t = useT();
   const { data, error, isLoading, refetch } = useIpcQuery('extension.getStatus');
   const [pending, setPending] = useState<PendingAction | undefined>(undefined);
   const [installResult, setInstallResult] = useState<InstallNativeHostResult | undefined>();
@@ -148,7 +154,7 @@ export function ExtensionSettingsPage({
       await operation();
       await refetch();
     } catch (caught) {
-      setActionError(toActionError(caught));
+      setActionError(toActionError(caught, t('settings.extension.error.fallback')));
     } finally {
       setPending(undefined);
     }
@@ -183,12 +189,16 @@ export function ExtensionSettingsPage({
   return (
     <PageShell>
       <PageHeader
-        title="Browser Extension"
-        description="Pair the collector extension with this desktop app and verify the native messaging bridge."
+        title={t('settings.extension.title')}
+        description={t('settings.extension.description')}
         actions={
           data === undefined ? null : (
             <Badge variant={data.connected ? 'default' : 'secondary'}>
-              {data.connected ? 'Connected' : data.installed ? 'Installed' : 'Not installed'}
+              {data.connected
+                ? t('settings.extension.badge.connected')
+                : data.installed
+                  ? t('settings.extension.badge.installed')
+                  : t('settings.extension.badge.notInstalled')}
             </Badge>
           )
         }
@@ -197,7 +207,7 @@ export function ExtensionSettingsPage({
       {error !== null && error !== undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>Extension status unavailable</AlertTitle>
+          <AlertTitle>{t('settings.extension.error.title')}</AlertTitle>
           <AlertDescription>
             <p>{error.message}</p>
             <Button
@@ -208,7 +218,7 @@ export function ExtensionSettingsPage({
                 void refetch();
               }}
             >
-              Retry
+              {t('settings.extension.error.retry')}
             </Button>
           </AlertDescription>
         </Alert>
@@ -222,18 +232,15 @@ export function ExtensionSettingsPage({
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Extension ID</CardTitle>
-          <CardDescription>
-            Copy the ID from the loaded extension (chrome://extensions) and save it here. The
-            desktop app stores it under its user-data directory and reuses it for every install.
-          </CardDescription>
+          <CardTitle>{t('settings.extension.id.title')}</CardTitle>
+          <CardDescription>{t('settings.extension.id.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
-              aria-label="Extension ID"
+              aria-label={t('settings.extension.id.aria')}
               value={extensionIdInput}
-              placeholder="32-character extension id"
+              placeholder={t('settings.extension.id.placeholder')}
               spellCheck={false}
               className="font-mono"
               onChange={(event) => setExtensionIdInput(event.target.value)}
@@ -243,16 +250,18 @@ export function ExtensionSettingsPage({
               disabled={pending !== undefined || extensionIdInput.trim().length === 0}
               onClick={saveExtensionId}
             >
-              {pending?.kind === 'save-id' ? 'Saving…' : 'Save ID'}
+              {pending?.kind === 'save-id'
+                ? t('settings.extension.id.saving')
+                : t('settings.extension.id.save')}
             </Button>
           </div>
           {activeExtensionId === '' ? (
             <p className="text-sm text-muted-foreground">
-              Not configured. Save the extension ID before installing the host.
+              {t('settings.extension.id.notConfigured')}
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Active ID:{' '}
+              {t('settings.extension.id.active')}{' '}
               <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-xs">
                 {activeExtensionId}
               </code>
@@ -263,12 +272,8 @@ export function ExtensionSettingsPage({
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Native host per browser</CardTitle>
-          <CardDescription>
-            Install only for a browser profile that exists on this machine. Each browser gets its
-            own manifest; the shared token/socket config is removed only after the last one is
-            uninstalled.
-          </CardDescription>
+          <CardTitle>{t('settings.extension.host.title')}</CardTitle>
+          <CardDescription>{t('settings.extension.host.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-2 sm:grid-cols-2">
@@ -287,7 +292,11 @@ export function ExtensionSettingsPage({
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium">{browser.label}</p>
                     <Badge variant={installed ? 'outline' : 'secondary'}>
-                      {installed ? 'Installed' : detected ? 'Detected' : 'Not detected'}
+                      {installed
+                        ? t('settings.extension.host.installed')
+                        : detected
+                          ? t('settings.extension.host.detected')
+                          : t('settings.extension.host.notDetected')}
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -298,12 +307,14 @@ export function ExtensionSettingsPage({
                       onClick={() => install(browser.id, detected)}
                     >
                       {pending?.kind === 'install' && isPending
-                        ? 'Installing…'
+                        ? t('settings.extension.host.installing')
                         : installed
-                          ? `Reinstall for ${browser.label}`
+                          ? t('settings.extension.host.reinstall', { browser: browser.label })
                           : detected
-                            ? `Install for ${browser.label}`
-                            : `Install anyway for ${browser.label}`}
+                            ? t('settings.extension.host.install', { browser: browser.label })
+                            : t('settings.extension.host.installAnyway', {
+                                browser: browser.label,
+                              })}
                     </Button>
                     {installed ? (
                       <Button
@@ -313,8 +324,8 @@ export function ExtensionSettingsPage({
                         onClick={() => uninstall(browser.id)}
                       >
                         {pending?.kind === 'uninstall' && isPending
-                          ? 'Uninstalling…'
-                          : `Uninstall ${browser.label}`}
+                          ? t('settings.extension.host.uninstalling')
+                          : t('settings.extension.host.uninstall', { browser: browser.label })}
                       </Button>
                     ) : null}
                   </div>
@@ -328,7 +339,9 @@ export function ExtensionSettingsPage({
           {actionError === undefined ? null : (
             <Alert variant="destructive">
               <CircleAlert />
-              <AlertTitle>{actionError.code ?? 'Operation failed'}</AlertTitle>
+              <AlertTitle>
+                {actionError.code ?? t('settings.extension.host.operationFailed')}
+              </AlertTitle>
               <AlertDescription>{actionError.message}</AlertDescription>
             </Alert>
           )}
@@ -336,15 +349,16 @@ export function ExtensionSettingsPage({
           {installResult === undefined ? null : (
             <Alert>
               <CircleCheck />
-              <AlertTitle>Native host installed</AlertTitle>
+              <AlertTitle>{t('settings.extension.install.title')}</AlertTitle>
               <AlertDescription>
-                <p>Manifest written to:</p>
+                <p>{t('settings.extension.install.manifest')}</p>
                 <code className="mt-1 block break-all rounded bg-muted px-2 py-1 font-mono text-xs">
                   {installResult.manifestPath}
                 </code>
                 {installResult.socketPath === undefined ? null : (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Socket: <code className="font-mono">{installResult.socketPath}</code>
+                    {t('settings.extension.install.socket')}{' '}
+                    <code className="font-mono">{installResult.socketPath}</code>
                   </p>
                 )}
               </AlertDescription>
@@ -355,14 +369,16 @@ export function ExtensionSettingsPage({
             <Alert>
               <CircleCheck />
               <AlertTitle>
-                {uninstallResult.removed ? 'Native host uninstalled' : 'No manifest found'}
+                {uninstallResult.removed
+                  ? t('settings.extension.uninstall.title')
+                  : t('settings.extension.uninstall.noManifest')}
               </AlertTitle>
               <AlertDescription>
                 <p>{uninstallResult.manifestPath}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {uninstallResult.configRemoved
-                    ? 'The shared token/socket config was removed.'
-                    : 'The shared config was kept because another browser still has a manifest.'}
+                    ? t('settings.extension.uninstall.configRemoved')
+                    : t('settings.extension.uninstall.configKept')}
                 </p>
               </AlertDescription>
             </Alert>
@@ -372,20 +388,17 @@ export function ExtensionSettingsPage({
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Verify the bridge</CardTitle>
-          <CardDescription>How the extension proves the connection end to end.</CardDescription>
+          <CardTitle>{t('settings.extension.verify.title')}</CardTitle>
+          <CardDescription>{t('settings.extension.verify.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm text-muted-foreground">
           <div className="flex items-start gap-2">
             <Plug aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <p>Open the extension popup and wait for the status badge to read Connected.</p>
+            <p>{t('settings.extension.verify.popup')}</p>
           </div>
           <div className="flex items-start gap-2">
             <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <p>
-              The host authenticates with a per-user token stored with owner-only permissions. A
-              mismatched extension ID produces a manifest error instead of a silent disconnect.
-            </p>
+            <p>{t('settings.extension.verify.token')}</p>
           </div>
         </CardContent>
       </Card>

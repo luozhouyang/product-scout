@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider, type Locale } from '../../i18n';
 import { DatabaseSettings, formatBytes } from './database-settings';
 
 const { useIpcQueryMock, invokeIpcMock } = vi.hoisted(() => ({
@@ -49,9 +50,18 @@ function mockInfo(
   return { refetch };
 }
 
+function renderSettings(locale: Locale = 'zh-CN') {
+  return render(
+    <I18nProvider initialLocale={locale}>
+      <DatabaseSettings />
+    </I18nProvider>,
+  );
+}
+
 beforeEach(() => {
   useIpcQueryMock.mockReset();
   invokeIpcMock.mockReset();
+  window.localStorage.clear();
 });
 
 describe('formatBytes', () => {
@@ -67,13 +77,27 @@ describe('DatabaseSettings', () => {
   it('renders the live database path, size, WAL mode and schema version', () => {
     mockInfo(INFO);
 
-    render(<DatabaseSettings />);
+    renderSettings();
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('database.getInfo');
     expect(screen.getByText(DATABASE_PATH)).toBeInTheDocument();
     expect(screen.getByText('200 KB')).toBeInTheDocument();
-    expect(screen.getAllByText('WAL enabled').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('已启用 WAL').length).toBeGreaterThan(0);
     expect(screen.getByText(SCHEMA_VERSION)).toBeInTheDocument();
+    expect(screen.getByText('路径')).toBeInTheDocument();
+    expect(screen.getByText('架构版本')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '立即备份' })).toBeInTheDocument();
+  });
+
+  it('renders English copy with the same diagnostics', () => {
+    mockInfo(INFO);
+
+    renderSettings('en');
+
+    expect(screen.getByRole('heading', { name: 'Database' })).toBeInTheDocument();
+    expect(screen.getByText('Path')).toBeInTheDocument();
+    expect(screen.getByText('Schema version')).toBeInTheDocument();
+    expect(screen.getAllByText('WAL enabled').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Backup now' })).toBeInTheDocument();
   });
 
@@ -81,11 +105,11 @@ describe('DatabaseSettings', () => {
     mockInfo(INFO);
     invokeIpcMock.mockResolvedValue(BACKUP_RESULT);
 
-    render(<DatabaseSettings />);
-    await userEvent.click(screen.getByRole('button', { name: 'Backup now' }));
+    renderSettings();
+    await userEvent.click(screen.getByRole('button', { name: '立即备份' }));
 
     await waitFor(() => expect(invokeIpcMock).toHaveBeenCalledWith('database.backup', {}));
-    expect(await screen.findByText('Backup created')).toBeInTheDocument();
+    expect(await screen.findByText('备份已创建')).toBeInTheDocument();
     expect(screen.getByText(BACKUP_RESULT.filePath)).toBeInTheDocument();
     expect(screen.getByText(/5 MB/)).toBeInTheDocument();
   });
@@ -100,17 +124,17 @@ describe('DatabaseSettings', () => {
         }),
     );
 
-    render(<DatabaseSettings />);
-    await userEvent.click(screen.getByRole('button', { name: 'Backup now' }));
+    renderSettings();
+    await userEvent.click(screen.getByRole('button', { name: '立即备份' }));
 
-    expect(screen.getByRole('button', { name: 'Backing up…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '正在备份…' })).toBeDisabled();
 
     await act(async () => {
       resolveBackup?.(BACKUP_RESULT);
     });
 
-    expect(await screen.findByText('Backup created')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Backup now' })).not.toBeDisabled();
+    expect(await screen.findByText('备份已创建')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '立即备份' })).not.toBeDisabled();
   });
 
   it('shows a backup error instead of a success state', async () => {
@@ -120,18 +144,18 @@ describe('DatabaseSettings', () => {
       message: 'No space left on device',
     });
 
-    render(<DatabaseSettings />);
-    await userEvent.click(screen.getByRole('button', { name: 'Backup now' }));
+    renderSettings();
+    await userEvent.click(screen.getByRole('button', { name: '立即备份' }));
 
     expect(await screen.findByText('DATABASE_ERROR')).toBeInTheDocument();
     expect(screen.getByText('No space left on device')).toBeInTheDocument();
-    expect(screen.queryByText('Backup created')).not.toBeInTheDocument();
+    expect(screen.queryByText('备份已创建')).not.toBeInTheDocument();
   });
 
   it('shows a loading skeleton while diagnostics load', () => {
     mockInfo(undefined, { isLoading: true });
 
-    const { container } = render(<DatabaseSettings />);
+    const { container } = renderSettings();
 
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
   });
@@ -141,11 +165,11 @@ describe('DatabaseSettings', () => {
       error: new Error('Database diagnostics are not available yet'),
     });
 
-    render(<DatabaseSettings />);
+    renderSettings();
 
-    expect(screen.getByText('Database diagnostics unavailable')).toBeInTheDocument();
+    expect(screen.getByText('数据库诊断不可用')).toBeInTheDocument();
     expect(screen.getByText('Database diagnostics are not available yet')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await userEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(refetch).toHaveBeenCalled();
   });
 });

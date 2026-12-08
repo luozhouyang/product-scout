@@ -19,6 +19,7 @@ import type { ReactNode } from 'react';
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 import { invokeIpc, isIpcClientError } from '../../lib/ipc';
 
 interface ActionError {
@@ -26,7 +27,7 @@ interface ActionError {
   message: string;
 }
 
-function toActionError(error: unknown): ActionError {
+function toActionError(error: unknown, fallback: string): ActionError {
   if (isIpcClientError(error)) {
     return {
       code: error.code,
@@ -40,7 +41,7 @@ function toActionError(error: unknown): ActionError {
       message: error.message,
     };
   }
-  return { message: 'The database backup failed.' };
+  return { message: fallback };
 }
 
 /** Human-readable byte size; keeps small values exact and rounds large ones. */
@@ -71,6 +72,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function DatabaseSettings() {
+  const t = useT();
   const { data, error, isLoading, refetch } = useIpcQuery('database.getInfo');
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [backupResult, setBackupResult] = useState<DatabaseBackupResult | undefined>(undefined);
@@ -85,7 +87,7 @@ export function DatabaseSettings() {
         const result = await invokeIpc('database.backup', {});
         setBackupResult(result);
       } catch (caught) {
-        setBackupError(toActionError(caught));
+        setBackupError(toActionError(caught, t('settings.database.backups.errorFallback')));
       } finally {
         setIsBackingUp(false);
       }
@@ -95,12 +97,14 @@ export function DatabaseSettings() {
   return (
     <PageShell>
       <PageHeader
-        title="Database"
-        description="Inspect the local SQLite store and create an on-demand backup."
+        title={t('settings.database.title')}
+        description={t('settings.database.description')}
         actions={
           data === undefined ? null : (
             <Badge variant={data.walMode ? 'default' : 'secondary'}>
-              {data.walMode ? 'WAL enabled' : 'WAL disabled'}
+              {data.walMode
+                ? t('settings.database.wal.enabled')
+                : t('settings.database.wal.disabled')}
             </Badge>
           )
         }
@@ -109,7 +113,7 @@ export function DatabaseSettings() {
       {error !== null && error !== undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>Database diagnostics unavailable</AlertTitle>
+          <AlertTitle>{t('settings.database.error.title')}</AlertTitle>
           <AlertDescription>
             <p>{error.message}</p>
             <Button
@@ -120,7 +124,7 @@ export function DatabaseSettings() {
                 void refetch();
               }}
             >
-              Retry
+              {t('settings.database.error.retry')}
             </Button>
           </AlertDescription>
         </Alert>
@@ -131,33 +135,35 @@ export function DatabaseSettings() {
       ) : data === undefined ? null : (
         <Card size="sm">
           <CardHeader>
-            <CardTitle>Local store</CardTitle>
-            <CardDescription>
-              Values come from the live SQLite handle and its files on disk.
-            </CardDescription>
+            <CardTitle>{t('settings.database.store.title')}</CardTitle>
+            <CardDescription>{t('settings.database.store.description')}</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="flex flex-col gap-3">
-              <InfoRow label="Path">
+              <InfoRow label={t('settings.database.field.path')}>
                 <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-xs">
                   {data.path}
                 </code>
               </InfoRow>
               <Separator />
-              <InfoRow label="Size">{formatBytes(data.sizeBytes)}</InfoRow>
-              <InfoRow label="Journal mode">
+              <InfoRow label={t('settings.database.field.size')}>
+                {formatBytes(data.sizeBytes)}
+              </InfoRow>
+              <InfoRow label={t('settings.database.field.journalMode')}>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={data.walMode ? 'default' : 'secondary'}>
-                    {data.walMode ? 'WAL enabled' : 'WAL disabled'}
+                    {data.walMode
+                      ? t('settings.database.wal.enabled')
+                      : t('settings.database.wal.disabled')}
                   </Badge>
                   <span className="text-sm text-muted-foreground">
                     {data.walMode
-                      ? 'Readers can continue while a write is in progress.'
-                      : 'The database is not using write-ahead logging.'}
+                      ? t('settings.database.wal.detailEnabled')
+                      : t('settings.database.wal.detailDisabled')}
                   </span>
                 </div>
               </InfoRow>
-              <InfoRow label="Schema version">
+              <InfoRow label={t('settings.database.field.schemaVersion')}>
                 <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-xs">
                   {data.schemaVersion}
                 </code>
@@ -169,14 +175,13 @@ export function DatabaseSettings() {
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Backups</CardTitle>
-          <CardDescription>
-            Create a consistent copy of the local database. The backup service writes a temporary
-            file and renames it into place, so a failure cannot overwrite an existing backup.
-          </CardDescription>
+          <CardTitle>{t('settings.database.backups.title')}</CardTitle>
+          <CardDescription>{t('settings.database.backups.description')}</CardDescription>
           <CardAction>
             <Button size="sm" disabled={isBackingUp} onClick={backupNow}>
-              {isBackingUp ? 'Backing up…' : 'Backup now'}
+              {isBackingUp
+                ? t('settings.database.backups.running')
+                : t('settings.database.backups.action')}
             </Button>
           </CardAction>
         </CardHeader>
@@ -184,7 +189,9 @@ export function DatabaseSettings() {
           {backupError === undefined ? null : (
             <Alert variant="destructive">
               <CircleAlert />
-              <AlertTitle>{backupError.code ?? 'Backup failed'}</AlertTitle>
+              <AlertTitle>
+                {backupError.code ?? t('settings.database.backups.errorTitle')}
+              </AlertTitle>
               <AlertDescription>{backupError.message}</AlertDescription>
             </Alert>
           )}
@@ -192,15 +199,12 @@ export function DatabaseSettings() {
           {backupResult === undefined ? (
             <div className="flex items-start gap-2 text-sm text-muted-foreground">
               <DatabaseZap aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              <p>
-                No backup created in this session. The current IPC contract reports the latest
-                manual backup, not backup history.
-              </p>
+              <p>{t('settings.database.backups.none')}</p>
             </div>
           ) : (
             <Alert>
               <CircleCheck />
-              <AlertTitle>Backup created</AlertTitle>
+              <AlertTitle>{t('settings.database.backups.created')}</AlertTitle>
               <AlertDescription>
                 <code className="mt-1 block break-all rounded bg-muted px-2 py-1 font-mono text-xs">
                   {backupResult.filePath}

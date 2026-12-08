@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@product-intelligence/ui/components/card';
+import { Input } from '@product-intelligence/ui/components/input';
 import { Skeleton } from '@product-intelligence/ui/components/skeleton';
 import {
   Table,
@@ -20,30 +21,31 @@ import {
 } from '@product-intelligence/ui/components/table';
 import type { Platform } from '@product-intelligence/contracts';
 import { CircleAlert, CircleCheck, CircleMinus, Store } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { EmptyState } from '../../components/empty-state';
 import { PageHeader } from '../../components/page-header';
 import { PageShell } from '../../components/page-shell';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 import { invokeIpc, isIpcClientError } from '../../lib/ipc';
 
 const CAPABILITY_COLUMNS = [
-  { key: 'searchProducts', label: 'Search' },
-  { key: 'getProductDetail', label: 'Listing detail' },
-  { key: 'getSellerDetail', label: 'Seller detail' },
-  { key: 'getReviews', label: 'Reviews' },
-  { key: 'getSearchMetrics', label: 'Search metrics' },
-  { key: 'getSalesMetrics', label: 'Sales metrics' },
+  'searchProducts',
+  'getProductDetail',
+  'getSellerDetail',
+  'getReviews',
+  'getSearchMetrics',
+  'getSalesMetrics',
 ] as const;
 
-type CapabilityKey = (typeof CAPABILITY_COLUMNS)[number]['key'];
+type CapabilityKey = (typeof CAPABILITY_COLUMNS)[number];
 
 interface DocumentedPlatform {
   readonly key: string;
   readonly label: string;
   readonly capabilities: Readonly<Record<CapabilityKey, boolean>>;
-  readonly limitation: string;
+  readonly limitationKey: string;
 }
 
 /**
@@ -65,7 +67,7 @@ const DOCUMENTED_PLATFORMS: readonly DocumentedPlatform[] = [
       getSearchMetrics: false,
       getSalesMetrics: false,
     },
-    limitation: 'Search and sales metrics stay unsupported; they are never inferred from results.',
+    limitationKey: 'settings.platforms.limitation.etsy',
   },
   {
     key: 'temu',
@@ -78,7 +80,7 @@ const DOCUMENTED_PLATFORMS: readonly DocumentedPlatform[] = [
       getSearchMetrics: false,
       getSalesMetrics: false,
     },
-    limitation: 'No seller page extraction, search metrics or sales metrics.',
+    limitationKey: 'settings.platforms.limitation.temu',
   },
 ];
 
@@ -87,7 +89,7 @@ interface ActionError {
   message: string;
 }
 
-function toActionError(error: unknown): ActionError {
+function toActionError(error: unknown, fallback: string): ActionError {
   if (isIpcClientError(error)) {
     return {
       code: error.code,
@@ -101,18 +103,53 @@ function toActionError(error: unknown): ActionError {
       message: error.message,
     };
   }
-  return { message: 'The platform could not be updated.' };
+  return { message: fallback };
 }
 
 function PlatformRow({
   platform,
-  pending,
+  togglePending,
+  renamePending,
   onToggle,
+  onRename,
 }: {
   platform: Platform;
-  pending: boolean;
+  togglePending: boolean;
+  renamePending: boolean;
   onToggle: (platform: Platform) => void;
+  onRename: (platform: Platform, displayName: string) => Promise<boolean>;
 }) {
+  const t = useT();
+  const inputId = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(platform.displayName);
+  const [validationError, setValidationError] = useState<string | undefined>(undefined);
+  const busy = togglePending || renamePending;
+
+  const beginEditing = (): void => {
+    setDraft(platform.displayName);
+    setValidationError(undefined);
+    setEditing(true);
+  };
+
+  const cancelEditing = (): void => {
+    setValidationError(undefined);
+    setEditing(false);
+  };
+
+  const save = async (): Promise<void> => {
+    const displayName = draft.trim();
+    if (displayName.length === 0) {
+      setValidationError(t('settings.platforms.rename.empty'));
+      return;
+    }
+    const saved = await onRename(platform, displayName);
+    if (saved) {
+      setValidationError(undefined);
+      setEditing(false);
+    }
+  };
+
   return (
     <Card size="sm">
       <CardHeader>
@@ -122,37 +159,101 @@ function PlatformRow({
         </CardDescription>
         <CardAction>
           <Badge variant={platform.enabled ? 'default' : 'secondary'}>
-            {platform.enabled ? 'Enabled' : 'Disabled'}
+            {platform.enabled
+              ? t('settings.platforms.status.enabled')
+              : t('settings.platforms.status.disabled')}
           </Badge>
         </CardAction>
       </CardHeader>
-      <CardContent className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-md text-sm text-muted-foreground">
-          {platform.enabled
-            ? 'Allowed to be requested by collection and research runs. This is local configuration, not a guarantee: requests can still fail and unsupported capabilities stay unsupported.'
-            : 'Not requested by collection and research runs. Enable it to allow requests; unsupported capabilities stay unsupported either way.'}
-        </p>
-        <Button
-          size="sm"
-          variant={platform.enabled ? 'outline' : 'default'}
-          disabled={pending}
-          aria-pressed={platform.enabled}
-          onClick={() => onToggle(platform)}
-        >
-          {pending
-            ? 'Updating…'
-            : platform.enabled
-              ? `Disable ${platform.displayName}`
-              : `Enable ${platform.displayName}`}
-        </Button>
+      <CardContent className="flex flex-col gap-3">
+        {editing ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <label htmlFor={inputId} className="text-sm font-medium">
+              {t('settings.platforms.rename.label')}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                id={inputId}
+                aria-label={t('settings.platforms.rename.label')}
+                value={draft}
+                disabled={renamePending}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setValidationError(undefined);
+                }}
+              />
+              <Button type="submit" size="sm" disabled={renamePending}>
+                {renamePending
+                  ? t('settings.platforms.rename.saving')
+                  : t('settings.platforms.rename.save')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={renamePending}
+                onClick={cancelEditing}
+              >
+                {t('settings.platforms.rename.cancel')}
+              </Button>
+            </div>
+            {validationError === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {validationError}
+              </p>
+            )}
+          </form>
+        ) : (
+          <div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              aria-label={t('settings.platforms.rename.editAria', {
+                name: platform.displayName,
+              })}
+              onClick={beginEditing}
+            >
+              {t('settings.platforms.rename.edit')}
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-md text-sm text-muted-foreground">
+            {platform.enabled
+              ? t('settings.platforms.row.enabled')
+              : t('settings.platforms.row.disabled')}
+          </p>
+          <Button
+            size="sm"
+            variant={platform.enabled ? 'outline' : 'default'}
+            disabled={busy}
+            aria-pressed={platform.enabled}
+            onClick={() => onToggle(platform)}
+          >
+            {togglePending
+              ? t('settings.platforms.action.updating')
+              : platform.enabled
+                ? t('settings.platforms.action.disable', { name: platform.displayName })
+                : t('settings.platforms.action.enable', { name: platform.displayName })}
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
 }
 
 export function PlatformSettings() {
+  const t = useT();
   const { data, error, isLoading, refetch } = useIpcQuery('platforms.list');
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [renamePendingIds, setRenamePendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<ActionError | undefined>(undefined);
 
   const toggle = (platform: Platform): void => {
@@ -170,7 +271,7 @@ export function PlatformSettings() {
         });
         await refetch();
       } catch (caught) {
-        setActionError(toActionError(caught));
+        setActionError(toActionError(caught, t('settings.platforms.actionError.fallback')));
       } finally {
         setPendingIds((current) => {
           const next = new Set(current);
@@ -181,17 +282,43 @@ export function PlatformSettings() {
     })();
   };
 
+  const rename = async (platform: Platform, displayName: string): Promise<boolean> => {
+    setRenamePendingIds((current) => {
+      const next = new Set(current);
+      next.add(platform.id);
+      return next;
+    });
+    setActionError(undefined);
+    try {
+      await invokeIpc('platforms.update', { id: platform.id, displayName });
+      await refetch();
+      return true;
+    } catch (caught) {
+      setActionError(toActionError(caught, t('settings.platforms.actionError.fallback')));
+      return false;
+    } finally {
+      setRenamePendingIds((current) => {
+        const next = new Set(current);
+        next.delete(platform.id);
+        return next;
+      });
+    }
+  };
+
   const enabledCount = data?.filter((platform) => platform.enabled).length ?? 0;
 
   return (
     <PageShell>
       <PageHeader
-        title="Platforms"
-        description="Choose which marketplaces this workspace may request during collection and research. The list is stored locally."
+        title={t('settings.platforms.title')}
+        description={t('settings.platforms.description')}
         actions={
           data === undefined ? null : (
             <Badge variant="outline">
-              {enabledCount} of {data.length} enabled
+              {t('settings.platforms.badge.enabledCount', {
+                enabled: enabledCount,
+                total: data.length,
+              })}
             </Badge>
           )
         }
@@ -200,7 +327,7 @@ export function PlatformSettings() {
       {error !== null && error !== undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>Platform catalogue unavailable</AlertTitle>
+          <AlertTitle>{t('settings.platforms.error.title')}</AlertTitle>
           <AlertDescription>
             <p>{error.message}</p>
             <Button
@@ -211,7 +338,7 @@ export function PlatformSettings() {
                 void refetch();
               }}
             >
-              Retry
+              {t('settings.platforms.error.retry')}
             </Button>
           </AlertDescription>
         </Alert>
@@ -225,17 +352,19 @@ export function PlatformSettings() {
       ) : data === undefined ? null : data.length === 0 ? (
         <EmptyState
           icon={Store}
-          title="No platforms configured"
-          description="The platform catalogue is empty. Supported marketplaces appear here once they are added to the local database."
+          title={t('settings.platforms.empty.title')}
+          description={t('settings.platforms.empty.description')}
         />
       ) : (
-        <section aria-label="Platform status" className="flex flex-col gap-3">
+        <section aria-label={t('settings.platforms.status.aria')} className="flex flex-col gap-3">
           {data.map((platform) => (
             <PlatformRow
               key={platform.id}
               platform={platform}
-              pending={pendingIds.has(platform.id)}
+              togglePending={pendingIds.has(platform.id)}
+              renamePending={renamePendingIds.has(platform.id)}
               onToggle={toggle}
+              onRename={rename}
             />
           ))}
         </section>
@@ -244,36 +373,33 @@ export function PlatformSettings() {
       {actionError === undefined ? null : (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>{actionError.code ?? 'Platform update failed'}</AlertTitle>
+          <AlertTitle>{actionError.code ?? t('settings.platforms.actionError.title')}</AlertTitle>
           <AlertDescription>{actionError.message}</AlertDescription>
         </Alert>
       )}
 
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Connector capability matrix</CardTitle>
-          <CardDescription>
-            Documented connector capabilities, not live status. A missing capability is reported as
-            unsupported instead of being inferred from whatever the page happens to show.
-          </CardDescription>
+          <CardTitle>{t('settings.platforms.matrix.title')}</CardTitle>
+          <CardDescription>{t('settings.platforms.matrix.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               <CircleCheck aria-hidden="true" className="size-3.5" />
-              Supported
+              {t('settings.platforms.matrix.supported')}
             </span>
             <span className="inline-flex items-center gap-1">
               <CircleMinus aria-hidden="true" className="size-3.5" />
-              Not supported
+              {t('settings.platforms.matrix.notSupported')}
             </span>
           </div>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Platform</TableHead>
+                <TableHead>{t('settings.platforms.matrix.platform')}</TableHead>
                 {CAPABILITY_COLUMNS.map((column) => (
-                  <TableHead key={column.key}>{column.label}</TableHead>
+                  <TableHead key={column}>{t(`settings.platforms.capability.${column}`)}</TableHead>
                 ))}
               </TableRow>
             </TableHeader>
@@ -283,13 +409,13 @@ export function PlatformSettings() {
                   <TableCell className="whitespace-normal">
                     <p className="font-medium">{documented.label}</p>
                     <p className="max-w-xs text-xs text-muted-foreground">
-                      {documented.limitation}
+                      {t(documented.limitationKey)}
                     </p>
                   </TableCell>
                   {CAPABILITY_COLUMNS.map((column) => {
-                    const supported = documented.capabilities[column.key];
+                    const supported = documented.capabilities[column];
                     return (
-                      <TableCell key={column.key}>
+                      <TableCell key={column}>
                         <span className="inline-flex items-center">
                           {supported ? (
                             <CircleCheck aria-hidden="true" className="size-4 text-foreground" />
@@ -300,7 +426,9 @@ export function PlatformSettings() {
                             />
                           )}
                           <span className="sr-only">
-                            {supported ? 'Supported' : 'Not supported'}
+                            {supported
+                              ? t('settings.platforms.matrix.supported')
+                              : t('settings.platforms.matrix.notSupported')}
                           </span>
                         </span>
                       </TableCell>
