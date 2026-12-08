@@ -260,10 +260,21 @@ describe('createLogger', () => {
         });
       });
 
-      const files = readdirSync(logsDir);
-      const logFile = files.find((file) => file.endsWith('.log'));
+      // pino-roll may create the daily file just after `flush` resolves, so
+      // poll briefly instead of racing the transport's file creation.
+      let logFile: string | undefined;
+      let content = '';
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        logFile = readdirSync(logsDir).find((file) => file.endsWith('.log'));
+        if (logFile !== undefined) {
+          content = readFileSync(join(logsDir, logFile), 'utf8');
+          if (content.includes('transport works')) {
+            break;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
       expect(logFile).toBeDefined();
-      const content = readFileSync(join(logsDir, logFile ?? ''), 'utf8');
       expect(content).toContain('transport works');
       expect(content).toContain('transport-visible');
     } finally {
