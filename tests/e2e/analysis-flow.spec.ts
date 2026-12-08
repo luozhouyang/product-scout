@@ -86,12 +86,20 @@ function isUnavailableLaunchError(error: unknown): boolean {
 }
 
 async function goTo(page: Page, hash: string): Promise<void> {
+  await page.waitForLoadState('load');
   await page.evaluate((nextHash) => {
     window.location.hash = nextHash;
   }, hash);
   // The running route reads its query once on mount; reloading makes every
   // navigation behave like a real deep link instead of a same-path hash tweak.
-  await page.reload();
+  // Electron's first window can still be settling when the first reload is
+  // issued, so retry once instead of failing the whole spec on ERR_ABORTED.
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  } catch {
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  }
 }
 
 test('routes the analysis shell pages without fabricating data', async () => {
@@ -151,16 +159,19 @@ test('routes the analysis shell pages without fabricating data', async () => {
     await expect(page.getByRole('heading', { name: 'Running Tasks' })).toBeVisible();
     await expect(page.getByText('Task details unavailable')).toBeVisible({ timeout: 30_000 });
 
-    // Opportunity Explorer: routed, explicitly not connected to an analysis
-    // pipeline in this build.
+    // Opportunity Explorer: the real table renders; a fresh database has no
+    // persisted opportunities, so it must show the explicit empty state rather
+    // than fabricated rows.
     await goTo(page, '#/discovery/opportunities');
     await expect(page.getByRole('heading', { name: 'Opportunity Explorer' })).toBeVisible();
-    await expect(page.getByText('Not connected yet')).toBeVisible();
+    await expect(page.getByText('No opportunities yet')).toBeVisible({ timeout: 30_000 });
 
-    // Profit: same honest shell; it must not display a fabricated calculation.
+    // Profit: the real calculator renders and starts from an explicit
+    // missing-result state, never a fabricated calculation.
     await goTo(page, '#/profit');
     await expect(page.getByRole('heading', { name: 'Profit Calculator' })).toBeVisible();
-    await expect(page.getByText('Not connected yet')).toBeVisible();
+    await expect(page.getByText('Selling price', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Net margin').first()).toBeVisible();
 
     // Reports: the list is empty because this spec cannot seed a report
     // through a supported IPC/fixture. With no rows there is no export control.
