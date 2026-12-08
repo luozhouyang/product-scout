@@ -1,7 +1,9 @@
 import type { MarketOverview as MarketOverviewData } from '@product-intelligence/contracts';
 import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { MarketOverview } from './market-overview';
 
 const OVERVIEW: MarketOverviewData = {
@@ -20,9 +22,13 @@ const OVERVIEW: MarketOverviewData = {
   warnings: [],
 };
 
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
 describe('MarketOverview', () => {
   it('renders the supplied market metrics', () => {
-    render(<MarketOverview overview={OVERVIEW} />);
+    renderEn(<MarketOverview overview={OVERVIEW} />);
 
     expect(screen.getByRole('heading', { name: 'Listings' })).toBeInTheDocument();
     expect(screen.getByText('1,234')).toBeInTheDocument();
@@ -34,7 +40,7 @@ describe('MarketOverview', () => {
   });
 
   it('never renders a zero for missing sales metrics', () => {
-    render(<MarketOverview overview={OVERVIEW} />);
+    renderEn(<MarketOverview overview={OVERVIEW} />);
 
     expect(screen.getByText('Estimated sales unavailable')).toBeInTheDocument();
     expect(
@@ -43,9 +49,22 @@ describe('MarketOverview', () => {
     expect(screen.queryByText('0')).not.toBeInTheDocument();
   });
 
+  it('keeps the sales caveat in Chinese', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <MarketOverview overview={OVERVIEW} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '刊登数' })).toBeInTheDocument();
+    expect(screen.getByText('预估销量不可用')).toBeInTheDocument();
+    expect(screen.getByText(/不会推断为零/)).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
   it('labels a missing average price as unavailable instead of zero', () => {
     const { averagePrice: _averagePrice, ...withoutPrice } = OVERVIEW;
-    render(<MarketOverview overview={withoutPrice} />);
+    renderEn(<MarketOverview overview={withoutPrice} />);
 
     expect(screen.getByText('Price unavailable')).toBeInTheDocument();
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
@@ -53,7 +72,7 @@ describe('MarketOverview', () => {
   });
 
   it('shows warnings and source caveats verbatim', () => {
-    render(
+    renderEn(
       <MarketOverview overview={{ ...OVERVIEW, warnings: ['Only 12 listings were collected.'] }} />,
     );
 
@@ -62,7 +81,7 @@ describe('MarketOverview', () => {
   });
 
   it('does not present unconfirmed counts as zero when data is unavailable', () => {
-    render(
+    renderEn(
       <MarketOverview
         overview={{
           ...OVERVIEW,
@@ -82,16 +101,22 @@ describe('MarketOverview', () => {
   });
 
   it('renders loading, empty and error states honestly', () => {
-    const { rerender } = render(<MarketOverview isLoading />);
+    const { rerender } = renderEn(<MarketOverview isLoading />);
     expect(screen.getByText('Loading market overview…')).toBeInTheDocument();
 
-    rerender(<MarketOverview />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <MarketOverview />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No market overview yet')).toBeInTheDocument();
 
     rerender(
-      <MarketOverview
-        error={{ code: 'NOT_IMPLEMENTED', message: 'Market overview is not available yet.' }}
-      />,
+      <I18nProvider initialLocale="en">
+        <MarketOverview
+          error={{ code: 'NOT_IMPLEMENTED', message: 'Market overview is not available yet.' }}
+        />
+      </I18nProvider>,
     );
     expect(screen.getByText('Market overview is not available yet')).toBeInTheDocument();
     expect(screen.getByText('Market overview is not available yet.')).toBeInTheDocument();

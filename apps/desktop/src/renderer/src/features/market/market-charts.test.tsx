@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import {
   MarketSelector,
   buildTrendSeries,
@@ -54,8 +55,13 @@ describe('MarketSelector', () => {
   it('marks the selected market and emits its country code', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    render(<MarketSelector value="US" onChange={onChange} />);
+    render(
+      <I18nProvider initialLocale="en">
+        <MarketSelector value="US" onChange={onChange} />
+      </I18nProvider>,
+    );
 
+    expect(screen.getByRole('group', { name: 'Select market' })).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(6);
     expect(screen.getByRole('button', { name: /United States/ })).toHaveAttribute(
       'aria-pressed',
@@ -64,6 +70,17 @@ describe('MarketSelector', () => {
 
     await user.click(screen.getByRole('button', { name: /United Kingdom/ }));
     expect(onChange).toHaveBeenCalledWith('UK');
+  });
+
+  it('localizes the selector label while keeping market names', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <MarketSelector value="US" onChange={vi.fn()} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('group', { name: '选择市场' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /United States/ })).toBeInTheDocument();
   });
 });
 
@@ -99,6 +116,7 @@ describe('market formatting helpers', () => {
     expect(formatPrice(19.99, 'USD')).toBe('$19.99');
     expect(formatPrice(19.99)).toBe('19.99');
     expect(formatObservedPeriod('2026-02-01T00:00:00.000Z')).toBe('Feb 2026');
+    expect(formatObservedPeriod('2026-02-01T00:00:00.000Z', 'zh-CN')).toBe('2026年2月');
     expect(formatObservedPeriod('not-a-date')).toBe('not-a-date');
   });
 

@@ -18,6 +18,8 @@ import { cn } from '@product-intelligence/ui/lib/utils';
 import { CircleAlert } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts';
 
+import { useI18n, useT, type TranslateFunction } from '../../i18n';
+
 /**
  * Markets exposed by the first-phase Market Intelligence workspace. The id is
  * the market country code accepted by `market.*` inputs; the display name is
@@ -56,7 +58,10 @@ export interface MarketViewError {
  * copied so `exactOptionalPropertyTypes` callers can pass the result straight
  * through and tests can build plain error objects.
  */
-export function normalizeMarketError(error: unknown): MarketViewError | null {
+export function normalizeMarketError(
+  error: unknown,
+  fallbackMessage = 'The market data could not be loaded.',
+): MarketViewError | null {
   if (error === null || error === undefined) {
     return null;
   }
@@ -65,17 +70,21 @@ export function normalizeMarketError(error: unknown): MarketViewError | null {
   const message =
     typeof candidate?.message === 'string' && candidate.message.length > 0
       ? candidate.message
-      : 'The market data could not be loaded.';
+      : fallbackMessage;
   const code =
     typeof candidate?.code === 'string' && candidate.code.length > 0 ? candidate.code : undefined;
 
   return code === undefined ? { message } : { code, message };
 }
 
-export function marketErrorTitle(error: MarketViewError, subject: string): string {
+export function marketErrorTitle(
+  error: MarketViewError,
+  subject: string,
+  t: TranslateFunction,
+): string {
   return error.code === 'NOT_IMPLEMENTED'
-    ? `${subject} is not available yet`
-    : `Could not load ${subject.toLowerCase()}`;
+    ? t('market.error.notImplemented', { subject })
+    : t('market.error.loadFailed', { subject: subject.toLowerCase() });
 }
 
 export function formatCount(value: number): string {
@@ -108,11 +117,11 @@ export function formatPriceRange(
   return `${formatPrice(range.minimum, currency)} – ${formatPrice(range.maximum, currency)}`;
 }
 
-export function formatObservedPeriod(value: string): string {
+export function formatObservedPeriod(value: string, locale = 'en-US'): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleDateString('en-US', { year: 'numeric', month: 'short' });
+    : date.toLocaleDateString(locale, { year: 'numeric', month: 'short' });
 }
 
 export interface MarketSelectorProps {
@@ -122,8 +131,9 @@ export interface MarketSelectorProps {
 
 /** Shared market selector; the selected country code is the IPC `marketId`. */
 export function MarketSelector({ value, onChange }: MarketSelectorProps) {
+  const t = useT();
   return (
-    <div role="group" aria-label="Select market" className="flex flex-wrap gap-2">
+    <div role="group" aria-label={t('market.selector.label')} className="flex flex-wrap gap-2">
       {MARKET_OPTIONS.map((option) => (
         <Button
           key={option.id}
@@ -151,6 +161,7 @@ export interface MarketWarningsProps {
 
 /** Data-quality warnings and source caveats, rendered verbatim. */
 export function MarketWarnings({ warnings, unavailable = false, title }: MarketWarningsProps) {
+  const t = useT();
   if (warnings.length === 0) {
     return null;
   }
@@ -159,7 +170,8 @@ export function MarketWarnings({ warnings, unavailable = false, title }: MarketW
     <Alert variant={unavailable ? 'destructive' : 'default'}>
       <CircleAlert />
       <AlertTitle>
-        {title ?? (unavailable ? 'Market data unavailable' : 'Data quality warnings')}
+        {title ??
+          (unavailable ? t('market.warnings.unavailable') : t('market.warnings.dataQuality'))}
       </AlertTitle>
       <AlertDescription>
         <ul className="flex list-disc flex-col gap-1 pl-4">
@@ -221,6 +233,7 @@ export interface PriceRangeChartProps {
  * and optional average are drawn; no synthetic distribution is invented.
  */
 export function PriceRangeChart({ range, average, currency }: PriceRangeChartProps) {
+  const t = useT();
   const span = range.maximum - range.minimum;
   const averagePercent =
     average === undefined || span <= 0
@@ -231,7 +244,10 @@ export function PriceRangeChart({ range, average, currency }: PriceRangeChartPro
     <div className="flex flex-col gap-2">
       <div
         role="img"
-        aria-label={`Price range from ${formatPrice(range.minimum, currency)} to ${formatPrice(range.maximum, currency)}`}
+        aria-label={t('market.competition.priceRange.aria', {
+          min: formatPrice(range.minimum, currency),
+          max: formatPrice(range.maximum, currency),
+        })}
         className="relative h-2 rounded-full bg-muted"
       >
         <div className="absolute inset-0 rounded-full bg-primary/25" />
@@ -271,12 +287,15 @@ export interface TrendSeries {
  * the same keyword and period appear twice; periods without an observation
  * are absent rather than filled with an inferred value.
  */
-export function buildTrendSeries(observations: readonly TrendObservation[]): TrendSeries {
+export function buildTrendSeries(
+  observations: readonly TrendObservation[],
+  labelKeyword: (id: string) => string = (id) => `Keyword ${id}`,
+): TrendSeries {
   const keywordIds = [...new Set(observations.map((observation) => observation.keywordId))].sort();
   const keywords = keywordIds.map((id, index) => ({
     id,
     dataKey: `keyword_${index}`,
-    label: `Keyword ${id}`,
+    label: labelKeyword(id),
     color: `var(--chart-${(index % 5) + 1})`,
   }));
 
@@ -308,6 +327,19 @@ export interface TrendLineChartProps {
 
 /** Multi-keyword trend line chart built only from supplied observations. */
 export function TrendLineChart({ series }: TrendLineChartProps) {
+  const t = useT();
+  const { locale } = useI18n();
+  const dateLocale = locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+  const observations = t(
+    series.observationCount === 1
+      ? 'market.trend.observations.one'
+      : 'market.trend.observations.other',
+    { count: series.observationCount },
+  );
+  const keywords = t(
+    series.keywords.length === 1 ? 'market.trend.keywords.one' : 'market.trend.keywords.other',
+    { count: series.keywords.length },
+  );
   const config: ChartConfig = Object.fromEntries(
     series.keywords.map((keyword) => [
       keyword.dataKey,
@@ -322,7 +354,7 @@ export function TrendLineChart({ series }: TrendLineChartProps) {
         className="min-h-64 w-full"
         initialDimension={{ width: 720, height: 288 }}
         role="img"
-        aria-label="Keyword trend line chart"
+        aria-label={t('market.trend.chart.aria')}
       >
         <LineChart data={series.points} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} />
@@ -331,7 +363,7 @@ export function TrendLineChart({ series }: TrendLineChartProps) {
             tickLine={false}
             axisLine={false}
             minTickGap={24}
-            tickFormatter={formatObservedPeriod}
+            tickFormatter={(value: string) => formatObservedPeriod(value, dateLocale)}
           />
           <YAxis domain={['auto', 'auto']} width={48} tickLine={false} axisLine={false} />
           <ChartTooltip
@@ -344,6 +376,7 @@ export function TrendLineChart({ series }: TrendLineChartProps) {
                       : typeof value === 'number'
                         ? String(value)
                         : '',
+                    dateLocale,
                   )
                 }
               />
@@ -365,9 +398,7 @@ export function TrendLineChart({ series }: TrendLineChartProps) {
         </LineChart>
       </ChartContainer>
       <figcaption className="text-xs leading-5 text-muted-foreground">
-        {series.observationCount} observation{series.observationCount === 1 ? '' : 's'} across{' '}
-        {series.keywords.length} keyword{series.keywords.length === 1 ? '' : 's'}. Periods without
-        an observation are left blank; no values are interpolated.
+        {t('market.trend.figcaption', { observations, keywords })}
       </figcaption>
     </figure>
   );

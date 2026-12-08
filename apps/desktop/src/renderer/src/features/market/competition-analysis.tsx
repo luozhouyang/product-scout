@@ -11,6 +11,7 @@ import { Progress } from '@product-intelligence/ui/components/progress';
 import { Info } from 'lucide-react';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 import {
   MarketMetricCard,
   MarketWarnings,
@@ -43,14 +44,16 @@ export function CompetitionAnalysis({
   error,
   currency,
 }: CompetitionAnalysisProps) {
+  const t = useT();
+
   if (isLoading === true) {
-    return <EmptyState title="Loading competition analysis…" />;
+    return <EmptyState title={t('market.competition.loading')} />;
   }
 
   if (error !== undefined && error !== null) {
     return (
       <EmptyState
-        title={marketErrorTitle(error, 'Competition analysis')}
+        title={marketErrorTitle(error, t('market.competition.subject'), t)}
         description={error.message}
       />
     );
@@ -59,8 +62,8 @@ export function CompetitionAnalysis({
   if (analysis === undefined) {
     return (
       <EmptyState
-        title="No competition analysis yet"
-        description="Choose a market to load competitor counts, price bands and seller concentration."
+        title={t('market.competition.empty.title')}
+        description={t('market.competition.empty.description')}
       />
     );
   }
@@ -73,42 +76,42 @@ export function CompetitionAnalysis({
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MarketMetricCard
-          label="Competitors"
+          label={t('market.competition.competitors.label')}
           value={formatCount(analysis.competitorCount)}
-          detail="Distinct competitors recorded for this market."
+          detail={t('market.competition.competitors.detail')}
         />
         <MarketMetricCard
-          label="Average price"
+          label={t('market.metric.averagePrice')}
           value={
             analysis.averagePrice === undefined
-              ? 'Average price unavailable'
+              ? t('market.competition.averagePrice.unavailable')
               : formatPrice(analysis.averagePrice, currency)
           }
           unavailable={analysis.averagePrice === undefined}
           detail={
             analysis.averagePrice === undefined
-              ? 'No average price was supplied for the competition payload.'
-              : 'Mean competitor price in the market currency.'
+              ? t('market.competition.averagePrice.unavailableDetail')
+              : t('market.competition.averagePrice.detail')
           }
         />
         <MarketMetricCard
-          label="Price range"
+          label={t('market.competition.priceRange.label')}
           value={
             analysis.priceRange === undefined
-              ? 'Price range unavailable'
+              ? t('market.competition.priceRange.unavailable')
               : formatPriceRange(analysis.priceRange, currency)
           }
           unavailable={analysis.priceRange === undefined}
           detail={
             analysis.priceRange === undefined
-              ? 'No minimum or maximum price was supplied.'
-              : 'Lowest and highest competitor price observed.'
+              ? t('market.competition.priceRange.unavailableDetail')
+              : t('market.competition.priceRange.detail')
           }
         />
         <MarketMetricCard
-          label="Review/listing concentration"
+          label={t('market.competition.concentration.label')}
           value={formatConfidence(analysis.sellerConcentration)}
-          detail="Share of review and listing activity, not sales share."
+          detail={t('market.competition.concentration.detail')}
         />
       </div>
 
@@ -116,17 +119,19 @@ export function CompetitionAnalysis({
         <Card size="sm">
           <CardHeader>
             <CardTitle role="heading" aria-level={2}>
-              Price range
+              {t('market.competition.priceRange.label')}
             </CardTitle>
             <CardDescription>
               {analysis.priceRange === undefined
-                ? 'No price band was supplied.'
-                : 'Observed minimum and maximum prices; the marker is the average when available.'}
+                ? t('market.competition.priceRange.noBand')
+                : t('market.competition.priceRange.chartDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
             {analysis.priceRange === undefined ? (
-              <p className="text-sm text-muted-foreground">Price range unavailable.</p>
+              <p className="text-sm text-muted-foreground">
+                {t('market.competition.priceRange.empty')}
+              </p>
             ) : (
               <PriceRangeChart
                 range={analysis.priceRange}
@@ -140,24 +145,25 @@ export function CompetitionAnalysis({
         <Card size="sm">
           <CardHeader>
             <CardTitle role="heading" aria-level={2}>
-              Seller concentration
+              {t('market.competition.sellerConcentration.title')}
             </CardTitle>
             <CardDescription>
-              Review and listing concentration derived from collected competitors.
+              {t('market.competition.sellerConcentration.description')}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             <Progress
               value={concentrationPercent}
-              aria-label={`Review and listing concentration ${concentrationPercent}%`}
+              aria-label={t('market.competition.concentration.aria', {
+                percent: concentrationPercent,
+              })}
               className="w-full"
             />
             <p className="text-2xl font-semibold tabular-nums text-foreground">
               {formatConfidence(analysis.sellerConcentration)}
             </p>
             <p className="text-xs leading-5 text-muted-foreground">
-              {concentrationPercent}% of review and listing activity. This is not a sales-market
-              share; the payload provides no sales data.
+              {t('market.competition.concentration.note', { percent: concentrationPercent })}
             </p>
           </CardContent>
         </Card>
@@ -165,12 +171,8 @@ export function CompetitionAnalysis({
 
       <Alert>
         <Info />
-        <AlertTitle>How to read concentration</AlertTitle>
-        <AlertDescription>
-          Concentration is calculated from review counts and listing counts, not from unit or
-          revenue sales. A high value means a few competitors dominate collected review/listing
-          activity; it does not prove they dominate sales.
-        </AlertDescription>
+        <AlertTitle>{t('market.competition.caveat.title')}</AlertTitle>
+        <AlertDescription>{t('market.competition.caveat.description')}</AlertDescription>
       </Alert>
     </div>
   );

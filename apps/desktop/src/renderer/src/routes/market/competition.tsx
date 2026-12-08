@@ -12,23 +12,27 @@ import {
   type MarketCode,
 } from '../../features/market/market-charts';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 
 /** Competition route (§15.1/§15.5), backed by `market.getCompetition`. */
 export function CompetitionAnalysisPage() {
+  const t = useT();
   const [marketId, setMarketId] = useState<MarketCode>(DEFAULT_MARKET_ID);
   const query = useIpcQuery('market.getCompetition', { marketId });
 
   return (
     <PageShell>
       <PageHeader
-        title="Competition Analysis"
-        description={`Competitor counts, price bands and review/listing concentration for ${marketName(marketId)}.`}
+        title={t('market.competition.page.title')}
+        description={t('market.competition.page.description', {
+          market: marketName(marketId),
+        })}
         actions={<MarketSelector value={marketId} onChange={setMarketId} />}
       />
       <CompetitionAnalysis
         analysis={query.data}
         isLoading={query.isLoading}
-        error={normalizeMarketError(query.error)}
+        error={normalizeMarketError(query.error, t('market.error.fallback'))}
         currency={marketCurrency(marketId)}
       />
     </PageShell>

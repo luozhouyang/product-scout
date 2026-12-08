@@ -11,11 +11,13 @@ import {
   type MarketCode,
 } from '../../features/market/market-charts';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
 
 const TREND_OBSERVATION_LIMIT = 200;
 
 /** Trend route (§15.1/§15.5), backed by `market.getTrends`. */
 export function TrendAnalysisPage() {
+  const t = useT();
   const [marketId, setMarketId] = useState<MarketCode>(DEFAULT_MARKET_ID);
   const query = useIpcQuery('market.getTrends', {
     marketId,
@@ -25,14 +27,14 @@ export function TrendAnalysisPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Trend Analysis"
-        description={`Keyword observations over time for ${marketName(marketId)}.`}
+        title={t('market.trend.page.title')}
+        description={t('market.trend.page.description', { market: marketName(marketId) })}
         actions={<MarketSelector value={marketId} onChange={setMarketId} />}
       />
       <TrendAnalysis
         observations={query.data}
         isLoading={query.isLoading}
-        error={normalizeMarketError(query.error)}
+        error={normalizeMarketError(query.error, t('market.error.fallback'))}
       />
     </PageShell>
   );

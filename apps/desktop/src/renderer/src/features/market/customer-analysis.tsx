@@ -9,6 +9,7 @@ import {
 import { Badge } from '@product-intelligence/ui/components/badge';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 import {
   MarketMetricCard,
   MarketWarnings,
@@ -44,14 +45,16 @@ function TextList({ items, emptyMessage }: { items: readonly string[]; emptyMess
  * yet, so no generic personas are synthesized.
  */
 export function CustomerAnalysis({ analysis, isLoading, error }: CustomerAnalysisProps) {
+  const t = useT();
+
   if (isLoading === true) {
-    return <EmptyState title="Loading customer analysis…" />;
+    return <EmptyState title={t('market.customer.loading')} />;
   }
 
   if (error !== undefined && error !== null) {
     return (
       <EmptyState
-        title={marketErrorTitle(error, 'Customer analysis')}
+        title={marketErrorTitle(error, t('market.customer.subject'), t)}
         description={error.message}
       />
     );
@@ -60,8 +63,8 @@ export function CustomerAnalysis({ analysis, isLoading, error }: CustomerAnalysi
   if (analysis === undefined) {
     return (
       <EmptyState
-        title="No customer analysis yet"
-        description="Choose a market to load review-backed segments, pain points and motivations."
+        title={t('market.customer.empty.title')}
+        description={t('market.customer.empty.description')}
       />
     );
   }
@@ -77,23 +80,23 @@ export function CustomerAnalysis({ analysis, isLoading, error }: CustomerAnalysi
 
       {!hasReviewBackedData ? (
         <EmptyState
-          title="No review-backed customer data"
-          description="No segments, pain points or motivations have been derived from reviews for this market. Nothing is inferred until review evidence is collected."
+          title={t('market.customer.noData.title')}
+          description={t('market.customer.noData.description')}
         />
       ) : (
         <div className="grid gap-4 lg:grid-cols-3">
           <Card size="sm" className="lg:col-span-2">
             <CardHeader>
               <CardTitle role="heading" aria-level={2}>
-                Customer segments
+                {t('market.customer.segments.title')}
               </CardTitle>
-              <CardDescription>
-                Segments derived from the market&apos;s collected review evidence.
-              </CardDescription>
+              <CardDescription>{t('market.customer.segments.description')}</CardDescription>
             </CardHeader>
             <CardContent>
               {analysis.segments.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No customer segments reported.</p>
+                <p className="text-sm text-muted-foreground">
+                  {t('market.customer.segments.empty')}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-3">
                   {analysis.segments.map((segment) => (
@@ -104,9 +107,15 @@ export function CustomerAnalysis({ analysis, isLoading, error }: CustomerAnalysi
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-medium text-foreground">{segment.name}</span>
                         {segment.share === undefined ? (
-                          <Badge variant="outline">Share unavailable</Badge>
+                          <Badge variant="outline">
+                            {t('market.customer.segments.shareUnavailable')}
+                          </Badge>
                         ) : (
-                          <Badge variant="secondary">{formatConfidence(segment.share)} share</Badge>
+                          <Badge variant="secondary">
+                            {t('market.customer.segments.share', {
+                              share: formatConfidence(segment.share),
+                            })}
+                          </Badge>
                         )}
                       </div>
                       {segment.description === undefined ? null : (
@@ -120,34 +129,38 @@ export function CustomerAnalysis({ analysis, isLoading, error }: CustomerAnalysi
           </Card>
 
           <MarketMetricCard
-            label="Confidence"
+            label={t('market.metric.confidence')}
             value={formatConfidence(analysis.confidence)}
-            detail="Normalized confidence in the review-backed customer findings."
+            detail={t('market.customer.confidence.detail')}
           />
 
           <Card size="sm">
             <CardHeader>
               <CardTitle role="heading" aria-level={2}>
-                Pain points
+                {t('market.customer.painPoints.title')}
               </CardTitle>
-              <CardDescription>Recurring problems stated in reviews.</CardDescription>
+              <CardDescription>{t('market.customer.painPoints.description')}</CardDescription>
             </CardHeader>
             <CardContent>
-              <TextList items={analysis.painPoints} emptyMessage="No pain points reported." />
+              <TextList
+                items={analysis.painPoints}
+                emptyMessage={t('market.customer.painPoints.empty')}
+              />
             </CardContent>
           </Card>
 
           <Card size="sm" className="lg:col-span-2">
             <CardHeader>
               <CardTitle role="heading" aria-level={2}>
-                Motivations
+                {t('market.customer.motivations.title')}
               </CardTitle>
-              <CardDescription>
-                Reasons customers give for buying or rejecting products.
-              </CardDescription>
+              <CardDescription>{t('market.customer.motivations.description')}</CardDescription>
             </CardHeader>
             <CardContent>
-              <TextList items={analysis.motivations} emptyMessage="No motivations reported." />
+              <TextList
+                items={analysis.motivations}
+                emptyMessage={t('market.customer.motivations.empty')}
+              />
             </CardContent>
           </Card>
         </div>

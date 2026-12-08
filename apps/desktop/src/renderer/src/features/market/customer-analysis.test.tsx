@@ -1,7 +1,9 @@
 import type { CustomerAnalysis as CustomerAnalysisData } from '@product-intelligence/contracts';
 import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { CustomerAnalysis } from './customer-analysis';
 
 const ANALYSIS: CustomerAnalysisData = {
@@ -15,10 +17,17 @@ const ANALYSIS: CustomerAnalysisData = {
   warnings: ['Based on 48 reviews.'],
 };
 
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
 describe('CustomerAnalysis', () => {
   it('renders segments, pain points, motivations and confidence', () => {
-    render(<CustomerAnalysis analysis={ANALYSIS} />);
+    renderEn(<CustomerAnalysis analysis={ANALYSIS} />);
 
+    expect(screen.getByRole('heading', { name: 'Customer segments' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Pain points' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Motivations' })).toBeInTheDocument();
     expect(screen.getByText('Home studio')).toBeInTheDocument();
     expect(screen.getByText('Creators buying compact gear.')).toBeInTheDocument();
     expect(screen.getByText('40% share')).toBeInTheDocument();
@@ -28,15 +37,29 @@ describe('CustomerAnalysis', () => {
     expect(screen.getByText('Based on 48 reviews.')).toBeInTheDocument();
   });
 
+  it('localizes the customer analysis headings and share labels', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <CustomerAnalysis analysis={ANALYSIS} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '客户细分' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '痛点' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '购买动机' })).toBeInTheDocument();
+    expect(screen.getByText('占比 40%')).toBeInTheDocument();
+    expect(screen.getByText('占比不可用')).toBeInTheDocument();
+  });
+
   it('marks a missing segment share as unavailable rather than zero', () => {
-    render(<CustomerAnalysis analysis={ANALYSIS} />);
+    renderEn(<CustomerAnalysis analysis={ANALYSIS} />);
 
     expect(screen.getByText('Share unavailable')).toBeInTheDocument();
     expect(screen.queryByText('0% of reviews')).not.toBeInTheDocument();
   });
 
   it('shows an honest empty state when no review-backed data exists', () => {
-    render(
+    renderEn(
       <CustomerAnalysis
         analysis={{ segments: [], painPoints: [], motivations: [], confidence: 0.2, warnings: [] }}
       />,
@@ -48,7 +71,7 @@ describe('CustomerAnalysis', () => {
   });
 
   it('keeps warnings visible in the empty state', () => {
-    render(
+    renderEn(
       <CustomerAnalysis
         analysis={{
           segments: [],
@@ -65,16 +88,22 @@ describe('CustomerAnalysis', () => {
   });
 
   it('renders loading, empty and error states honestly', () => {
-    const { rerender } = render(<CustomerAnalysis isLoading />);
+    const { rerender } = renderEn(<CustomerAnalysis isLoading />);
     expect(screen.getByText('Loading customer analysis…')).toBeInTheDocument();
 
-    rerender(<CustomerAnalysis />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <CustomerAnalysis />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No customer analysis yet')).toBeInTheDocument();
 
     rerender(
-      <CustomerAnalysis
-        error={{ code: 'NOT_IMPLEMENTED', message: 'Customer analysis is not available yet.' }}
-      />,
+      <I18nProvider initialLocale="en">
+        <CustomerAnalysis
+          error={{ code: 'NOT_IMPLEMENTED', message: 'Customer analysis is not available yet.' }}
+        />
+      </I18nProvider>,
     );
     expect(screen.getByText('Customer analysis is not available yet')).toBeInTheDocument();
   });

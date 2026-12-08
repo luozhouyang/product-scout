@@ -9,6 +9,7 @@ import {
 } from '@product-intelligence/ui/components/card';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 import {
   TrendLineChart,
   buildTrendSeries,
@@ -30,51 +31,56 @@ export interface TrendAnalysisProps {
  * An empty payload is shown as an empty state, never as a flat zero line.
  */
 export function TrendAnalysis({ observations, isLoading, error }: TrendAnalysisProps) {
+  const t = useT();
+
   if (isLoading === true) {
-    return <EmptyState title="Loading trend observations…" />;
+    return <EmptyState title={t('market.trend.loading')} />;
   }
 
   if (error !== undefined && error !== null) {
     return (
-      <EmptyState title={marketErrorTitle(error, 'Trend analysis')} description={error.message} />
+      <EmptyState
+        title={marketErrorTitle(error, t('market.trend.subject'), t)}
+        description={error.message}
+      />
     );
   }
 
   if (observations === undefined || observations.length === 0) {
     return (
       <EmptyState
-        title="No trend observations yet"
-        description="Keyword trend lines appear after observations are collected for this market. No line or zero point is drawn without data."
+        title={t('market.trend.empty.title')}
+        description={t('market.trend.empty.description')}
       />
     );
   }
 
-  const series = buildTrendSeries(observations);
+  const series = buildTrendSeries(observations, (id) => t('market.trend.keywordLabel', { id }));
+  const observationsLabel = t(
+    series.observationCount === 1
+      ? 'market.trend.observations.one'
+      : 'market.trend.observations.other',
+    { count: series.observationCount },
+  );
+  const keywordsLabel = t(
+    series.keywords.length === 1 ? 'market.trend.keywords.one' : 'market.trend.keywords.other',
+    { count: series.keywords.length },
+  );
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">
-          {series.observationCount} observation{series.observationCount === 1 ? '' : 's'}
-        </Badge>
-        <Badge variant="outline">
-          {series.keywords.length} keyword{series.keywords.length === 1 ? '' : 's'}
-        </Badge>
-        <span className="text-xs text-muted-foreground">
-          All observations supplied by the market service are plotted; no time-range filter is
-          applied by the contract.
-        </span>
+        <Badge variant="secondary">{observationsLabel}</Badge>
+        <Badge variant="outline">{keywordsLabel}</Badge>
+        <span className="text-xs text-muted-foreground">{t('market.trend.note')}</span>
       </div>
 
       <Card size="sm">
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>
-            Keyword trend
+            {t('market.trend.card.title')}
           </CardTitle>
-          <CardDescription>
-            Observed keyword values by period. Gaps mean no observation was collected; they are not
-            filled with zero.
-          </CardDescription>
+          <CardDescription>{t('market.trend.card.description')}</CardDescription>
         </CardHeader>
         <CardContent>
           <TrendLineChart series={series} />
@@ -82,8 +88,7 @@ export function TrendAnalysis({ observations, isLoading, error }: TrendAnalysisP
       </Card>
 
       <p className="text-xs leading-5 text-muted-foreground">
-        Source: <code>market.getTrends</code>. Each point is a stored TrendObservation for a keyword
-        and period; values are not demand or sales estimates.
+        {t('market.trend.source', { channel: 'market.getTrends' })}
       </p>
     </div>
   );

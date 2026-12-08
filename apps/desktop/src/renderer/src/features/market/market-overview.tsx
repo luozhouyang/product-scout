@@ -3,6 +3,7 @@ import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/co
 import { CircleAlert } from 'lucide-react';
 
 import { EmptyState } from '../../components/empty-state';
+import { useT } from '../../i18n';
 import {
   MarketMetricCard,
   MarketWarnings,
@@ -29,21 +30,26 @@ export interface MarketOverviewProps {
  * unavailable too, because the service could not confirm them.
  */
 export function MarketOverview({ overview, isLoading, error }: MarketOverviewProps) {
+  const t = useT();
+
   if (isLoading === true) {
-    return <EmptyState title="Loading market overview…" />;
+    return <EmptyState title={t('market.overview.loading')} />;
   }
 
   if (error !== undefined && error !== null) {
     return (
-      <EmptyState title={marketErrorTitle(error, 'Market overview')} description={error.message} />
+      <EmptyState
+        title={marketErrorTitle(error, t('market.overview.subject'), t)}
+        description={error.message}
+      />
     );
   }
 
   if (overview === undefined) {
     return (
       <EmptyState
-        title="No market overview yet"
-        description="Choose a market to load its listing, seller, price and keyword coverage."
+        title={t('market.overview.empty.title')}
+        description={t('market.overview.empty.description')}
       />
     );
   }
@@ -51,6 +57,7 @@ export function MarketOverview({ overview, isLoading, error }: MarketOverviewPro
   const available = overview.available;
   const currency = overview.market.currency;
   const warnings = overview.warnings;
+  const unavailableValue = t('market.value.unavailable');
 
   return (
     <div className="flex flex-col gap-4">
@@ -61,77 +68,83 @@ export function MarketOverview({ overview, isLoading, error }: MarketOverviewPro
         <span aria-hidden="true">·</span>
         <span>{overview.market.currency}</span>
         <span aria-hidden="true">·</span>
-        <span>{available ? 'Collected market data' : 'Collection incomplete'}</span>
+        <span>
+          {available
+            ? t('market.overview.status.collected')
+            : t('market.overview.status.incomplete')}
+        </span>
       </div>
 
       <MarketWarnings
         warnings={warnings}
         unavailable={!available}
-        title={available ? 'Data quality warnings' : 'Market data unavailable'}
+        title={available ? t('market.warnings.dataQuality') : t('market.warnings.unavailable')}
       />
 
       {!available && warnings.length === 0 ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>Market data unavailable</AlertTitle>
+          <AlertTitle>{t('market.overview.unavailable.title')}</AlertTitle>
           <AlertDescription>
-            The market service did not confirm collected data for{' '}
-            {marketName(overview.market.countryCode)}. Counts are shown as unavailable rather than
-            as zero.
+            {t('market.overview.unavailable.description', {
+              market: marketName(overview.market.countryCode),
+            })}
           </AlertDescription>
         </Alert>
       ) : null}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <MarketMetricCard
-          label="Listings"
-          value={available ? formatCount(overview.listingCount) : 'Unavailable'}
+          label={t('market.overview.metrics.listings.label')}
+          value={available ? formatCount(overview.listingCount) : unavailableValue}
           unavailable={!available}
-          detail="Collected listings for this market."
+          detail={t('market.overview.metrics.listings.detail')}
         />
         <MarketMetricCard
-          label="Sellers"
-          value={available ? formatCount(overview.sellerCount) : 'Unavailable'}
+          label={t('market.overview.metrics.sellers.label')}
+          value={available ? formatCount(overview.sellerCount) : unavailableValue}
           unavailable={!available}
-          detail="Distinct sellers behind the collected listings."
+          detail={t('market.overview.metrics.sellers.detail')}
         />
         <MarketMetricCard
-          label="Average price"
+          label={t('market.metric.averagePrice')}
           value={
             available && overview.averagePrice !== undefined
               ? formatPrice(overview.averagePrice, currency)
-              : 'Price unavailable'
+              : t('market.value.priceUnavailable')
           }
           unavailable={!available || overview.averagePrice === undefined}
           detail={
             available && overview.averagePrice !== undefined
-              ? 'Mean listing price in the market currency.'
-              : 'No average price was supplied for this market.'
+              ? t('market.overview.metrics.averagePrice.detail')
+              : t('market.overview.metrics.averagePrice.unavailableDetail')
           }
         />
         <MarketMetricCard
-          label="Keywords"
-          value={available ? formatCount(overview.keywordCount) : 'Unavailable'}
+          label={t('market.overview.metrics.keywords.label')}
+          value={available ? formatCount(overview.keywordCount) : unavailableValue}
           unavailable={!available}
-          detail="Tracked keywords with observations in this market."
+          detail={t('market.overview.metrics.keywords.detail')}
         />
         <MarketMetricCard
-          label="Confidence"
-          value={available ? formatConfidence(overview.confidence) : 'Unavailable'}
+          label={t('market.metric.confidence')}
+          value={available ? formatConfidence(overview.confidence) : unavailableValue}
           unavailable={!available}
-          detail="Normalized confidence in the collected market evidence."
+          detail={t('market.overview.metrics.confidence.detail')}
         />
         <MarketMetricCard
-          label="Estimated sales"
-          value="Estimated sales unavailable"
+          label={t('market.overview.metrics.sales.label')}
+          value={t('market.overview.metrics.sales.value')}
           unavailable
-          detail="The market data source does not expose sales estimates; no zero is inferred."
+          detail={t('market.overview.metrics.sales.detail')}
         />
       </div>
 
       <p className="text-xs leading-5 text-muted-foreground">
-        Source: <code>market.getOverview</code> for {overview.market.name}. Counts reflect collected
-        listings; keywords reflect collected observations. Values are not sales estimates.
+        {t('market.overview.source', {
+          channel: 'market.getOverview',
+          market: overview.market.name,
+        })}
       </p>
     </div>
   );

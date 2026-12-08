@@ -6,8 +6,10 @@ import type {
 } from '@product-intelligence/contracts';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { CompetitionAnalysisPage } from './competition';
 import { CustomerAnalysisPage } from './customer';
 import { MarketOverviewPage } from './overview';
@@ -62,6 +64,10 @@ function queryResult<T>(data: T) {
   return { data, isLoading: false, error: null, refetch: vi.fn() };
 }
 
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
 beforeAll(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -94,9 +100,10 @@ beforeEach(() => {
 describe('market routes', () => {
   it('loads the overview through market.getOverview with the selected marketId', async () => {
     const user = userEvent.setup();
-    render(<MarketOverviewPage />);
+    renderEn(<MarketOverviewPage />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('market.getOverview', { marketId: 'US' });
+    expect(screen.getByRole('heading', { name: 'Market Overview' })).toBeInTheDocument();
     expect(screen.getByText('120')).toBeInTheDocument();
     expect(screen.getByText('Estimated sales unavailable')).toBeInTheDocument();
 
@@ -108,8 +115,19 @@ describe('market routes', () => {
     );
   });
 
+  it('defaults the overview to Chinese', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <MarketOverviewPage />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '市场概览' })).toBeInTheDocument();
+    expect(screen.getByText('预估销量不可用')).toBeInTheDocument();
+  });
+
   it('loads customer analysis through market.getCustomer', () => {
-    render(<CustomerAnalysisPage />);
+    renderEn(<CustomerAnalysisPage />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('market.getCustomer', { marketId: 'US' });
     expect(screen.getByText('Commuters')).toBeInTheDocument();
@@ -117,7 +135,7 @@ describe('market routes', () => {
   });
 
   it('loads competition analysis with the market currency', () => {
-    render(<CompetitionAnalysisPage />);
+    renderEn(<CompetitionAnalysisPage />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('market.getCompetition', { marketId: 'US' });
     expect(screen.getByText('$30.00')).toBeInTheDocument();
@@ -125,7 +143,7 @@ describe('market routes', () => {
   });
 
   it('loads trends through market.getTrends with an explicit observation limit', () => {
-    render(<TrendAnalysisPage />);
+    renderEn(<TrendAnalysisPage />);
 
     expect(useIpcQueryMock).toHaveBeenCalledWith('market.getTrends', {
       marketId: 'US',
@@ -142,7 +160,7 @@ describe('market routes', () => {
       refetch: vi.fn(),
     });
 
-    render(<MarketOverviewPage />);
+    renderEn(<MarketOverviewPage />);
 
     expect(screen.getByText('Market overview is not available yet')).toBeInTheDocument();
     expect(screen.getByText('Market handlers are not wired yet.')).toBeInTheDocument();
@@ -154,7 +172,7 @@ describe('market routes', () => {
       channel === 'market.getTrends' ? queryResult([]) : queryResult(undefined),
     );
 
-    render(<TrendAnalysisPage />);
+    renderEn(<TrendAnalysisPage />);
 
     expect(screen.getByText('No trend observations yet')).toBeInTheDocument();
   });

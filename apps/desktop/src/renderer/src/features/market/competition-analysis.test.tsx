@@ -1,7 +1,9 @@
 import type { CompetitionAnalysis as CompetitionAnalysisData } from '@product-intelligence/contracts';
 import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { I18nProvider } from '../../i18n';
 import { CompetitionAnalysis } from './competition-analysis';
 
 const ANALYSIS: CompetitionAnalysisData = {
@@ -13,9 +15,13 @@ const ANALYSIS: CompetitionAnalysisData = {
   warnings: ['Competitor coverage is limited to collected storefronts.'],
 };
 
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
 describe('CompetitionAnalysis', () => {
   it('renders competitor count, price band and concentration', () => {
-    render(<CompetitionAnalysis analysis={ANALYSIS} currency="USD" />);
+    renderEn(<CompetitionAnalysis analysis={ANALYSIS} currency="USD" />);
 
     expect(screen.getByText('24')).toBeInTheDocument();
     expect(screen.getByText('$22.50')).toBeInTheDocument();
@@ -27,7 +33,7 @@ describe('CompetitionAnalysis', () => {
   });
 
   it('distinguishes review/listing concentration from sales share', () => {
-    render(<CompetitionAnalysis analysis={ANALYSIS} currency="USD" />);
+    renderEn(<CompetitionAnalysis analysis={ANALYSIS} currency="USD" />);
 
     expect(
       screen.getByRole('heading', { name: 'Review/listing concentration' }),
@@ -38,9 +44,22 @@ describe('CompetitionAnalysis', () => {
     expect(screen.queryByText('Sales share')).not.toBeInTheDocument();
   });
 
+  it('keeps the concentration caveat in Chinese', () => {
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <CompetitionAnalysis analysis={ANALYSIS} currency="USD" />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '评论/刊登集中度' })).toBeInTheDocument();
+    expect(screen.getByText(/这不是销售市场份额/)).toBeInTheDocument();
+    expect(screen.getByText('如何解读集中度')).toBeInTheDocument();
+    expect(screen.getByText(/这并不能证明他们主导了销售/)).toBeInTheDocument();
+  });
+
   it('labels missing price data as unavailable rather than zero', () => {
     const { averagePrice: _averagePrice, priceRange: _priceRange, ...withoutPrices } = ANALYSIS;
-    render(<CompetitionAnalysis analysis={withoutPrices} />);
+    renderEn(<CompetitionAnalysis analysis={withoutPrices} />);
 
     expect(screen.getByText('Average price unavailable')).toBeInTheDocument();
     expect(screen.getByText('Price range unavailable')).toBeInTheDocument();
@@ -50,19 +69,25 @@ describe('CompetitionAnalysis', () => {
   });
 
   it('renders loading, empty and error states honestly', () => {
-    const { rerender } = render(<CompetitionAnalysis isLoading />);
+    const { rerender } = renderEn(<CompetitionAnalysis isLoading />);
     expect(screen.getByText('Loading competition analysis…')).toBeInTheDocument();
 
-    rerender(<CompetitionAnalysis />);
+    rerender(
+      <I18nProvider initialLocale="en">
+        <CompetitionAnalysis />
+      </I18nProvider>,
+    );
     expect(screen.getByText('No competition analysis yet')).toBeInTheDocument();
 
     rerender(
-      <CompetitionAnalysis
-        error={{
-          code: 'NOT_IMPLEMENTED',
-          message: 'Competition analysis is not available yet.',
-        }}
-      />,
+      <I18nProvider initialLocale="en">
+        <CompetitionAnalysis
+          error={{
+            code: 'NOT_IMPLEMENTED',
+            message: 'Competition analysis is not available yet.',
+          }}
+        />
+      </I18nProvider>,
     );
     expect(screen.getByText('Competition analysis is not available yet')).toBeInTheDocument();
   });
