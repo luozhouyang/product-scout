@@ -43,6 +43,8 @@ export const CollectMessageTypeSchema = z.enum([
   'collect.pause',
   'collect.resume',
   'collect.cancel',
+  'collect.quick',
+  'collect.quick.ack',
 ]);
 
 export type CollectMessageType = z.infer<typeof CollectMessageTypeSchema>;

@@ -6,6 +6,7 @@ import {
   type CoreContainer,
 } from '@product-scout/core/container';
 import { createExtensionCollectionGateway } from '@product-scout/connectors';
+import { QUICK_ADD_FEATURE } from '@product-scout/contracts';
 import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import type { Logger } from 'pino';
@@ -156,7 +157,7 @@ export class DesktopContainer {
       port: this.channelPort,
       appVersion: this.appVersion,
       // Advertised to the extension so it can gate the quick-add entry point.
-      features: ['collect.quick'],
+      features: [QUICK_ADD_FEATURE],
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
         this.awaitingReconnect = true;
