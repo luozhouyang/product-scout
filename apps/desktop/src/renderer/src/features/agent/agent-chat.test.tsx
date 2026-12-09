@@ -160,7 +160,7 @@ describe('MessageParts', () => {
     // Reasoning and tool parts collapse into one "thinking" summary.
     await user.click(screen.getByRole('button', { name: /Researched · 1 steps/ }));
 
-    const step = screen.getByRole('button', { name: /Searched/ });
+    const step = screen.getByRole('button', { name: /Search/ });
     expect(step).toBeInTheDocument();
 
     await user.click(step);
@@ -257,7 +257,7 @@ describe('ToolStep', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
 
     expect(screen.getByText('Input')).toBeInTheDocument();
     expect(screen.getByText('Output')).toBeInTheDocument();
@@ -279,7 +279,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Error')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Connector unavailable');
   });
 
@@ -297,7 +297,7 @@ describe('ToolStep', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Failed before the input was parsed');
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
     expect(screen.queryByText('…')).not.toBeInTheDocument();
@@ -316,7 +316,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Streaming input')).toBeInTheDocument();
-    expect(screen.getByText('Searched')).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
   });
 
   it('announces approval-requested tool calls without approval actions', () => {
@@ -869,6 +869,37 @@ describe('AgentChat', () => {
     expect(
       screen.getByText('Approve or deny the tool call above to continue.'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the composer usable when an approval part is malformed', async () => {
+    const user = userEvent.setup();
+
+    renderEn(
+      <AgentChat
+        sessionId="session-broken-approval"
+        transport={emptyTransport()}
+        initialMessages={[
+          {
+            id: 'broken-approval-assistant',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-open_listing',
+                toolCallId: 'call-malformed',
+                state: 'approval-requested',
+                input: { listingId: '123' },
+              } as unknown as AgentUIMessage['parts'][number],
+            ],
+          },
+        ]}
+      />,
+    );
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).not.toBeDisabled();
+    await user.type(composer, 'Research wall art');
+    expect(composer).toHaveValue('Research wall art');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('disables sending when no enabled provider is configured', async () => {

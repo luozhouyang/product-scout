@@ -343,9 +343,9 @@ async function bootstrap(): Promise<void> {
     logger.warn({ err: error }, 'mcp/skills preload failed');
   });
 
-  // The direct research chat. `resolveDefault` reads the enabled provider and
-  // decrypts its key in this process; the model id travels back for usage
-  // metadata. Both the tool set and the approval policy come from the same MCP
+  // The direct research chat. `resolveChatProvider` validates the selection
+  // (an explicit provider must be enabled) and decrypts its key in this
+  // process; the model id travels back for usage metadata. Both the tool set and the approval policy come from the same MCP
   // definitions, so mutating tools cannot run without user approval.
   const agentService = new AgentService({
     resolveModel: async (sessionId, selection) => {

@@ -95,8 +95,10 @@ function traceStatus(state: AgentToolPart['state']): 'running' | 'error' | 'pend
     case 'approval-requested':
       return 'pending';
     case 'output-error':
-    case 'output-denied':
       return 'error';
+    case 'output-denied':
+      // A user denial is neutral, not a failure.
+      return 'pending';
     case 'output-available':
       return undefined;
   }
@@ -188,7 +190,7 @@ export function ToolStep({
             <TraceIcon>
               <Icon />
             </TraceIcon>
-            <TraceTitle>
+            <TraceTitle title={humanizeToolName(name)}>
               {verb ?? humanizeToolName(name)}
               {summary === undefined ? null : (
                 <span className="text-muted-foreground"> · {summary}</span>

@@ -271,7 +271,14 @@ export function AgentChat({
   // While a tool call waits for the user, the agent cannot accept another
   // message: the composer is disabled until the approval is answered.
   const approvalPending = messages.some((message) =>
-    message.parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested'),
+    message.parts.some(
+      (part) =>
+        isToolUIPart(part) &&
+        part.state === 'approval-requested' &&
+        // Only an answerable approval may block the composer; a malformed part
+        // with no id would otherwise disable input forever.
+        typeof part.approval?.id === 'string',
+    ),
   );
   // `providers` is optional: undefined means "selection not offered", while an
   // empty list means the user has no enabled provider to run.

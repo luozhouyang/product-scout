@@ -84,12 +84,15 @@ export function ThinkingGroup({
   const failed = parts.filter(isFailed).length;
   const approvalPending = parts.some(isPendingApproval);
   const open = approvalPending ? true : (override ?? running);
+  // Steps are tool calls (plus the text/plan work around them), not reasoning
+  // fragments; a group always reports at least one step.
+  const stepCount = Math.max(1, parts.filter((part) => part.type !== 'reasoning').length);
 
   const summary = running
-    ? t('agent.thinking.running', { count: parts.length })
+    ? t('agent.thinking.running', { count: stepCount })
     : failed > 0
-      ? t('agent.thinking.failed', { count: parts.length, failed })
-      : t('agent.thinking.done', { count: parts.length });
+      ? t('agent.thinking.failed', { count: stepCount, failed })
+      : t('agent.thinking.done', { count: stepCount });
 
   const Icon = running ? BrainIcon : failed > 0 ? CircleAlertIcon : CircleCheckIcon;
   const status = running ? 'running' : failed > 0 ? 'error' : undefined;

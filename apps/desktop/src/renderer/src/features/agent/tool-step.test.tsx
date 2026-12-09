@@ -27,11 +27,11 @@ describe('ToolStep', () => {
     const user = userEvent.setup();
     renderEn(<ToolStep part={donePart()} />);
 
-    expect(screen.getByText('Searched')).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
     expect(screen.getByText('· ceramic mug')).toBeInTheDocument();
     expect(screen.queryByText(/"count": 2/)).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
 
     expect(screen.getByText(/"count": 2/)).toBeVisible();
   });
@@ -49,7 +49,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Error')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
     expect(screen.getByText('rate limited')).toBeVisible();
   });
 
@@ -73,7 +73,7 @@ describe('ToolStep', () => {
     const user = userEvent.setup();
     renderEn(<ToolStep part={donePart({ output: { blob: 'x'.repeat(9_000) } })} />);
 
-    await user.click(screen.getByRole('button', { name: /Searched/ }));
+    await user.click(screen.getByRole('button', { name: /Search/ }));
 
     const showAll = screen.getByRole('button', { name: 'Show all' });
     await user.click(showAll);
@@ -82,7 +82,7 @@ describe('ToolStep', () => {
   });
 
   it('renders the denied state without an error tint', () => {
-    renderEn(
+    const { container } = renderEn(
       <ToolStep
         part={donePart({
           state: 'output-denied',
@@ -93,6 +93,9 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Denied')).toBeInTheDocument();
+    const line = container.querySelector('[data-slot="trace-line"]');
+    expect(line).toHaveAttribute('data-status', 'pending');
+    expect(line).not.toHaveAttribute('data-status', 'error');
   });
 });
 
