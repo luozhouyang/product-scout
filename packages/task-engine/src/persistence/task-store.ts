@@ -70,6 +70,12 @@ export interface RecoverTaskResult {
  */
 export interface TaskStore {
   createTask(input: CreateTaskInput): ResearchTask;
+  /**
+   * Creates the task and all of its steps atomically: a failing step insert
+   * rolls the task back. Use this to enqueue a task whose step list is known
+   * up front (for example Quick Add).
+   */
+  createTaskWithSteps(input: CreateTaskInput, steps: CreateStepInput[]): ResearchTask;
   getTask(id: string): ResearchTask | undefined;
   updateTask(id: string, patch: UpdateTaskInput): void;
 
