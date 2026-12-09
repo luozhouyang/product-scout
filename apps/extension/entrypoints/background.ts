@@ -28,7 +28,12 @@ import {
   QUICK_TARGET_MESSAGE,
   QUICK_TOAST_MESSAGE,
 } from '../quick-add/messages';
-import { createQuickAddMenu, QUICK_ADD_MENU_ID, updateQuickAddMenu } from '../quick-add/menu';
+import {
+  createQuickAddMenu,
+  hasQuickAddFeature,
+  QUICK_ADD_MENU_ID,
+  updateQuickAddMenu,
+} from '../quick-add/menu';
 import { QuickAddService } from '../quick-add/quick-add';
 import type { QuickTarget } from '../quick-add/target';
 import { shouldAutoReconnect } from '../messaging/reconnect-policy';
@@ -271,7 +276,9 @@ class ExtensionRuntime {
     // envelope left the outbox heals here; the desktop ignores duplicates.
     await this.replayTerminalEnvelopes();
     await this.quickAdd.prune();
-    await this.quickAdd.replay(20);
+    if (this.canReplayQuickAdds()) {
+      await this.quickAdd.replay(20);
+    }
 
     this.initialized = true;
     await this.publish();
@@ -315,17 +322,28 @@ class ExtensionRuntime {
     await this.replayPersistedResults();
     await this.replayTerminalEnvelopes();
     await this.quickAdd.prune();
-    await this.quickAdd.replay(20);
+    if (this.canReplayQuickAdds()) {
+      await this.quickAdd.replay(20);
+    }
   }
 
   /** One-minute alarm: drain pending quick adds while the desktop is connected. */
   async replayQuickAdds(): Promise<void> {
     await this.start();
-    if (this.connection.status !== 'connected') {
+    if (this.connection.status !== 'connected' || !this.canReplayQuickAdds()) {
       return;
     }
     await this.quickAdd.prune();
     await this.quickAdd.replay(20);
+  }
+
+  /**
+   * A known older desktop advertised no `collect.quick`; replaying to it would
+   * only be dropped as an unknown envelope. Unknown capability (no handshake
+   * yet) is allowed because the channel client queues until the first ready.
+   */
+  private canReplayQuickAdds(): boolean {
+    return this.connection.featuresSeen !== true || hasQuickAddFeature(this.connection);
   }
 
   /**
