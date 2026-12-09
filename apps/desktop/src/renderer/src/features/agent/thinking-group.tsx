@@ -32,7 +32,9 @@ function isRunning(part: ThinkingPart): boolean {
 }
 
 function isFailed(part: ThinkingPart): boolean {
-  return part.type !== 'reasoning' && (part.state === 'output-error' || part.state === 'output-denied');
+  return (
+    part.type !== 'reasoning' && (part.state === 'output-error' || part.state === 'output-denied')
+  );
 }
 
 function ReasoningStep({ part }: { part: Extract<ThinkingPart, { type: 'reasoning' }> }) {
@@ -109,11 +111,7 @@ export function ThinkingGroup({
             part.type === 'reasoning' ? (
               <ReasoningStep key={part.id ?? `reasoning-${index}`} part={part} />
             ) : (
-              <ToolStep
-                key={part.toolCallId}
-                part={part}
-                onApprovalResponse={onApprovalResponse}
-              />
+              <ToolStep key={part.toolCallId} part={part} onApprovalResponse={onApprovalResponse} />
             ),
           )}
         </TraceCollapsibleContent>

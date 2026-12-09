@@ -45,9 +45,7 @@ describe('ThinkingGroup', () => {
   });
 
   it('reports failures in the summary', () => {
-    renderEn(
-      <ThinkingGroup parts={[reasoning('r1'), tool('c1', 'output-error')]} />,
-    );
+    renderEn(<ThinkingGroup parts={[reasoning('r1'), tool('c1', 'output-error')]} />);
 
     expect(screen.getByText('Researched · 2 steps · 1 failed')).toBeInTheDocument();
   });

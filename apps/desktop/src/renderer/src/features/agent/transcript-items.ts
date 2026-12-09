@@ -9,9 +9,7 @@ export type AgentToolPart =
   | Extract<AgentMessagePart, { type: `tool-${string}` }>
   | Extract<AgentMessagePart, { type: 'dynamic-tool' }>;
 
-export type ThinkingPart =
-  | Extract<AgentMessagePart, { type: 'reasoning' }>
-  | AgentToolPart;
+export type ThinkingPart = Extract<AgentMessagePart, { type: 'reasoning' }> | AgentToolPart;
 
 export type TranscriptItem =
   | { type: 'thinking'; key: string; parts: ThinkingPart[] }
