@@ -1,6 +1,7 @@
 export * from './schemas/primitives.ts';
 
 export * from './domain/agent.ts';
+export * from './domain/ai.ts';
 export * from './domain/customer.ts';
 export * from './domain/evidence.ts';
 export * from './domain/market.ts';
