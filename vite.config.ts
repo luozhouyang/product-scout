@@ -8,6 +8,10 @@ export default defineConfig({
       '**/out/**',
       '**/release/**',
       '**/coverage/**',
+      // The Nimbus docs site is checked by `astro check` in its own package;
+      // Astro's virtual modules (`astro:content`, `virtual:nimbus/*`) do not
+      // resolve under this root type-aware lint pass.
+      'apps/docs/**',
     ],
     options: {
       typeAware: true,
@@ -16,6 +20,10 @@ export default defineConfig({
   },
   fmt: {
     singleQuote: true,
+    // Nimbus scaffolds its own formatting (double quotes, `.astro`/`.mdx`
+    // layout). Leave the docs site to its own tooling rather than rewriting
+    // generated files from the repository root.
+    ignorePatterns: ['apps/docs/**'],
   },
   run: {
     cache: true,
