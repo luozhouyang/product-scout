@@ -176,6 +176,23 @@ function toAdapterListing(
   const images = stringArray(record.images) ?? stringArray(record.imageUrls);
   const seller = sellerRef(record.seller);
   const attributes = asRecord(record.attributes);
+  const price = record.price;
+  const priceFields =
+    typeof price === 'number' || typeof price === 'string'
+      ? { price }
+      : typeof price === 'object' &&
+          price !== null &&
+          typeof (price as { amount?: unknown }).amount === 'number' &&
+          Number.isFinite((price as { amount: number }).amount) &&
+          typeof (price as { currency?: unknown }).currency === 'string' &&
+          /^[A-Z]{3}$/u.test((price as { currency: string }).currency)
+        ? {
+            price: {
+              amount: (price as { amount: number }).amount,
+              currency: (price as { currency: string }).currency,
+            },
+          }
+        : {};
 
   return {
     platform: payload.platform,
@@ -183,9 +200,7 @@ function toAdapterListing(
     title: typeof record.title === 'string' ? record.title : '',
     url,
     ...(typeof record.description === 'string' ? { description: record.description } : {}),
-    ...(typeof record.price === 'number' || typeof record.price === 'string'
-      ? { price: record.price }
-      : {}),
+    ...priceFields,
     ...(typeof record.currency === 'string' ? { currency: record.currency } : {}),
     ...(typeof record.rating === 'number' ? { rating: record.rating } : {}),
     ...(typeof record.reviewCount === 'number' ? { reviewCount: record.reviewCount } : {}),

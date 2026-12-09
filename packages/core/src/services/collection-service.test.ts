@@ -357,4 +357,27 @@ describe('CollectionService', () => {
     expect((await running.resume(task.id)).status).toBe('running');
     expect((await running.cancel(task.id)).status).toBe('cancelled');
   });
+
+  it('keeps a nested price object from the extension', async () => {
+    const task = await service.createTask({ goal: 'wall art', platforms: ['etsy'] });
+    await service.handleResult(
+      payload({
+        taskId: `${task.id}::etsy`,
+        records: [
+          {
+            platform: 'etsy',
+            externalId: '123',
+            title: 'Wall art',
+            url: 'https://www.etsy.com/listing/123',
+            price: { amount: 24, currency: 'USD' },
+            images: [],
+          },
+        ],
+      }),
+    );
+
+    const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123');
+    expect(listing?.price).toBe(24);
+    expect(listing?.currency).toBe('USD');
+  });
 });

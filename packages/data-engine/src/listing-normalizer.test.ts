@@ -105,4 +105,31 @@ describe('normalizeListing', () => {
     expect(repriced.externalId).toBe(first.externalId);
     expect(other.externalId).not.toBe(first.externalId);
   });
+
+  it.each([
+    [null, undefined],
+    [{ amount: 10 }, undefined],
+    [{ amount: Number.POSITIVE_INFINITY, currency: 'USD' }, undefined],
+    [{ amount: '10', currency: 'USD' }, undefined],
+  ])('does not throw and omits an invalid price %o', (price, expected) => {
+    const listing = normalizeListing({
+      platform: 'etsy',
+      externalId: '123',
+      title: 'Wall art',
+      url: 'https://www.etsy.com/listing/123',
+      price,
+    } as never);
+    expect(listing.price).toEqual(expected);
+  });
+
+  it('accepts a nested price object', () => {
+    const listing = normalizeListing({
+      platform: 'etsy',
+      externalId: '123',
+      title: 'Wall art',
+      url: 'https://www.etsy.com/listing/123',
+      price: { amount: 24, currency: 'USD' },
+    });
+    expect(listing.price).toEqual({ amount: 24, currency: 'USD' });
+  });
 });

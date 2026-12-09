@@ -92,13 +92,20 @@ function normalizePrice(raw: AdapterListing): { amount: number; currency: string
     return undefined;
   }
 
-  if (typeof raw.price === 'object') {
+  if (typeof raw.price === 'object' && raw.price !== null) {
     const amount = raw.price.amount;
-    const currency = raw.price.currency.toUpperCase();
-    if (!Number.isFinite(amount) || amount < 0 || !/^[A-Z]{3}$/.test(currency)) {
+    const currency = raw.price.currency;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
       return undefined;
     }
-    return { amount: Math.round(amount * 100) / 100, currency };
+    if (typeof currency !== 'string') {
+      return undefined;
+    }
+    const normalizedCurrency = currency.toUpperCase();
+    if (!/^[A-Z]{3}$/u.test(normalizedCurrency)) {
+      return undefined;
+    }
+    return { amount: Math.round(amount * 100) / 100, currency: normalizedCurrency };
   }
 
   if (typeof raw.price === 'number') {
