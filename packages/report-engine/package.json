@@ -13,7 +13,8 @@
   "dependencies": {
     "@product-scout/contracts": "workspace:*",
     "@product-scout/shared": "workspace:*",
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2"
   },
   "devDependencies": {
     "@types/node": "catalog:",

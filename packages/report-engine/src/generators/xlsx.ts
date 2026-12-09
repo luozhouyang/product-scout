@@ -1,4 +1,5 @@
 import { Workbook } from 'exceljs';
+import JSZip from 'jszip';
 
 import {
   buildReportSections,
@@ -43,6 +44,22 @@ function addSheet(
     sheet.addRow([...row]);
   }
   sheet.getRow(1).font = { bold: true };
+}
+
+/**
+ * exceljs writes the archive through JSZip, which stamps every entry with the
+ * wall clock at a 2-second DOS resolution even when the workbook metadata is
+ * pinned. Two exports of the same document could then differ by a timestamp
+ * and stop being byte-identical, so entries are reset to a fixed instant.
+ */
+const FIXED_ZIP_DATE = new Date(Date.UTC(1980, 0, 1));
+
+async function withStableZipTimestamps(buffer: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  for (const entry of Object.values(zip.files)) {
+    entry.date = FIXED_ZIP_DATE;
+  }
+  return Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
 
 /**
@@ -136,5 +153,6 @@ export async function generateXlsxReport(document: ReportDocument): Promise<Buff
   );
 
   const buffer = await workbook.xlsx.writeBuffer();
-  return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer as ArrayBuffer);
+  const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer as ArrayBuffer);
+  return withStableZipTimestamps(bytes);
 }
