@@ -31,6 +31,25 @@ describe('buildTranscriptItems', () => {
     }
   });
 
+  it('keeps one group across AI SDK step boundaries', () => {
+    const items = buildTranscriptItems(
+      [
+        reasoning('r1'),
+        tool('c1'),
+        { type: 'step-start' } as AgentMessagePart,
+        reasoning('r2'),
+        tool('c2'),
+      ],
+      'm1',
+    );
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ type: 'thinking', key: 'r1' });
+    if (items[0]?.type === 'thinking') {
+      expect(items[0].parts).toHaveLength(4);
+    }
+  });
+
   it('splits around text and keeps order', () => {
     const items = buildTranscriptItems(
       [reasoning('r1'), tool('c1'), text('answer'), reasoning('r2'), tool('c2')],
@@ -47,12 +66,30 @@ describe('buildTranscriptItems', () => {
     expect(items.map((item) => item.type)).toEqual(['part', 'thinking']);
   });
 
-  it('skips unknown part shapes without dropping neighbors', () => {
-    const unknown = { type: 'file', mediaType: 'text/plain', url: 'file://x' } as AgentMessagePart;
-    const items = buildTranscriptItems([reasoning('r1'), unknown, text('answer')], 'm1');
+  it('skips unknown and step parts without flushing the group', () => {
+    const file = { type: 'file', mediaType: 'text/plain', url: 'file://x' } as AgentMessagePart;
+    const unknown = { type: 'mystery-part' } as unknown as AgentMessagePart;
+    const items = buildTranscriptItems(
+      [reasoning('r1'), file, tool('c1'), unknown, text('answer')],
+      'm1',
+    );
 
-    expect(items.map((item) => item.type)).toEqual(['thinking', 'part', 'part']);
-    expect(items[1]).toMatchObject({ type: 'part', part: { type: 'file' } });
+    // The file/unknown parts produce no item and do not split the thinking run.
+    expect(items.map((item) => item.type)).toEqual(['thinking', 'part']);
+    if (items[0]?.type === 'thinking') {
+      expect(items[0].parts).toHaveLength(2);
+    }
+    expect(items[1]).toMatchObject({ type: 'part', part: { type: 'text', text: 'answer' } });
+  });
+
+  it('skips a malformed reasoning part without dropping neighbors', () => {
+    const malformed = { type: 'reasoning', id: 'r-bad' } as unknown as AgentMessagePart;
+    const items = buildTranscriptItems([tool('c1'), malformed, tool('c2')], 'm1');
+
+    expect(items).toHaveLength(1);
+    if (items[0]?.type === 'thinking') {
+      expect(items[0].parts).toHaveLength(2);
+    }
   });
 
   it('uses stable keys', () => {

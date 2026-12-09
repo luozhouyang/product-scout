@@ -349,10 +349,7 @@ async function bootstrap(): Promise<void> {
   // definitions, so mutating tools cannot run without user approval.
   const agentService = new AgentService({
     resolveModel: async (sessionId, selection) => {
-      const config =
-        selection?.providerId === undefined
-          ? await aiProviderService.resolveDefault(sessionId)
-          : await aiProviderService.resolveProvider(selection.providerId, sessionId);
+      const config = await aiProviderService.resolveChatProvider(selection?.providerId, sessionId);
       return {
         model: createLanguageModel(config),
         modelId: config.model,

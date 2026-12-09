@@ -393,7 +393,6 @@ export function AgentChat({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={noProvider}
                 onClick={() => {
                   setStoppedMessageId(messages.at(-1)?.id);
                   void chat.stop();

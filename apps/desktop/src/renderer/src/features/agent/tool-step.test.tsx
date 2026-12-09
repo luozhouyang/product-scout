@@ -27,11 +27,11 @@ describe('ToolStep', () => {
     const user = userEvent.setup();
     renderEn(<ToolStep part={donePart()} />);
 
-    expect(screen.getByText('search listings')).toBeInTheDocument();
+    expect(screen.getByText('Searched')).toBeInTheDocument();
     expect(screen.getByText('· ceramic mug')).toBeInTheDocument();
     expect(screen.queryByText(/"count": 2/)).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: /search listings/ }));
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
 
     expect(screen.getByText(/"count": 2/)).toBeVisible();
   });
@@ -49,7 +49,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Error')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /search listings/ }));
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
     expect(screen.getByText('rate limited')).toBeVisible();
   });
 
@@ -67,6 +67,32 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+  });
+
+  it('truncates a payload above 8 KB behind an expand action', async () => {
+    const user = userEvent.setup();
+    renderEn(<ToolStep part={donePart({ output: { blob: 'x'.repeat(9_000) } })} />);
+
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
+
+    const showAll = screen.getByRole('button', { name: 'Show all' });
+    await user.click(showAll);
+
+    expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
+  });
+
+  it('renders the denied state without an error tint', () => {
+    renderEn(
+      <ToolStep
+        part={donePart({
+          state: 'output-denied',
+          output: undefined,
+          approval: { id: 'a1', approved: false },
+        })}
+      />,
+    );
+
+    expect(screen.getByText('Denied')).toBeInTheDocument();
   });
 });
 

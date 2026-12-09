@@ -22,6 +22,13 @@ function pendingPart(): AgentToolPart {
 }
 
 describe('ApprovalCard', () => {
+  it('shows the tool and its primary argument in the header', () => {
+    renderEn(<ApprovalCard part={pendingPart()} onApprovalResponse={vi.fn()} />);
+
+    expect(screen.getByText(/open listing/)).toBeInTheDocument();
+    expect(screen.getByText(/· 123/)).toBeInTheDocument();
+  });
+
   it('approves a pending call', async () => {
     const user = userEvent.setup();
     const onRespond = vi.fn();
@@ -32,6 +39,31 @@ describe('ApprovalCard', () => {
     await user.click(screen.getByRole('button', { name: 'Approve' }));
 
     expect(onRespond).toHaveBeenCalledWith({ id: 'a1', approved: true });
+  });
+
+  it('disables both actions for the whole round trip', async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn(() => new Promise<void>(() => {}));
+
+    renderEn(<ApprovalCard part={pendingPart()} onApprovalResponse={onRespond} />);
+
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    await user.click(approve);
+
+    expect(approve).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+  });
+
+  it('denies without a reason', async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+
+    renderEn(<ApprovalCard part={pendingPart()} onApprovalResponse={onRespond} />);
+
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm deny' }));
+
+    expect(onRespond).toHaveBeenCalledWith({ id: 'a1', approved: false });
   });
 
   it('denies with an optional reason', async () => {
@@ -60,6 +92,33 @@ describe('ApprovalCard', () => {
     // copy is "Approval granted.", so assert the translated terminal copy.
     expect(screen.getByText('Approval granted.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('shows the automatic badge for policy-granted calls', () => {
+    const automatic = {
+      type: 'tool-open_listing',
+      toolCallId: 'call-auto',
+      state: 'output-available',
+      input: { listingId: '123' },
+      output: { ok: true },
+      approval: { id: 'a3', approved: true, isAutomatic: true },
+    } as unknown as AgentToolPart;
+
+    renderEn(<ApprovalCard part={automatic} onApprovalResponse={vi.fn()} />);
+
+    expect(screen.getByText('Approved automatically.')).toBeInTheDocument();
+  });
+
+  it('renders nothing for a malformed approval request without an envelope', () => {
+    const part = {
+      type: 'tool-open_listing',
+      toolCallId: 'call-malformed',
+      state: 'approval-requested',
+      input: { listingId: '123' },
+    } as unknown as AgentToolPart;
+
+    const { container } = renderEn(<ApprovalCard part={part} onApprovalResponse={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('renders nothing for a tool that never asked', () => {

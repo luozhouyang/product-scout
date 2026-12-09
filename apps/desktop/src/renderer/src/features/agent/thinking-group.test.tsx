@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -44,10 +45,31 @@ describe('ThinkingGroup', () => {
     expect(screen.getAllByText('considering options')[0]).toBeVisible();
   });
 
+  it('treats a streaming reasoning part as running', () => {
+    const streaming = {
+      type: 'reasoning',
+      id: 'r1',
+      text: 'considering options',
+      state: 'streaming',
+    } as ThinkingPart;
+
+    renderEn(<ThinkingGroup parts={[streaming]} />);
+
+    expect(screen.getByText('Researching · 1 steps')).toBeInTheDocument();
+    expect(screen.getAllByText('considering options')[0]).toBeVisible();
+  });
+
   it('reports failures in the summary', () => {
     renderEn(<ThinkingGroup parts={[reasoning('r1'), tool('c1', 'output-error')]} />);
 
     expect(screen.getByText('Researched · 2 steps · 1 failed')).toBeInTheDocument();
+  });
+
+  it('does not count a user denial as a failure', () => {
+    renderEn(<ThinkingGroup parts={[reasoning('r1'), tool('c1', 'output-denied')]} />);
+
+    expect(screen.getByText('Researched · 2 steps')).toBeInTheDocument();
+    expect(screen.queryByText(/failed/)).toBeNull();
   });
 
   it('forces open while an approval is pending', () => {
@@ -56,6 +78,31 @@ describe('ThinkingGroup', () => {
         parts={[reasoning('r1'), tool('c1', 'approval-requested')]}
         onApprovalResponse={vi.fn()}
       />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+  });
+
+  it('reopens a user-collapsed group when an approval arrives', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderEn(
+      <ThinkingGroup
+        parts={[reasoning('r1'), tool('c1', 'input-available')]}
+        onApprovalResponse={vi.fn()}
+      />,
+    );
+
+    // Collapse the running group; the user's choice wins until approval lands.
+    await user.click(screen.getByRole('button', { name: /Researching · 2 steps/ }));
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ThinkingGroup
+          parts={[reasoning('r1'), tool('c1', 'approval-requested')]}
+          onApprovalResponse={vi.fn()}
+        />
+      </I18nProvider>,
     );
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();

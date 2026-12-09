@@ -160,7 +160,7 @@ describe('MessageParts', () => {
     // Reasoning and tool parts collapse into one "thinking" summary.
     await user.click(screen.getByRole('button', { name: /Researched · 1 steps/ }));
 
-    const step = screen.getByRole('button', { name: /search marketplace products/ });
+    const step = screen.getByRole('button', { name: /Searched/ });
     expect(step).toBeInTheDocument();
 
     await user.click(step);
@@ -257,7 +257,7 @@ describe('ToolStep', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /search marketplace products/ }));
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
 
     expect(screen.getByText('Input')).toBeInTheDocument();
     expect(screen.getByText('Output')).toBeInTheDocument();
@@ -279,7 +279,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Error')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /search marketplace products/ }));
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Connector unavailable');
   });
 
@@ -297,7 +297,7 @@ describe('ToolStep', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /search marketplace products/ }));
+    await user.click(screen.getByRole('button', { name: /Searched/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Failed before the input was parsed');
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
     expect(screen.queryByText('…')).not.toBeInTheDocument();
@@ -316,7 +316,7 @@ describe('ToolStep', () => {
     );
 
     expect(screen.getByText('Streaming input')).toBeInTheDocument();
-    expect(screen.getByText(/search marketplace products/)).toBeInTheDocument();
+    expect(screen.getByText('Searched')).toBeInTheDocument();
   });
 
   it('announces approval-requested tool calls without approval actions', () => {
@@ -864,9 +864,22 @@ describe('AgentChat', () => {
 
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    // Stopping cannot cancel an approval wait, so Stop is hidden entirely.
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(
       screen.getByText('Approve or deny the tool call above to continue.'),
     ).toBeInTheDocument();
+  });
+
+  it('disables sending when no enabled provider is configured', async () => {
+    const user = userEvent.setup();
+
+    renderEn(
+      <AgentChat sessionId="session-no-provider" transport={emptyTransport()} providers={[]} />,
+    );
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
   it('sends the initial prompt again when the session changes', async () => {

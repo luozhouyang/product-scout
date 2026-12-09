@@ -395,4 +395,50 @@ describe('AiProviderService', () => {
     expect(sessionIds[1]).toMatch(/^[0-9a-f-]{36}$/);
     expect(sessionIds[1]).not.toBe(sessionIds[0]);
   });
+
+  it('resolves an enabled provider for chat', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1', name: 'OpenAI' })],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveChatProvider('p1')).resolves.toMatchObject({
+      providerId: 'p1',
+      apiKey: 'sk-test',
+    });
+  });
+
+  it('rejects a disabled provider for chat without decrypting its key', async () => {
+    const secretStore = { get: vi.fn(async () => 'sk-test') };
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1', enabled: false })],
+      },
+      secretStore,
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveChatProvider('p1')).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'AI provider "p1" is disabled',
+    });
+    expect(secretStore.get).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the default provider when chat has no selection', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [provider({ id: 'p1' })],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveChatProvider(undefined)).resolves.toMatchObject({
+      providerId: 'p1',
+    });
+  });
 });

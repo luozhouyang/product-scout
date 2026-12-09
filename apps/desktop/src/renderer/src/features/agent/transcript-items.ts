@@ -15,11 +15,36 @@ export type TranscriptItem =
   | { type: 'thinking'; key: string; parts: ThinkingPart[] }
   | { type: 'part'; key: string; part: AgentMessagePart };
 
+/**
+ * Parts that render on their own and therefore end the current thinking group.
+ * `step-start` is deliberately absent: the AI SDK inserts one per step, so
+ * treating it as a boundary would fragment a multi-step run.
+ */
+const RENDERABLE_PART_TYPES: ReadonlySet<string> = new Set([
+  'text',
+  'data-plan',
+  'data-evidence',
+  'source-url',
+]);
+
+function isRenderablePart(part: AgentMessagePart): boolean {
+  return RENDERABLE_PART_TYPES.has(part.type);
+}
+
+/**
+ * Validates the persisted shape before treating a part as thinking. A malformed
+ * reasoning/tool part is skipped like an unknown part rather than crashing the
+ * transcript.
+ */
 function asThinkingPart(part: AgentMessagePart): ThinkingPart | undefined {
   if (part.type === 'reasoning') {
-    return part;
+    return typeof (part as { text?: unknown }).text === 'string' ? part : undefined;
   }
   if (isToolUIPart(part)) {
+    const candidate = part as { toolCallId?: unknown; state?: unknown };
+    if (typeof candidate.toolCallId !== 'string' || typeof candidate.state !== 'string') {
+      return undefined;
+    }
     return part as AgentToolPart;
   }
   return undefined;
@@ -46,8 +71,10 @@ export function partKey(part: AgentMessagePart, messageId: string, index: number
 
 /**
  * Splits one assistant message into ordered render items. Adjacent reasoning
- * and tool parts collapse into one `thinking` item; every other part is a
- * boundary and renders on its own.
+ * and tool parts collapse into one `thinking` item, including across AI SDK
+ * step boundaries. Only renderable parts (text, plan, evidence, sources) are
+ * boundaries; step markers, files and unknown parts are skipped without
+ * flushing, so they never split a run.
  */
 export function buildTranscriptItems(
   parts: AgentMessagePart[],
@@ -67,20 +94,24 @@ export function buildTranscriptItems(
   };
 
   parts.forEach((part, index) => {
-    const key = partKey(part, messageId, index);
     const thinkingPart = asThinkingPart(part);
 
     if (thinkingPart !== undefined) {
       if (thinking === undefined) {
-        thinking = { key, parts: [thinkingPart] };
+        thinking = { key: partKey(part, messageId, index), parts: [thinkingPart] };
       } else {
         thinking.parts.push(thinkingPart);
       }
       return;
     }
 
+    if (!isRenderablePart(part)) {
+      // Unknown or non-visual parts are skipped without becoming a boundary.
+      return;
+    }
+
     flush();
-    items.push({ type: 'part', key, part });
+    items.push({ type: 'part', key: partKey(part, messageId, index), part });
   });
 
   flush();

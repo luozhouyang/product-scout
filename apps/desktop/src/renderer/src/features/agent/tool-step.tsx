@@ -1,11 +1,16 @@
 import {
+  CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
   DatabaseIcon,
   FileTextIcon,
   GlobeIcon,
+  Loader2Icon,
   PlugIcon,
   SearchIcon,
+  SlashIcon,
   WrenchIcon,
+  XCircleIcon,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -22,42 +27,34 @@ import {
 } from '@product-scout/ui/components/trace';
 import type { AgentToolPart } from './transcript-items';
 import type { ToolApprovalHandler } from './tool-approval';
+import { humanizeToolName, toolArgSummary, toolCategory } from './tool-meta';
 
-const ARG_KEYS = ['query', 'url', 'path', 'keyword', 'asin', 'listingId', 'q'] as const;
-const MAX_ARG_LENGTH = 40;
+// Re-exported so existing callers/tests keep importing from this module.
+export { humanizeToolName, toolArgSummary, toolCategory } from './tool-meta';
+export type { ToolCategory } from './tool-meta';
+
 const MAX_PAYLOAD_LENGTH = 8_000;
 
-export type ToolCategory = 'search' | 'web' | 'database' | 'file' | 'mcp' | 'tool';
-
-export function humanizeToolName(name: string): string {
-  const local = name.includes('__') ? (name.split('__').pop() ?? name) : name;
-  return local.replaceAll('_', ' ');
-}
-
-export function toolArgSummary(input: unknown): string | undefined {
-  if (input === null || typeof input !== 'object') {
+/**
+ * Localized verbs for the common tool families. Missing translations fall back
+ * to the humanized tool name instead of rendering a raw i18n key.
+ */
+export function toolVerb(name: string, t: TranslateFunction): string | undefined {
+  let key: string | undefined;
+  if (/^search/i.test(name)) {
+    key = 'agent.tool.verb.search';
+  } else if (/fetch|http|browse/i.test(name)) {
+    key = 'agent.tool.verb.fetch';
+  } else if (/read|get/i.test(name)) {
+    key = 'agent.tool.verb.read';
+  } else if (/db|sql|query/i.test(name)) {
+    key = 'agent.tool.verb.query';
+  }
+  if (key === undefined) {
     return undefined;
   }
-  const record = input as Record<string, unknown>;
-  for (const key of ARG_KEYS) {
-    const value = record[key];
-    if (typeof value === 'string' && value.trim() !== '') {
-      return value.length > MAX_ARG_LENGTH ? `${value.slice(0, MAX_ARG_LENGTH)}…` : value;
-    }
-    if (typeof value === 'number') {
-      return String(value);
-    }
-  }
-  return undefined;
-}
-
-export function toolCategory(name: string): ToolCategory {
-  if (name.startsWith('mcp__')) return 'mcp';
-  if (/search|find|keyword/i.test(name)) return 'search';
-  if (/http|fetch|browse|url|crawl/i.test(name)) return 'web';
-  if (/db|sql|query/i.test(name)) return 'database';
-  if (/file|read|write|export|import/i.test(name)) return 'file';
-  return 'tool';
+  const translated = t(key);
+  return translated === key ? undefined : translated;
 }
 
 const CATEGORY_ICONS = {
@@ -102,6 +99,24 @@ function traceStatus(state: AgentToolPart['state']): 'running' | 'error' | 'pend
       return 'error';
     case 'output-available':
       return undefined;
+  }
+}
+
+/** Icon shown at the end of the line; the text label is always present too. */
+function StatusIcon({ state }: { state: AgentToolPart['state'] }) {
+  switch (state) {
+    case 'input-streaming':
+    case 'input-available':
+      return <Loader2Icon aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />;
+    case 'approval-requested':
+      return <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />;
+    case 'approval-responded':
+    case 'output-available':
+      return <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />;
+    case 'output-error':
+      return <XCircleIcon aria-hidden="true" className="size-3.5 shrink-0" />;
+    case 'output-denied':
+      return <SlashIcon aria-hidden="true" className="size-3.5 shrink-0" />;
   }
 }
 
@@ -163,6 +178,7 @@ export function ToolStep({
   const summary = 'input' in part ? toolArgSummary(part.input) : undefined;
   const input = 'input' in part ? part.input : undefined;
   const status = traceStatus(part.state);
+  const verb = toolVerb(name, t);
 
   return (
     <div className="flex flex-col">
@@ -173,12 +189,13 @@ export function ToolStep({
               <Icon />
             </TraceIcon>
             <TraceTitle>
-              {humanizeToolName(name)}
+              {verb ?? humanizeToolName(name)}
               {summary === undefined ? null : (
                 <span className="text-muted-foreground"> · {summary}</span>
               )}
             </TraceTitle>
             <TraceDescription className="ms-auto">{toolStateLabel(part.state, t)}</TraceDescription>
+            <StatusIcon state={part.state} />
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>

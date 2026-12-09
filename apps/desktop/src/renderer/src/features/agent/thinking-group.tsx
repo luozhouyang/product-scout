@@ -28,18 +28,22 @@ function isPendingApproval(part: ThinkingPart): boolean {
 }
 
 function isRunning(part: ThinkingPart): boolean {
-  return part.type !== 'reasoning' && RUNNING_STATES.has(part.state);
+  if (part.type === 'reasoning') {
+    return part.state === 'streaming';
+  }
+  return RUNNING_STATES.has(part.state);
 }
 
 function isFailed(part: ThinkingPart): boolean {
-  return (
-    part.type !== 'reasoning' && (part.state === 'output-error' || part.state === 'output-denied')
-  );
+  // A user denial is a deliberate outcome, not a failure: it must not tint the
+  // group red or add a failed count.
+  return part.type !== 'reasoning' && part.state === 'output-error';
 }
 
 function ReasoningStep({ part }: { part: Extract<ThinkingPart, { type: 'reasoning' }> }) {
   const t = useT();
-  const preview = part.text.split('\n')[0] ?? '';
+  const text = typeof part.text === 'string' ? part.text : '';
+  const preview = text.split('\n')[0] ?? '';
 
   return (
     <div className="flex flex-col gap-1 py-1">
@@ -52,9 +56,9 @@ function ReasoningStep({ part }: { part: Extract<ThinkingPart, { type: 'reasonin
           <TraceDescription className="min-w-0 truncate">{preview}</TraceDescription>
         )}
       </TraceLine>
-      {part.text === '' ? null : (
+      {text === '' ? null : (
         <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words ps-6 text-xs text-muted-foreground">
-          {part.text}
+          {text}
         </p>
       )}
     </div>

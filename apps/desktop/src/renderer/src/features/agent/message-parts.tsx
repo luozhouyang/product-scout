@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import type { ToolApprovalHandler } from './tool-approval';
 import { buildTranscriptItems, type TranscriptItem } from './transcript-items';
 import { EvidenceCitations } from './evidence-citations';
@@ -78,7 +80,10 @@ export function MessageParts({
   message: AgentUIMessage;
   onApprovalResponse?: ToolApprovalHandler | undefined;
 }) {
-  const items = buildTranscriptItems(message.parts, message.id);
+  const items = useMemo(
+    () => buildTranscriptItems(message.parts, message.id),
+    [message.parts, message.id],
+  );
 
   return (
     <div className="flex flex-col gap-2">
