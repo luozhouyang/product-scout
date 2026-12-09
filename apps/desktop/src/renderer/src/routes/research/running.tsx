@@ -112,6 +112,9 @@ export function RunningResearchPage() {
     { enabled: sessionId !== undefined, retry: false },
   );
 
+  // The composer's model picker needs the provider list before a run starts.
+  const providersQuery = useIpcQuery('ai.listProviders');
+
   const taskActions = (task: ResearchTask) => (
     <ResearchTaskActions
       task={task}
@@ -171,6 +174,7 @@ export function RunningResearchPage() {
           {...(sessionQuery.data === undefined
             ? {}
             : { initialMessages: toAgentUiMessages(sessionQuery.data.messages) })}
+          providers={providersQuery.data}
         />
         {explicitId === undefined ? null : taskDeleted ? (
           <EmptyState

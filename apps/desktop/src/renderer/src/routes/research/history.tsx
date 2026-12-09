@@ -84,6 +84,7 @@ export function ResearchHistoryPage() {
   const [nameOverrides, setNameOverrides] = useState<Readonly<Record<string, string>>>({});
   const listQuery = useIpcQuery('agent.listSessions');
   const sessions = listQuery.data ?? [];
+  const providersQuery = useIpcQuery('ai.listProviders');
 
   const sessionQuery = useIpcQuery(
     'agent.getSession',
@@ -280,6 +281,7 @@ export function ResearchHistoryPage() {
                 key={sessionQuery.data.session.id}
                 sessionId={sessionQuery.data.session.id}
                 initialMessages={toAgentUiMessages(sessionQuery.data.messages)}
+                providers={providersQuery.data}
               />
             </>
           )}

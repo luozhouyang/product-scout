@@ -169,6 +169,31 @@ describe('createResearchAgent', () => {
     expect(model.doGenerateCalls).toHaveLength(1);
   });
 
+  it('forwards the reasoning level to the agent settings', () => {
+    const model = new MockLanguageModelV4({ doGenerate: [textStep('ok')] });
+
+    const agent = createResearchAgent({
+      model,
+      tools: {},
+      instructions: 'test',
+      reasoning: 'high',
+    });
+
+    expect(agent.settings.reasoning).toBe('high');
+  });
+
+  it('omits reasoning when none is requested', () => {
+    const model = new MockLanguageModelV4({ doGenerate: [textStep('ok')] });
+
+    const agent = createResearchAgent({
+      model,
+      tools: {},
+      instructions: 'test',
+    });
+
+    expect(agent.settings.reasoning).toBeUndefined();
+  });
+
   it('stores the tool approval policy on the agent settings', () => {
     const policy = createToolApprovalPolicy(
       new Map([

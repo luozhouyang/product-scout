@@ -1,6 +1,8 @@
 import { ToolLoopAgent, hasToolCall, isStepCount } from 'ai';
 import type { LanguageModel, ToolLoopAgentSettings, ToolSet } from 'ai';
 
+import type { ReasoningEffort } from '@product-scout/contracts';
+
 import { FINAL_TOOL, tokenBudgetStop } from './stop-conditions.ts';
 
 /**
@@ -21,6 +23,11 @@ export interface ResearchAgentOptions {
   maxSteps?: number;
   maxTokens?: number;
   toolApproval?: ResearchAgentToolApproval;
+  /**
+   * Portable AI SDK reasoning level. Omitted leaves the provider default in
+   * place; never set the equivalent `providerOptions` at the same time.
+   */
+  reasoning?: ReasoningEffort;
 }
 
 /**
@@ -41,5 +48,6 @@ export function createResearchAgent(options: ResearchAgentOptions): ToolLoopAgen
     ],
     toolCallConcurrency: 1,
     ...(options.toolApproval != null ? { toolApproval: options.toolApproval } : {}),
+    ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
   });
 }

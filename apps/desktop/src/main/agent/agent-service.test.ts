@@ -1017,7 +1017,30 @@ describe('AgentService streaming', () => {
     await vi.waitFor(() => {
       expect(repository.sessions.get('s1')?.status).toBe('completed');
     });
-    expect(resolveModel).toHaveBeenCalledWith('s1');
+    expect(resolveModel).toHaveBeenCalledWith('s1', {});
+  });
+
+  it('forwards the provider and reasoning selection to the model and agent', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const resolveModel = vi.fn(async () => ({
+      model,
+      modelId: 'mock-model-v1',
+      reasoning: 'high' as const,
+    }));
+    const createAgent = vi.fn((value: unknown) => agentFor(value as MockLanguageModelV4));
+    const service = createService(repository, {
+      resolveModel,
+      createAgent: createAgent as unknown as AgentServiceOptions['createAgent'],
+    });
+
+    await service.startChat(startInput({ providerId: 'p2', reasoning: 'high' }), recordingSender());
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('completed');
+    });
+    expect(resolveModel).toHaveBeenCalledWith('s1', { providerId: 'p2', reasoning: 'high' });
+    expect(createAgent).toHaveBeenCalledWith(model, expect.objectContaining({ reasoning: 'high' }));
   });
 
   it('passes skill overrides into the per-run agent context and persists them', async () => {

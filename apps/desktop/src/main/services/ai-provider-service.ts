@@ -116,6 +116,27 @@ export class AiProviderService {
   }
 
   /**
+   * Resolves the provider a chat run should use. An omitted id falls back to
+   * the first enabled provider; an explicit id must name an enabled provider,
+   * since a disabled one cannot run. The enabled check happens before the key
+   * is decrypted.
+   */
+  async resolveChatProvider(providerId?: string, sessionId?: string): Promise<AiModelConfig> {
+    if (providerId === undefined) {
+      return this.resolveDefault(sessionId);
+    }
+
+    const provider = await this.findProvider(providerId);
+    if (provider === undefined) {
+      throw new AppError('INVALID_INPUT', `AI provider "${providerId}" is not configured`);
+    }
+    if (provider.enabled !== true) {
+      throw new AppError('INVALID_INPUT', `AI provider "${providerId}" is disabled`);
+    }
+    return this.toModelConfig(provider, sessionId);
+  }
+
+  /**
    * Decrypts every configured provider key for stream redaction.
    *
    * A provider-listing failure propagates so the caller can keep its previous

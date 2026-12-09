@@ -5,11 +5,34 @@ import type {
   AgentChatStartInput,
   AgentStreamEvent,
 } from '@product-scout/contracts';
+import { ReasoningEffortSchema, type ReasoningEffort } from '@product-scout/contracts';
 import type { ChatTransport, UIMessageChunk } from 'ai';
 
 import type { AgentUIMessage } from '../features/agent/types';
 
 const TERMINAL_CHUNK_TYPES: ReadonlySet<string> = new Set(['finish', 'error', 'abort']);
+
+interface ChatSelection {
+  providerId?: string;
+  reasoning?: ReasoningEffort;
+}
+
+/** Reads the renderer-owned selection out of the request body, ignoring junk. */
+export function readChatSelection(body: unknown): ChatSelection {
+  if (body === null || typeof body !== 'object') {
+    return {};
+  }
+  const record = body as Record<string, unknown>;
+  const providerId =
+    typeof record.providerId === 'string' && record.providerId.length > 0
+      ? record.providerId
+      : undefined;
+  const reasoning = ReasoningEffortSchema.safeParse(record.reasoning);
+  return {
+    ...(providerId === undefined ? {} : { providerId }),
+    ...(reasoning.success ? { reasoning: reasoning.data } : {}),
+  };
+}
 
 /**
  * The subset of the IPC surface the transport needs. Accepts the real
@@ -164,6 +187,7 @@ export class IpcChatTransport implements ChatTransport<AgentUIMessage> {
           messages: input.messages.map((message) => ({ ...message })),
           trigger: input.trigger,
           ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+          ...readChatSelection(input.body),
         });
         activeRunId = started.runId;
         runIds.add(started.runId);

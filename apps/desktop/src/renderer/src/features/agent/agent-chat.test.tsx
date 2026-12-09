@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ChatTransport, UIMessageChunk } from 'ai';
 import { isToolUIPart } from 'ai';
@@ -10,7 +10,7 @@ import { AgentChat } from './agent-chat';
 import { EvidenceCitations } from './evidence-citations';
 import { MessageParts } from './message-parts';
 import { PlanTimeline } from './plan-timeline';
-import { ToolCallCard } from './tool-call-card';
+import { ToolStep } from './tool-step';
 import type { AgentDataParts, AgentUIMessage } from './types';
 
 /** Render with English copy for assertions on translated labels. */
@@ -125,7 +125,8 @@ function openTransport() {
 }
 
 describe('MessageParts', () => {
-  it('renders text, the tool card and plan data', () => {
+  it('renders text, a grouped tool call and plan data', async () => {
+    const user = userEvent.setup();
     renderEn(
       <MessageParts
         message={{
@@ -154,21 +155,21 @@ describe('MessageParts', () => {
     );
 
     expect(screen.getByText('Here is the plan.')).toBeInTheDocument();
-
-    // Scope the tool-card assertions so deleting the card fails the test even
-    // though the plan step also shows the tool name.
-    const toolCard = screen.getByText('Completed').closest('[data-slot="card"]');
-    expect(toolCard).not.toBeNull();
-
-    const card = within(toolCard as HTMLElement);
-    expect(card.getByText('search_marketplace_products')).toBeInTheDocument();
-    expect(card.getByText('Output')).toBeInTheDocument();
-    expect(card.getByText(/"items": 3/)).toBeInTheDocument();
-
     expect(screen.getByText('Search Etsy')).toBeInTheDocument();
+
+    // Reasoning and tool parts collapse into one "thinking" summary.
+    await user.click(screen.getByRole('button', { name: /Researched · 1 steps/ }));
+
+    const step = screen.getByRole('button', { name: /Search/ });
+    expect(step).toBeInTheDocument();
+
+    await user.click(step);
+    expect(screen.getByText('Output')).toBeInTheDocument();
+    expect(screen.getByText(/"items": 3/)).toBeInTheDocument();
   });
 
-  it('renders reasoning, evidence and only links http(s) sources', () => {
+  it('renders reasoning, evidence and only links http(s) sources', async () => {
+    const user = userEvent.setup();
     renderEn(
       <MessageParts
         message={{
@@ -199,7 +200,10 @@ describe('MessageParts', () => {
       />,
     );
 
-    expect(screen.getByText('Checking demand first.')).toBeInTheDocument();
+    // A settled reasoning group starts collapsed; open it to read the text.
+    await user.click(screen.getByRole('button', { name: /Researched · 1 steps/ }));
+    expect(screen.getAllByText('Checking demand first.')[0]).toBeVisible();
+
     expect(screen.getByText('Two listings corroborate demand.')).toBeInTheDocument();
     expect(screen.getByText('ev-1')).toBeInTheDocument();
     expect(screen.getByText('ev-2')).toBeInTheDocument();
@@ -238,10 +242,11 @@ describe('MessageParts', () => {
   });
 });
 
-describe('ToolCallCard', () => {
-  it('renders output-available results with an Output block', () => {
+describe('ToolStep', () => {
+  it('reveals output-available results behind the disclosure', async () => {
+    const user = userEvent.setup();
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-search_marketplace_products',
           toolCallId: 'c1',
@@ -252,14 +257,17 @@ describe('ToolCallCard', () => {
       />,
     );
 
+    await user.click(screen.getByRole('button', { name: /Search/ }));
+
     expect(screen.getByText('Input')).toBeInTheDocument();
     expect(screen.getByText('Output')).toBeInTheDocument();
     expect(screen.getByText(/"items": 3/)).toBeInTheDocument();
   });
 
-  it('renders the error text for output-error parts', () => {
+  it('renders the error text for output-error parts', async () => {
+    const user = userEvent.setup();
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-search_marketplace_products',
           toolCallId: 'c2',
@@ -270,13 +278,15 @@ describe('ToolCallCard', () => {
       />,
     );
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Connector unavailable');
     expect(screen.getByText('Error')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Search/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Connector unavailable');
   });
 
-  it('omits an absent input for output-error parts', () => {
+  it('omits an absent input for output-error parts', async () => {
+    const user = userEvent.setup();
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-search_marketplace_products',
           toolCallId: 'c2b',
@@ -287,14 +297,15 @@ describe('ToolCallCard', () => {
       />,
     );
 
+    await user.click(screen.getByRole('button', { name: /Search/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Failed before the input was parsed');
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
     expect(screen.queryByText('…')).not.toBeInTheDocument();
   });
 
-  it('shows streamed raw input for input-streaming parts', () => {
+  it('shows the streaming state for input-streaming parts', () => {
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-search_marketplace_products',
           toolCallId: 'c2c',
@@ -305,12 +316,12 @@ describe('ToolCallCard', () => {
     );
 
     expect(screen.getByText('Streaming input')).toBeInTheDocument();
-    expect(screen.getByText('{"query":"wa')).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
   });
 
   it('announces approval-requested tool calls without approval actions', () => {
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-open_listing',
           toolCallId: 'c3',
@@ -321,9 +332,8 @@ describe('ToolCallCard', () => {
       />,
     );
 
-    expect(screen.getByText('Approval required')).toBeInTheDocument();
-    expect(screen.getByText('Opens an external page')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText('Approval requested')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 
   it('calls onApprovalResponse with the approval id when approved', async () => {
@@ -331,7 +341,7 @@ describe('ToolCallCard', () => {
     const onApprovalResponse = vi.fn();
 
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-open_listing',
           toolCallId: 'c7',
@@ -353,7 +363,7 @@ describe('ToolCallCard', () => {
     const onApprovalResponse = vi.fn();
 
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-open_listing',
           toolCallId: 'c8',
@@ -366,6 +376,7 @@ describe('ToolCallCard', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Deny' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm deny' }));
 
     expect(onApprovalResponse).toHaveBeenCalledWith({ id: 'approval-8', approved: false });
   });
@@ -381,7 +392,7 @@ describe('ToolCallCard', () => {
     );
 
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-open_listing',
           toolCallId: 'c9',
@@ -413,7 +424,7 @@ describe('ToolCallCard', () => {
   it('reports approval-responded outcomes', () => {
     renderEn(
       <>
-        <ToolCallCard
+        <ToolStep
           part={{
             type: 'tool-open_listing',
             toolCallId: 'c4',
@@ -421,8 +432,9 @@ describe('ToolCallCard', () => {
             input: { listingId: '123' },
             approval: { id: 'approval-2', approved: true },
           }}
+          onApprovalResponse={vi.fn()}
         />
-        <ToolCallCard
+        <ToolStep
           part={{
             type: 'tool-open_listing',
             toolCallId: 'c5',
@@ -430,6 +442,7 @@ describe('ToolCallCard', () => {
             input: { listingId: '456' },
             approval: { id: 'approval-3', approved: false },
           }}
+          onApprovalResponse={vi.fn()}
         />
       </>,
     );
@@ -438,9 +451,10 @@ describe('ToolCallCard', () => {
     expect(screen.getByText('Approval denied.')).toBeInTheDocument();
   });
 
-  it('reports output-denied parts', () => {
+  it('reports output-denied parts', async () => {
+    const user = userEvent.setup();
     renderEn(
-      <ToolCallCard
+      <ToolStep
         part={{
           type: 'tool-open_listing',
           toolCallId: 'c6',
@@ -448,10 +462,12 @@ describe('ToolCallCard', () => {
           input: { listingId: '789' },
           approval: { id: 'approval-4', approved: false },
         }}
+        onApprovalResponse={vi.fn()}
       />,
     );
 
     expect(screen.getByText('Denied')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /open listing/ }));
     expect(screen.getByText('The tool call was denied.')).toBeInTheDocument();
   });
 });
@@ -736,6 +752,74 @@ describe('AgentChat', () => {
     });
   });
 
+  it('marks the message as stopped and keeps its parts', async () => {
+    const user = userEvent.setup();
+
+    function streamingTransport(): ChatTransport<AgentUIMessage> {
+      return {
+        sendMessages: async () =>
+          new ReadableStream<UIMessageChunk>({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'assistant-1' });
+              controller.enqueue({ type: 'text-start', id: 't1' });
+              controller.enqueue({ type: 'text-delta', id: 't1', delta: 'Partial finding' });
+              // Never ends: the user must stop it.
+            },
+          }),
+        reconnectToStream: async () => null,
+      };
+    }
+
+    renderEn(<AgentChat sessionId="s1" transport={streamingTransport()} resume={false} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research mugs');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText('Partial finding')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+
+    expect(await screen.findByText('Generation stopped')).toBeInTheDocument();
+    expect(screen.getByText('Partial finding')).toBeInTheDocument();
+  });
+
+  it('keeps the provider and reasoning when an approval resumes the run', async () => {
+    const user = userEvent.setup();
+    const { transport, sendMessages } = resumedTransport(
+      'call-approval',
+      { listingId: '123', opened: true },
+      'Continuing after approval.',
+    );
+
+    renderEn(
+      <AgentChat
+        sessionId="s1"
+        initialMessages={approvalMessages()}
+        transport={transport}
+        resume={false}
+        providers={[
+          {
+            id: 'p1',
+            name: 'OpenAI',
+            kind: 'openai',
+            model: 'gpt-5',
+            enabled: true,
+            hasApiKey: true,
+          },
+        ]}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    // The resumed run replays its tool result and text, so the automatic
+    // approval request settles after exactly one send.
+    expect(await screen.findByText('Continuing after approval.')).toBeInTheDocument();
+    expect(sendMessages).toHaveBeenCalledTimes(1);
+
+    const body = sendMessages.mock.calls[0]?.[0]?.body as Record<string, unknown> | undefined;
+    expect(body).toMatchObject({ providerId: 'p1', reasoning: 'medium' });
+  });
+
   it('resumes the run after Approve with an approval-responded part', async () => {
     const user = userEvent.setup();
     const { transport, sendMessages } = resumedTransport(
@@ -780,9 +864,53 @@ describe('AgentChat', () => {
 
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    // Stopping cannot cancel an approval wait, so Stop is hidden entirely.
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(
       screen.getByText('Approve or deny the tool call above to continue.'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the composer usable when an approval part is malformed', async () => {
+    const user = userEvent.setup();
+
+    renderEn(
+      <AgentChat
+        sessionId="session-broken-approval"
+        transport={emptyTransport()}
+        initialMessages={[
+          {
+            id: 'broken-approval-assistant',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'tool-open_listing',
+                toolCallId: 'call-malformed',
+                state: 'approval-requested',
+                input: { listingId: '123' },
+              } as unknown as AgentUIMessage['parts'][number],
+            ],
+          },
+        ]}
+      />,
+    );
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).not.toBeDisabled();
+    await user.type(composer, 'Research wall art');
+    expect(composer).toHaveValue('Research wall art');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
+  it('disables sending when no enabled provider is configured', async () => {
+    const user = userEvent.setup();
+
+    renderEn(
+      <AgentChat sessionId="session-no-provider" transport={emptyTransport()} providers={[]} />,
+    );
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
   it('sends the initial prompt again when the session changes', async () => {

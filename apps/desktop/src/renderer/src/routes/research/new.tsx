@@ -42,6 +42,7 @@ export function NewResearchPage() {
 
   const platformsQuery = useIpcQuery('platforms.list');
   const platforms = platformsQuery.data ?? [];
+  const providersQuery = useIpcQuery('ai.listProviders');
 
   // Default to the enabled platforms once the list arrives; the user can then
   // toggle any of them. `null` means "no explicit choice yet".
@@ -151,6 +152,7 @@ export function NewResearchPage() {
           key={submission.sessionId}
           sessionId={submission.sessionId}
           initialPrompt={submission.prompt}
+          providers={providersQuery.data}
         />
       )}
     </PageShell>
