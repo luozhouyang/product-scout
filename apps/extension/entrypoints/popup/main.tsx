@@ -1,14 +1,19 @@
 import { createRoot } from 'react-dom/client';
 
-import { applyPreferredColorScheme } from '../../src/theme';
+import { initActiveLocale } from '../../src/i18n';
+import { applyStoredTheme } from '../../src/theme';
 import '../../src/styles/globals.css';
 import { App } from './App';
 
-applyPreferredColorScheme(document.documentElement);
+async function start(): Promise<void> {
+  await applyStoredTheme(document.documentElement);
+  await initActiveLocale();
 
-const root = document.getElementById('root');
-if (root === null) {
-  throw new Error('Popup root element is missing');
+  const root = document.getElementById('root');
+  if (root === null) {
+    throw new Error('Popup root element is missing');
+  }
+  createRoot(root).render(<App />);
 }
 
-createRoot(root).render(<App />);
+void start();

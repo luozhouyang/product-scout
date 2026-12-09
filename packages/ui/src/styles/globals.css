@@ -3,6 +3,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Base UI exposes orientation as `data-orientation`; the shadcn component
+   classes use `data-horizontal:` / `data-vertical:` shorthands. */
+@custom-variant data-horizontal (&[data-orientation='horizontal']);
+@custom-variant data-vertical (&[data-orientation='vertical']);
+
 @source '../**/*.{ts,tsx}';
 @source '../../../../apps/desktop/src/**/*.{ts,tsx}';
 @source '../../../../apps/extension/src/**/*.{ts,tsx}';

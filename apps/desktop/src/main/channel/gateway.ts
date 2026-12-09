@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import {
   CollectResultPayloadSchema,
   CollectionEventSchema,
+  DESKTOP_FOCUS_ENVELOPE_TYPE,
   type CollectAction,
   type CollectPlatform,
   type CollectTaskPayload,
@@ -47,6 +48,8 @@ export interface CollectResult {
 export interface ExtensionGatewayOptions {
   /** Writes an envelope to the connected extension client (usually server.send). */
   send: (envelope: MessageEnvelope) => void;
+  /** Reveals and focuses the desktop window when the extension asks for it. */
+  onFocusRequested?: () => void;
   acceptTimeoutMs?: number;
   createId?: () => string;
   now?: () => Date;
@@ -109,6 +112,7 @@ export class ExtensionGateway {
   readonly #acceptTimeoutMs: number;
   readonly #createId: () => string;
   readonly #now: () => Date;
+  readonly #onFocusRequested: (() => void) | undefined;
   readonly #emitter = new EventEmitter();
   readonly #pending = new Map<string, PendingTask>();
   #disposed = false;
@@ -118,6 +122,7 @@ export class ExtensionGateway {
     this.#acceptTimeoutMs = options.acceptTimeoutMs ?? DEFAULT_TASK_ACCEPT_TIMEOUT_MS;
     this.#createId = options.createId ?? (() => randomUUID());
     this.#now = options.now ?? (() => new Date());
+    this.#onFocusRequested = options.onFocusRequested;
   }
 
   get pendingCount(): number {
@@ -278,6 +283,11 @@ export class ExtensionGateway {
 
   /** Routes one validated envelope received from the extension client. */
   handleEnvelope(envelope: MessageEnvelope): void {
+    if (envelope.type === DESKTOP_FOCUS_ENVELOPE_TYPE) {
+      this.#onFocusRequested?.();
+      return;
+    }
+
     if (envelope.type === 'collect.result') {
       this.#handleResult(envelope);
       return;

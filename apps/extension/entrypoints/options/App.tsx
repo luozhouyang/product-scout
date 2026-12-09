@@ -13,6 +13,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-scout/ui/components/tabs';
 
 import { adapterRegistry } from '../../adapters/base/registry';
+import { describeConnectionError, describeUiError } from '../../src/errors';
+import { useExtensionI18n } from '../../src/i18n';
+import { useThemePreference } from '../../src/theme';
 import {
   INTERNAL_MESSAGE_TYPE,
   onStateChanged,
@@ -20,7 +23,31 @@ import {
   type ExtensionState,
 } from '../../messaging/internal';
 
+const CONNECTION_LABEL_KEY: Record<ExtensionState['connection'], string> = {
+  connected: 'connection.connected',
+  connecting: 'connection.connecting',
+  pairing: 'connection.pairing',
+  'desktop-offline': 'connection.offline',
+  unauthorized: 'connection.unauthorized',
+  disconnected: 'connection.disconnected',
+};
+
+const HINT_KEY: Record<ExtensionState['connection'], string | null> = {
+  connected: null,
+  connecting: 'options.hintConnecting',
+  pairing: 'options.hintPairing',
+  'desktop-offline': 'options.hintOffline',
+  unauthorized: 'options.hintUnauthorized',
+  disconnected: 'options.hintDisconnected',
+};
+
 export function App() {
+  const {
+    t,
+    preference: localePreference,
+    setPreference: setLocalePreference,
+  } = useExtensionI18n();
+  const { preference: themePreference, setPreference: setThemePreference } = useThemePreference();
   const [state, setState] = useState<ExtensionState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +66,7 @@ export function App() {
         if (response.ok) {
           setState(response.state);
         } else {
-          setError(response.error);
+          setError(describeUiError(response.error));
         }
       },
     );
@@ -57,56 +84,84 @@ export function App() {
     });
     if (response.ok) {
       setState(response.state);
-      setNotice('Reconnect requested.');
+      setNotice(t('options.reconnectRequested'));
       setError(null);
     } else {
-      setError(response.error);
+      setError(describeUiError(response.error));
       setNotice(null);
     }
   }
 
+  const hintKey = state === null ? null : HINT_KEY[state.connection];
+  // The offline hint already explains the causes; a raw fetch error would only
+  // repeat it with less useful wording.
+  const connectionError =
+    state === null || state.connection === 'desktop-offline'
+      ? null
+      : describeConnectionError(state.connectionError);
+
   return (
     <main className="mx-auto max-w-2xl bg-background p-6 text-foreground">
-      <header className="mb-6">
-        <h1 className="text-xl font-semibold">Product Intelligence</h1>
-        <p className="text-sm text-muted-foreground">Extension settings</p>
+      <header className="mb-4">
+        <h1 className="text-xl font-semibold">{t('options.title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('options.subtitle')}</p>
       </header>
+
+      <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <Segmented
+          label={t('options.appearance')}
+          value={themePreference}
+          options={[
+            { value: 'system', label: t('options.themeSystem') },
+            { value: 'light', label: t('options.themeLight') },
+            { value: 'dark', label: t('options.themeDark') },
+          ]}
+          onChange={setThemePreference}
+        />
+        <Segmented
+          label={t('options.language')}
+          value={localePreference}
+          options={[
+            { value: 'system', label: t('options.localeSystem') },
+            { value: 'zh-CN', label: t('options.localeZh') },
+            { value: 'en', label: t('options.localeEn') },
+          ]}
+          onChange={setLocalePreference}
+        />
+      </div>
 
       <Tabs defaultValue="connection">
         <TabsList>
-          <TabsTrigger value="connection">Connection</TabsTrigger>
-          <TabsTrigger value="collection">Data Collection</TabsTrigger>
-          <TabsTrigger value="about">About</TabsTrigger>
+          <TabsTrigger value="connection">{t('options.tabConnection')}</TabsTrigger>
+          <TabsTrigger value="collection">{t('options.tabCollection')}</TabsTrigger>
+          <TabsTrigger value="about">{t('options.tabAbout')}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="connection" className="mt-4 space-y-4">
           <Card size="sm">
             <CardHeader>
               <CardTitle className="flex items-center justify-between gap-2">
-                <span>Desktop app</span>
+                <span>{t('options.desktop')}</span>
                 {state === null ? (
-                  <Badge variant="secondary">Unknown</Badge>
+                  <Badge variant="secondary">{t('connection.connecting')}</Badge>
                 ) : (
                   <StatusBadge state={state} />
                 )}
               </CardTitle>
-              <CardDescription>
-                The extension connects to the Product Intelligence desktop app over a local
-                WebSocket.
-              </CardDescription>
+              <CardDescription>{t('options.description')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <p className="text-xs text-muted-foreground">
-                The extension pairs with the desktop app automatically. No token needs to be
-                configured by hand.
-              </p>
+              <p className="text-xs text-muted-foreground">{t('options.autoPair')}</p>
+              {hintKey === null ? null : (
+                <p className="text-xs text-muted-foreground">{t(hintKey)}</p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => void reconnect()}>
-                  Reconnect
+                  {t('options.reconnect')}
                 </Button>
               </div>
-              {state?.connectionError === null || state === null ? null : (
-                <p className="text-xs text-destructive">{state.connectionError}</p>
+              {connectionError === null ? null : (
+                <p className="text-xs text-destructive">{connectionError}</p>
               )}
             </CardContent>
           </Card>
@@ -115,11 +170,8 @@ export function App() {
         <TabsContent value="collection" className="mt-4 space-y-4">
           <Card size="sm">
             <CardHeader>
-              <CardTitle>Supported platforms</CardTitle>
-              <CardDescription>
-                Collection runs one browser task at a time. Additional tasks stay queued in the
-                extension database.
-              </CardDescription>
+              <CardTitle>{t('options.platformsTitle')}</CardTitle>
+              <CardDescription>{t('options.platformsDescription')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
               {adapterRegistry.list().map((adapter) => (
@@ -128,14 +180,10 @@ export function App() {
                   className="flex items-center justify-between rounded-lg border border-border px-3 py-2"
                 >
                   <span className="text-sm font-medium capitalize">{adapter.platform}</span>
-                  <Badge variant="secondary">Detection only</Badge>
+                  <Badge variant="secondary">{t('options.platformSupported')}</Badge>
                 </div>
               ))}
-              <p className="pt-2 text-xs text-muted-foreground">
-                Page detection is available now; extraction arrives with the platform adapter work
-                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage and alarms. Page access is
-                limited to Etsy and Temu host permissions.
-              </p>
+              <p className="pt-2 text-xs text-muted-foreground">{t('options.platformsNote')}</p>
             </CardContent>
           </Card>
         </TabsContent>
@@ -143,24 +191,21 @@ export function App() {
         <TabsContent value="about" className="mt-4">
           <Card size="sm">
             <CardHeader>
-              <CardTitle>About this extension</CardTitle>
-              <CardDescription>
-                Product Intelligence Collector — a Manifest V3 shell for browser-assisted product
-                research.
-              </CardDescription>
+              <CardTitle>{t('options.aboutTitle')}</CardTitle>
+              <CardDescription>{t('options.aboutDescription')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
               <div className="flex items-center justify-between">
-                <span>Version</span>
+                <span>{t('options.version')}</span>
                 <span className="font-mono">{browser.runtime.getManifest().version}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Manifest</span>
+                <span>{t('options.manifest')}</span>
                 <span className="font-mono">MV3</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Transport</span>
-                <span className="font-mono">Local WebSocket</span>
+                <span>{t('options.transport')}</span>
+                <span className="font-mono">{t('options.localWebSocket')}</span>
               </div>
             </CardContent>
           </Card>
@@ -181,17 +226,46 @@ export function App() {
   );
 }
 
-const CONNECTION_LABELS: Record<ExtensionState['connection'], string> = {
-  connected: 'Connected',
-  connecting: 'Connecting…',
-  pairing: 'Waiting for desktop approval',
-  'desktop-offline': 'Desktop app not running',
-  unauthorized: 'Authorization required',
-  disconnected: 'Disconnected',
-};
+interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+interface SegmentedProps<T extends string> {
+  label: string;
+  value: T;
+  options: readonly SegmentedOption<T>[];
+  onChange: (value: T) => void;
+}
+
+function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <div
+        className="inline-flex items-center gap-1 rounded-lg bg-muted p-[3px]"
+        role="group"
+        aria-label={label}
+      >
+        {options.map((option) => (
+          <Button
+            key={option.value}
+            size="xs"
+            variant={option.value === value ? 'secondary' : 'ghost'}
+            aria-pressed={option.value === value}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function StatusBadge({ state }: { state: ExtensionState }) {
-  const label = CONNECTION_LABELS[state.connection];
+  const { t } = useExtensionI18n();
+  const label = t(CONNECTION_LABEL_KEY[state.connection]);
   if (state.connection === 'connected') {
     return <Badge>{label}</Badge>;
   }

@@ -11,4 +11,12 @@ describe('channel reconnect request', () => {
       false,
     );
   });
+
+  it('accepts the desktop.open action', () => {
+    expect(isInternalRequest({ type: INTERNAL_MESSAGE_TYPE, action: 'desktop.open' })).toBe(true);
+  });
+
+  it('accepts the desktop.launch action', () => {
+    expect(isInternalRequest({ type: INTERNAL_MESSAGE_TYPE, action: 'desktop.launch' })).toBe(true);
+  });
 });

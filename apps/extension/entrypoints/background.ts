@@ -1,4 +1,8 @@
-import { CollectTaskPayloadSchema, type MessageEnvelope } from '@product-scout/contracts';
+import {
+  CollectTaskPayloadSchema,
+  DESKTOP_FOCUS_ENVELOPE_TYPE,
+  type MessageEnvelope,
+} from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
@@ -11,7 +15,11 @@ import {
   type InternalRequest,
   type InternalResponse,
 } from '../messaging/internal';
-import { ChannelClient, type ChannelClientStatus } from '../messaging/channel-client';
+import {
+  ChannelClient,
+  type ChannelClientStatus,
+  type ConnectionStatus,
+} from '../messaging/channel-client';
 import { OutboundMessenger } from '../messaging/outbound';
 import { shouldAutoReconnect } from '../messaging/reconnect-policy';
 import { CheckpointStore } from '../storage/checkpoint-store';
@@ -38,6 +46,8 @@ const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(['completed', 'faile
 
 /** Gives a reload/navigation time to discard the previous content script. */
 const TAB_NAVIGATION_SETTLE_MS = 150;
+/** How long a launched desktop app may take to open its channel. */
+const DESKTOP_LAUNCH_TIMEOUT_MS = 8_000;
 
 /**
  * Background service worker.
@@ -103,6 +113,46 @@ class ExtensionRuntime {
           await this.reconnect();
           await this.scheduler.kick();
           return { ok: true, state: await this.snapshot() };
+        case 'desktop.open': {
+          if (this.channelClient === null || !this.channelClient.isReady) {
+            return {
+              ok: false,
+              code: openDesktopCode(this.connection.status),
+              error: openDesktopHint(this.connection.status),
+            };
+          }
+          this.sendDesktopFocus();
+          return { ok: true, state: await this.snapshot() };
+        }
+        case 'desktop.launch': {
+          if (this.channelClient !== null && this.channelClient.isReady) {
+            this.sendDesktopFocus();
+            return { ok: true, state: await this.snapshot() };
+          }
+          if (this.connection.status === 'pairing') {
+            return {
+              ok: false,
+              code: 'DESKTOP_PAIRING',
+              error: openDesktopHint('pairing'),
+            };
+          }
+
+          // The caller opens the custom scheme (it owns the user gesture);
+          // this handler only waits for the desktop to come up and focuses it.
+          const deadline = Date.now() + DESKTOP_LAUNCH_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            if (this.channelClient !== null && this.channelClient.isReady) {
+              this.sendDesktopFocus();
+              return { ok: true, state: await this.snapshot() };
+            }
+            await this.sleep(400);
+          }
+          return {
+            ok: false,
+            code: 'DESKTOP_LAUNCH_TIMEOUT',
+            error: '已尝试启动桌面应用，但连接超时。请手动打开后再试。',
+          };
+        }
       }
     } catch (error) {
       return {
@@ -594,6 +644,25 @@ class ExtensionRuntime {
     }
   }
 
+  /** Fire-and-forget: the desktop acknowledges by revealing its window. */
+  private sendDesktopFocus(): void {
+    const client = this.channelClient;
+    if (client === null || !client.isReady) {
+      return;
+    }
+    const id = crypto.randomUUID();
+    client.send({
+      id,
+      version: '1',
+      type: DESKTOP_FOCUS_ENVELOPE_TYPE,
+      timestamp: new Date().toISOString(),
+      source: 'extension',
+      target: 'desktop',
+      correlationId: id,
+      payload: {},
+    });
+  }
+
   private async snapshot(): Promise<ExtensionState> {
     const tasks = await this.store.list();
     tasks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -624,6 +693,45 @@ class ExtensionRuntime {
       return;
     }
     broadcastState(await this.snapshot());
+  }
+}
+
+/**
+ * Explains why the desktop window cannot be focused yet. The channel is only
+ * ready after pairing, so "desktop offline" is a misleading catch-all.
+ */
+function openDesktopHint(status: ConnectionStatus): string {
+  switch (status) {
+    case 'pairing':
+      return '桌面应用正在等待配对确认，请切换到桌面应用并点击“允许”。';
+    case 'unauthorized':
+      return '授权已失效，请改用“重新连接”并在桌面应用中重新允许此扩展。';
+    case 'connecting':
+      return '正在连接桌面应用，请稍候重试。';
+    case 'desktop-offline':
+      return '桌面应用未运行，请先启动产品情报桌面应用。';
+    case 'disconnected':
+      return '与桌面应用的连接已断开，请重新连接。';
+    case 'connected':
+      return '桌面应用尚未就绪，请稍候重试。';
+  }
+}
+
+/** Stable code the popup/overlay can translate without parsing Chinese text. */
+function openDesktopCode(status: ConnectionStatus): string {
+  switch (status) {
+    case 'pairing':
+      return 'DESKTOP_PAIRING';
+    case 'unauthorized':
+      return 'DESKTOP_UNAUTHORIZED';
+    case 'connecting':
+      return 'DESKTOP_CONNECTING';
+    case 'desktop-offline':
+      return 'DESKTOP_OFFLINE';
+    case 'disconnected':
+      return 'DESKTOP_DISCONNECTED';
+    case 'connected':
+      return 'DESKTOP_NOT_READY';
   }
 }
 

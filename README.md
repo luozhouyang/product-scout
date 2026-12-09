@@ -83,7 +83,7 @@ pnpm build
 
 1. 构建扩展：`pnpm --filter @product-scout/extension build`。
 2. Chrome/Edge 打开 `chrome://extensions`，启用开发者模式。
-3. “加载已解压的扩展程序”，选择 `apps/extension/.output/chrome-mv3`。
+3. “加载已解压的扩展程序”，选择 `apps/extension/dist/chrome-mv3`。
 4. 启动桌面应用；扩展会自动连接本机通道，首次连接时在桌面弹窗中批准配对。
 
 桌面与扩展通过本机 WebSocket 通道通信（默认端口 `47831`）；采集失败、验证码、403/429 会显式停止并提示，不实现绕过。

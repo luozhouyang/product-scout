@@ -11,7 +11,11 @@ import {
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-scout/agent-runtime';
-import type { IpcEventChannel } from '@product-scout/contracts';
+import {
+  DESKTOP_PROTOCOL,
+  isDesktopLaunchUrl,
+  type IpcEventChannel,
+} from '@product-scout/contracts';
 import { AgentRepository } from '@product-scout/database';
 import {
   McpConnectionManager,
@@ -84,6 +88,25 @@ app.setName(APP_NAME);
 // Enforced before the app is ready so every renderer is sandboxed, including
 // windows created before our own lifecycle hooks run.
 app.enableSandbox();
+
+// Deep link used by the extension to launch or reveal the desktop app. Packaged
+// builds declare the scheme in electron-builder.yml; the runtime registration
+// is what makes macOS route subsequent `product-intelligence://` opens here.
+if (process.defaultApp && process.argv[1] !== undefined) {
+  app.setAsDefaultProtocolClient(DESKTOP_PROTOCOL, process.execPath, [
+    path.resolve(process.argv[1]),
+  ]);
+} else {
+  app.setAsDefaultProtocolClient(DESKTOP_PROTOCOL);
+}
+
+app.on('open-url', (event, url) => {
+  if (!isDesktopLaunchUrl(url)) {
+    return;
+  }
+  event.preventDefault();
+  focusExistingWindow?.();
+});
 
 const devServerUrl = resolveDevServerUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
 const userDataOverride = app.isPackaged ? undefined : process.env.PI_USER_DATA_DIR;
@@ -195,6 +218,7 @@ async function bootstrap(): Promise<void> {
       migrationsFolder,
       appVersion: app.getVersion(),
       onStatusChanged: forwardChannelStatus,
+      onFocusRequested: () => focusExistingWindow?.(),
       ...(channelPortOverride === undefined ? {} : { channelPort: channelPortOverride }),
     });
   } catch (error) {

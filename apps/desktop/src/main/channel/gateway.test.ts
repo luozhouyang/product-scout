@@ -285,4 +285,23 @@ describe('ExtensionGateway', () => {
     });
     expect(gateway.pendingCount).toBe(0);
   });
+
+  it('focuses the desktop window when the extension requests it', () => {
+    const sent: MessageEnvelope[] = [];
+    let focused = 0;
+    const gateway = new ExtensionGateway({
+      send: (message) => {
+        sent.push(message);
+      },
+      onFocusRequested: () => {
+        focused += 1;
+      },
+    });
+    gateways.push(gateway);
+
+    gateway.handleEnvelope(makeEnvelope('focus-1', 'desktop.focus', {}));
+
+    expect(focused).toBe(1);
+    expect(sent).toHaveLength(0);
+  });
 });

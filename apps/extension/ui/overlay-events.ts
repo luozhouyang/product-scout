@@ -1,4 +1,5 @@
 import type { OverlayState, OverlayStatus } from './content-overlay';
+import { t } from '../src/i18n';
 
 /** Content-script message type carrying a routed desktop envelope. */
 export const OVERLAY_MESSAGE_TYPE = 'pi.overlay';
@@ -174,7 +175,7 @@ export function readOverlayEnvelope(message: unknown): OverlayEnvelopeUpdate | u
       update.patch = {
         status: 'collecting',
         ...readStateFields(envelope, payload),
-        ...(readMessage(payload) === undefined ? { message: '采集中…' } : {}),
+        ...(readMessage(payload) === undefined ? { message: t('overlay.collecting') } : {}),
       };
       break;
     }
@@ -182,7 +183,7 @@ export function readOverlayEnvelope(message: unknown): OverlayEnvelopeUpdate | u
       update.patch = {
         status: 'paused',
         ...readStateFields(envelope, payload),
-        ...(readMessage(payload) === undefined ? { message: '已暂停' } : {}),
+        ...(readMessage(payload) === undefined ? { message: t('overlay.paused') } : {}),
       };
       break;
     }
@@ -191,7 +192,7 @@ export function readOverlayEnvelope(message: unknown): OverlayEnvelopeUpdate | u
         status: 'completed',
         progress: 1,
         ...readStateFields(envelope, payload),
-        ...(readMessage(payload) === undefined ? { message: '采集完成' } : {}),
+        ...(readMessage(payload) === undefined ? { message: t('overlay.completed') } : {}),
       };
       break;
     }
@@ -199,7 +200,7 @@ export function readOverlayEnvelope(message: unknown): OverlayEnvelopeUpdate | u
       update.patch = {
         status: 'idle',
         ...readStateFields(envelope, payload),
-        ...(readMessage(payload) === undefined ? { message: '任务已取消' } : {}),
+        ...(readMessage(payload) === undefined ? { message: t('overlay.taskCancelled') } : {}),
       };
       break;
     }
@@ -207,7 +208,7 @@ export function readOverlayEnvelope(message: unknown): OverlayEnvelopeUpdate | u
       update.patch = {
         status: 'error',
         ...readStateFields(envelope, payload),
-        ...(readMessage(payload) === undefined ? { message: '采集失败，请重试' } : {}),
+        ...(readMessage(payload) === undefined ? { message: t('overlay.failedRetry') } : {}),
       };
       break;
     }

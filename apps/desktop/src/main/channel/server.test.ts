@@ -120,6 +120,34 @@ describe('ChannelServer', () => {
     socket.close();
   });
 
+  it('lets a new extension replace a paired one after approval', async () => {
+    const requests: { requestId: string; extensionId: string }[] = [];
+    pairing.on('pairingRequest', (request: { requestId: string; extensionId: string }) => {
+      requests.push(request);
+    });
+
+    const first = await openSocket();
+    first.send(
+      JSON.stringify({ type: 'channel.hello', protocolVersion: 1, extensionVersion: '0.1.0' }),
+    );
+    await nextMessage(first); // pairing
+    await pairing.respondToPairing(requests[0]!.requestId, true);
+    await expect(nextMessage(first)).resolves.toMatchObject({ type: 'channel.paired' });
+
+    const secondId = 'b'.repeat(32);
+    const second = await openSocket(`chrome-extension://${secondId}`);
+    second.send(
+      JSON.stringify({ type: 'channel.hello', protocolVersion: 1, extensionVersion: '0.1.0' }),
+    );
+    await expect(nextMessage(second)).resolves.toMatchObject({ type: 'channel.pairing' });
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.extensionId).toBe(secondId);
+
+    await pairing.respondToPairing(requests[1]!.requestId, true);
+    await expect(nextMessage(second)).resolves.toMatchObject({ type: 'channel.paired' });
+    expect(pairing.status().extensionId).toBe(secondId);
+  });
+
   it('authenticates a token on reconnect and enforces one active connection', async () => {
     const first = await openSocket();
     pairing.on('pairingRequest', (request: { requestId: string }) => {

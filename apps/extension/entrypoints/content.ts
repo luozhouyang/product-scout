@@ -1,4 +1,4 @@
-import type { CollectAction } from '@product-scout/contracts';
+import { DESKTOP_LAUNCH_URL, type CollectAction } from '@product-scout/contracts';
 import { canonicalizeUrl } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
@@ -15,11 +15,12 @@ import {
 } from '../extractors/page-detector';
 import { PageObserver } from '../extractors/page-observer';
 import { INTERNAL_MESSAGE_TYPE, sendInternalRequest } from '../messaging/internal';
-import { applyPreferredColorScheme } from '../src/theme';
+import { describeResponseError } from '../src/errors';
+import { initActiveLocale, t } from '../src/i18n';
+import { applyStoredTheme } from '../src/theme';
 import { CONTENT_PING_MESSAGE, type ContentPingResponse } from '../task-engine/tab-manager';
 import {
   mountOverlay,
-  OVERLAY_IDLE_MESSAGE,
   type OverlayController,
   type OverlayState,
   type OverlayStatus,
@@ -32,8 +33,6 @@ export { OVERLAY_MESSAGE_TYPE };
 
 /** Command asking the content script to extract the current page. */
 export const COLLECT_MESSAGE_TYPE = 'pi.collect';
-/** Best-effort request for the background worker to focus the desktop app. */
-export const OPEN_DESKTOP_MESSAGE_TYPE = 'pi.desktop.open';
 
 const MATCHES = ['https://www.etsy.com/*', 'https://www.temu.com/*'];
 const COLLECT_ACTIONS = new Set<CollectAction>([
@@ -114,10 +113,10 @@ export default defineContentScript({
             void runTaskAction('task.cancel');
           },
           onOpenDesktop: () => {
-            openDesktop();
+            void openDesktop();
           },
           onViewResults: () => {
-            openDesktop();
+            void openDesktop();
           },
         }),
     });
@@ -128,8 +127,9 @@ export default defineContentScript({
     ui.mount();
 
     overlay = ui.mounted;
-    overlay?.update({ message: OVERLAY_IDLE_MESSAGE });
-    const disposeTheme = applyPreferredColorScheme(ui.uiContainer);
+    overlay?.update({ message: t('overlay.idle') });
+    const disposeTheme = await applyStoredTheme(ui.uiContainer);
+    const disposeLocale = await initActiveLocale();
 
     function refreshPageState(url: string, force = false): void {
       // A late document-ready or observer callback must not reset an overlay
@@ -160,7 +160,7 @@ export default defineContentScript({
           collectedCount: 0,
           warningCount: 0,
           errorCode: undefined,
-          message: OVERLAY_IDLE_MESSAGE,
+          message: t('overlay.idle'),
         });
         return;
       }
@@ -174,7 +174,10 @@ export default defineContentScript({
         collectedCount: 0,
         warningCount: 0,
         errorCode: undefined,
-        message: `${OVERLAY_IDLE_MESSAGE}（${next.page.platform} · ${next.page.pageType}）`,
+        message: t('overlay.idleWithContext', {
+          platform: next.page.platform,
+          pageType: next.page.pageType,
+        }),
       });
     }
 
@@ -192,7 +195,7 @@ export default defineContentScript({
           setOverlay({
             status: 'error',
             errorCode: 'INTERNAL_ERROR',
-            message: response.error,
+            message: describeResponseError(response) ?? response.error,
           });
           return;
         }
@@ -201,7 +204,7 @@ export default defineContentScript({
       if (action === 'task.pause') {
         activeController?.abort();
         activeController = null;
-        setOverlay({ status: 'paused', message: '已暂停，等待继续指令' });
+        setOverlay({ status: 'paused', message: t('overlay.pausedWaiting') });
         return;
       }
 
@@ -209,18 +212,47 @@ export default defineContentScript({
         activeController?.abort();
         activeController = null;
         activeTaskId = undefined;
-        setOverlay({ status: 'idle', progress: undefined, message: '任务已取消' });
+        setOverlay({ status: 'idle', progress: undefined, message: t('overlay.taskCancelled') });
         return;
       }
 
-      setOverlay({ message: '已请求继续，等待下一次采集指令' });
+      setOverlay({ message: t('overlay.resumeRequested') });
     }
 
-    function openDesktop(): void {
-      void browser.runtime.sendMessage({ type: OPEN_DESKTOP_MESSAGE_TYPE }).catch(() => undefined);
-      // No background handler exists yet (Task 2.4 owns background.ts), so be
-      // explicit instead of leaving the button silently inert.
-      setOverlay({ message: 'Desktop 入口尚不可用，请直接在桌面应用查看结果' });
+    async function openDesktop(): Promise<void> {
+      const focus = await sendInternalRequest({
+        type: INTERNAL_MESSAGE_TYPE,
+        action: 'desktop.open',
+      });
+      if (focus.ok) {
+        setOverlay({ message: t('overlay.switchedToDesktop') });
+        return;
+      }
+      const blocking = focus.code;
+      if (
+        blocking === 'DESKTOP_PAIRING' ||
+        blocking === 'DESKTOP_CONNECTING' ||
+        blocking === 'DESKTOP_UNAUTHORIZED' ||
+        blocking === 'DESKTOP_DISCONNECTED' ||
+        blocking === 'DESKTOP_NOT_READY'
+      ) {
+        setOverlay({ message: describeResponseError(focus) ?? focus.error });
+        return;
+      }
+
+      // Offline: hand the custom scheme to the OS from this click, then let the
+      // background wait for the channel and focus the launched window.
+      setOverlay({ message: t('guidance.starting') });
+      window.open(DESKTOP_LAUNCH_URL, '_blank');
+      const launched = await sendInternalRequest({
+        type: INTERNAL_MESSAGE_TYPE,
+        action: 'desktop.launch',
+      });
+      setOverlay({
+        message: launched.ok
+          ? t('guidance.launched')
+          : (describeResponseError(launched) ?? launched.error),
+      });
     }
 
     async function collect(request: CollectRequest): Promise<ExtractionOutcome> {
@@ -248,7 +280,7 @@ export default defineContentScript({
         warningCount: 0,
         progress: undefined,
         errorCode: undefined,
-        message: '正在采集当前页面…',
+        message: t('overlay.collectingPage'),
       });
 
       const outcome = await runExtraction({
@@ -270,7 +302,7 @@ export default defineContentScript({
           collectedCount: outcome.result.data.length,
           warningCount: outcome.result.warnings.length,
           progress: 1,
-          message: `采集完成，用时 ${outcome.durationMs}ms`,
+          message: t('overlay.completedWithTime', { ms: outcome.durationMs }),
         });
       } else if (outcome.errorCode !== 'TASK_CANCELLED') {
         setOverlay({
@@ -345,7 +377,7 @@ export default defineContentScript({
         setOverlay({
           status: 'error',
           errorCode: 'EXTRACTION_FAILED',
-          message: '页面加载超时，请刷新后重试',
+          message: t('overlay.pageTimeout'),
         });
       });
 
@@ -356,6 +388,7 @@ export default defineContentScript({
       activeController?.abort();
       activeController = null;
       disposeTheme();
+      disposeLocale();
       overlay?.destroy();
       overlay = undefined;
     });

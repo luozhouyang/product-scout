@@ -1,0 +1,429 @@
+import { useEffect, useState } from 'react';
+import { browser } from 'wxt/browser';
+
+export type Locale = 'zh-CN' | 'en';
+export type LocalePreference = 'system' | Locale;
+
+export const LOCALE_STORAGE_KEY = 'pi.locale';
+export const DEFAULT_LOCALE_PREFERENCE: LocalePreference = 'zh-CN';
+
+type TranslationParams = Record<string, string | number>;
+
+const zh: Record<string, string> = {
+  'connection.connected': '已连接',
+  'connection.connecting': '连接中…',
+  'connection.pairing': '等待确认',
+  'connection.offline': '未连接',
+  'connection.unauthorized': '需授权',
+  'connection.disconnected': '已断开',
+
+  'status.accepted': '排队中',
+  'status.running': '采集中',
+  'status.paused': '已暂停',
+  'status.completed': '已完成',
+  'status.failed': '失败',
+  'status.cancelled': '已取消',
+
+  'popup.title': '产品情报',
+  'popup.subtitle': '采集器',
+  'popup.waiting': '正在等待扩展后台启动…',
+  'popup.tabTask': '任务',
+  'popup.tabHistory': '历史',
+  'popup.emptyTitle': '暂无进行中的任务',
+  'popup.emptyDescription': '在桌面端开始采集后，任务会显示在这里。',
+  'popup.emptyOffline': '桌面应用未运行。启动产品情报桌面应用后，采集任务会显示在这里。',
+  'popup.lastError': '最近错误码：',
+  'popup.results': '已采集结果',
+  'popup.ctaFocus': '切换到桌面应用',
+  'popup.ctaConnect': '连接桌面应用',
+  'popup.historyEmpty': '还没有任务记录。',
+  'popup.records': '{count} 条记录',
+  'popup.unknownPlatform': '未知平台',
+  'popup.progressCollecting': '采集中',
+  'popup.actionPause': '暂停',
+  'popup.actionResume': '继续',
+  'popup.actionCancel': '取消',
+  'popup.settings': '扩展设置',
+
+  'guidance.starting': '正在启动桌面应用…',
+  'guidance.launched': '已请求启动桌面应用，正在连接…',
+  'guidance.pairing': '桌面应用正在等待配对确认，请切换到桌面应用并点击“允许”。',
+  'guidance.connecting': '正在连接桌面应用，请稍候…',
+  'guidance.reconnect.connected': '已重新连接桌面应用。',
+  'guidance.reconnect.pairing': '已向桌面应用发起配对，请切换到桌面应用并点击“允许”。',
+  'guidance.reconnect.connecting': '正在连接桌面应用，请稍候…',
+  'guidance.reconnect.unauthorized': '授权已失效，请在桌面应用中重新允许此扩展。',
+  'guidance.reconnect.offline': '桌面应用未运行，请先启动产品情报桌面应用。',
+  'guidance.reconnect.disconnected': '连接已断开，请稍后重试。',
+
+  'options.title': '产品情报',
+  'options.subtitle': '扩展设置',
+  'options.tabConnection': '连接',
+  'options.tabCollection': '数据采集',
+  'options.tabAbout': '关于',
+  'options.desktop': '桌面应用',
+  'options.description': '扩展通过本地 WebSocket 连接产品情报桌面应用。',
+  'options.autoPair': '扩展会自动与桌面应用配对，无需手动配置令牌。',
+  'options.hintConnecting': '正在连接桌面应用…',
+  'options.hintPairing': '请在桌面应用中确认此扩展的配对请求。',
+  'options.hintOffline': '未检测到桌面应用。请先在电脑上启动产品情报桌面应用。',
+  'options.hintUnauthorized': '桌面应用拒绝了此扩展，请在桌面端重新授权。',
+  'options.hintDisconnected': '与桌面应用的连接已断开，可尝试重新连接。',
+  'options.reconnect': '重新连接',
+  'options.reconnectRequested': '已请求重新连接。',
+  'options.platformsTitle': '支持的平台',
+  'options.platformsDescription': '采集每次只运行一个浏览器任务，其余任务会在扩展数据库中排队。',
+  'options.platformSupported': '支持采集',
+  'options.platformsNote':
+    '采集在 Etsy、Temu 的页面内完成；页面结构变化时会返回错误码，不会猜测数据。扩展需要标签页、脚本、存储和定时器权限，页面访问仅限 Etsy 和 Temu。',
+  'options.aboutTitle': '关于此扩展',
+  'options.aboutDescription': '产品情报采集器：用于浏览器辅助选品研究的 Manifest V3 扩展。',
+  'options.version': '版本',
+  'options.manifest': '扩展清单',
+  'options.transport': '传输方式',
+  'options.localWebSocket': '本地 WebSocket',
+  'options.appearance': '外观',
+  'options.themeSystem': '跟随系统',
+  'options.themeLight': '浅色',
+  'options.themeDark': '深色',
+  'options.language': '语言',
+  'options.localeSystem': '跟随浏览器',
+  'options.localeZh': '中文',
+  'options.localeEn': 'English',
+
+  'overlay.productName': 'Product Intelligence',
+  'overlay.idle': 'Product Intelligence：等待采集任务',
+  'overlay.idleWithContext': 'Product Intelligence：等待采集任务（{platform} · {pageType}）',
+  'overlay.aria': 'Product Intelligence 采集状态',
+  'overlay.statusIdle': '待命',
+  'overlay.statusCollecting': '采集中',
+  'overlay.statusPaused': '已暂停',
+  'overlay.statusError': '出错',
+  'overlay.statusCompleted': '已完成',
+  'overlay.actionSearch': '搜索结果',
+  'overlay.actionListingDetail': '商品详情',
+  'overlay.actionSellerDetail': '店铺详情',
+  'overlay.actionReviews': '评价',
+  'overlay.collected': '已采集',
+  'overlay.warnings': '警告',
+  'overlay.errorCode': '错误码：',
+  'overlay.openDesktop': '在桌面应用中查看',
+  'overlay.viewResults': '查看结果',
+  'overlay.pause': '暂停',
+  'overlay.resume': '继续',
+  'overlay.cancel': '取消',
+  'overlay.collapse': '收起面板',
+  'overlay.view': '查看',
+  'overlay.collectingPage': '正在采集当前页面…',
+  'overlay.pausedWaiting': '已暂停，等待继续指令',
+  'overlay.taskCancelled': '任务已取消',
+  'overlay.resumeRequested': '已请求继续，等待下一次采集指令',
+  'overlay.completedWithTime': '采集完成，用时 {ms}ms',
+  'overlay.pageTimeout': '页面加载超时，请刷新后重试',
+  'overlay.collecting': '采集中…',
+  'overlay.paused': '已暂停',
+  'overlay.completed': '采集完成',
+  'overlay.failedRetry': '采集失败，请重试',
+  'overlay.switchedToDesktop': '已切换到桌面应用',
+
+  'errors.backgroundUnavailable': '无法连接扩展后台，请重新打开扩展面板后重试。',
+  'errors.network': '无法连接桌面应用，请确认产品情报桌面应用已启动。',
+  'errors.version': '扩展与桌面应用版本不一致，请更新到同一版本。',
+  'errors.alreadyPaired': '桌面应用已配对另一个扩展，请先在桌面端解除配对或重新授权。',
+  'errors.tokenRejected': '配对令牌已失效，请重新连接并在桌面应用中重新授权。',
+  'errors.pairingBusy': '桌面应用已有另一个配对请求等待处理，请先在桌面端确认。',
+  'errors.launchFailed': '无法拉起桌面应用，请手动打开产品情报桌面应用。',
+  'errors.launchTimeout': '已尝试启动桌面应用，但连接超时。请手动打开后再试。',
+
+  'code.DESKTOP_PAIRING': '桌面应用正在等待配对确认，请切换到桌面应用并点击“允许”。',
+  'code.DESKTOP_UNAUTHORIZED': '授权已失效，请重新连接并在桌面应用中重新允许此扩展。',
+  'code.DESKTOP_CONNECTING': '正在连接桌面应用，请稍候重试。',
+  'code.DESKTOP_OFFLINE': '桌面应用未运行，请先启动产品情报桌面应用。',
+  'code.DESKTOP_DISCONNECTED': '与桌面应用的连接已断开，请重新连接。',
+  'code.DESKTOP_NOT_READY': '桌面应用尚未就绪，请稍候重试。',
+  'code.DESKTOP_LAUNCH_FAILED': '无法拉起桌面应用，请手动打开产品情报桌面应用。',
+  'code.DESKTOP_LAUNCH_TIMEOUT': '已尝试启动桌面应用，但连接超时。请手动打开后再试。',
+};
+
+const en: Record<string, string> = {
+  'connection.connected': 'Connected',
+  'connection.connecting': 'Connecting…',
+  'connection.pairing': 'Awaiting approval',
+  'connection.offline': 'Disconnected',
+  'connection.unauthorized': 'Authorization required',
+  'connection.disconnected': 'Disconnected',
+
+  'status.accepted': 'Queued',
+  'status.running': 'Collecting',
+  'status.paused': 'Paused',
+  'status.completed': 'Completed',
+  'status.failed': 'Failed',
+  'status.cancelled': 'Cancelled',
+
+  'popup.title': 'Product Intelligence',
+  'popup.subtitle': 'Collector',
+  'popup.waiting': 'Waiting for the extension worker…',
+  'popup.tabTask': 'Task',
+  'popup.tabHistory': 'History',
+  'popup.emptyTitle': 'No active task',
+  'popup.emptyDescription': 'Start a collection from the desktop app and it will appear here.',
+  'popup.emptyOffline':
+    'The desktop app is not running. Start it and collection tasks will appear here.',
+  'popup.lastError': 'Last error code:',
+  'popup.results': 'Collected results',
+  'popup.ctaFocus': 'Switch to desktop app',
+  'popup.ctaConnect': 'Connect desktop app',
+  'popup.historyEmpty': 'No tasks yet.',
+  'popup.records': '{count} records',
+  'popup.unknownPlatform': 'Unknown platform',
+  'popup.progressCollecting': 'collecting',
+  'popup.actionPause': 'Pause',
+  'popup.actionResume': 'Resume',
+  'popup.actionCancel': 'Cancel',
+  'popup.settings': 'Extension settings',
+
+  'guidance.starting': 'Starting the desktop app…',
+  'guidance.launched': 'Launch requested; connecting…',
+  'guidance.pairing':
+    'The desktop app is waiting for pairing approval. Switch to it and click Allow.',
+  'guidance.connecting': 'Connecting to the desktop app…',
+  'guidance.reconnect.connected': 'Reconnected to the desktop app.',
+  'guidance.reconnect.pairing': 'Pairing requested. Switch to the desktop app and click Allow.',
+  'guidance.reconnect.connecting': 'Connecting to the desktop app…',
+  'guidance.reconnect.unauthorized':
+    'Authorization expired. Approve the extension again in the desktop app.',
+  'guidance.reconnect.offline': 'The desktop app is not running. Start it first.',
+  'guidance.reconnect.disconnected': 'The connection was lost. Try again in a moment.',
+
+  'options.title': 'Product Intelligence',
+  'options.subtitle': 'Extension settings',
+  'options.tabConnection': 'Connection',
+  'options.tabCollection': 'Data Collection',
+  'options.tabAbout': 'About',
+  'options.desktop': 'Desktop app',
+  'options.description':
+    'The extension connects to the Product Intelligence desktop app over a local WebSocket.',
+  'options.autoPair':
+    'The extension pairs with the desktop app automatically. No token needs to be configured by hand.',
+  'options.hintConnecting': 'Connecting to the desktop app…',
+  'options.hintPairing': 'Approve the pairing request in the desktop app.',
+  'options.hintOffline': 'No desktop app detected. Start Product Intelligence on this computer.',
+  'options.hintUnauthorized': 'The desktop app rejected this extension. Authorize it again.',
+  'options.hintDisconnected': 'The connection was lost. Try reconnecting.',
+  'options.reconnect': 'Reconnect',
+  'options.reconnectRequested': 'Reconnect requested.',
+  'options.platformsTitle': 'Supported platforms',
+  'options.platformsDescription':
+    'Collection runs one browser task at a time. Additional tasks queue in the extension database.',
+  'options.platformSupported': 'Collection enabled',
+  'options.platformsNote':
+    'Collection runs inside Etsy and Temu pages and returns an error code instead of guessing when the page structure changes. The extension needs tabs, scripting, storage and alarms permissions; page access is limited to Etsy and Temu.',
+  'options.aboutTitle': 'About this extension',
+  'options.aboutDescription':
+    'Product Intelligence Collector — a Manifest V3 extension for browser-assisted product research.',
+  'options.version': 'Version',
+  'options.manifest': 'Manifest',
+  'options.transport': 'Transport',
+  'options.localWebSocket': 'Local WebSocket',
+  'options.appearance': 'Appearance',
+  'options.themeSystem': 'System',
+  'options.themeLight': 'Light',
+  'options.themeDark': 'Dark',
+  'options.language': 'Language',
+  'options.localeSystem': 'Browser default',
+  'options.localeZh': '中文',
+  'options.localeEn': 'English',
+
+  'overlay.productName': 'Product Intelligence',
+  'overlay.idle': 'Product Intelligence: waiting for a collection task',
+  'overlay.idleWithContext':
+    'Product Intelligence: waiting for a collection task ({platform} · {pageType})',
+  'overlay.aria': 'Product Intelligence collection status',
+  'overlay.statusIdle': 'Idle',
+  'overlay.statusCollecting': 'Collecting',
+  'overlay.statusPaused': 'Paused',
+  'overlay.statusError': 'Error',
+  'overlay.statusCompleted': 'Completed',
+  'overlay.actionSearch': 'Search results',
+  'overlay.actionListingDetail': 'Listing detail',
+  'overlay.actionSellerDetail': 'Seller detail',
+  'overlay.actionReviews': 'Reviews',
+  'overlay.collected': 'Collected',
+  'overlay.warnings': 'Warnings',
+  'overlay.errorCode': 'Error code: ',
+  'overlay.openDesktop': 'Open in desktop app',
+  'overlay.viewResults': 'View results',
+  'overlay.pause': 'Pause',
+  'overlay.resume': 'Resume',
+  'overlay.cancel': 'Cancel',
+  'overlay.collapse': 'Collapse panel',
+  'overlay.view': 'View',
+  'overlay.collectingPage': 'Collecting the current page…',
+  'overlay.pausedWaiting': 'Paused; waiting to resume',
+  'overlay.taskCancelled': 'Task cancelled',
+  'overlay.resumeRequested': 'Resume requested; waiting for the next collection command',
+  'overlay.completedWithTime': 'Collection finished in {ms} ms',
+  'overlay.pageTimeout': 'The page took too long to load. Refresh and try again.',
+  'overlay.collecting': 'Collecting…',
+  'overlay.paused': 'Paused',
+  'overlay.completed': 'Collection finished',
+  'overlay.failedRetry': 'Collection failed. Try again.',
+  'overlay.switchedToDesktop': 'Switched to the desktop app',
+
+  'errors.backgroundUnavailable':
+    'The extension worker is unavailable. Reopen the panel and try again.',
+  'errors.network': 'Cannot reach the desktop app. Make sure it is running.',
+  'errors.version': 'The extension and desktop app versions do not match. Update both.',
+  'errors.alreadyPaired':
+    'The desktop app is already paired with another extension. Revoke it in the desktop app and re-authorize.',
+  'errors.tokenRejected':
+    'The pairing token was rejected. Reconnect and authorize the extension again.',
+  'errors.pairingBusy':
+    'The desktop app has another pairing request pending. Approve or dismiss it there first.',
+  'errors.launchFailed': 'Could not launch the desktop app. Open it manually.',
+  'errors.launchTimeout':
+    'Tried to launch the desktop app, but the connection timed out. Open it manually and try again.',
+
+  'code.DESKTOP_PAIRING':
+    'The desktop app is waiting for pairing approval. Switch to it and click Allow.',
+  'code.DESKTOP_UNAUTHORIZED':
+    'Authorization expired. Reconnect and approve the extension again in the desktop app.',
+  'code.DESKTOP_CONNECTING': 'Connecting to the desktop app. Try again in a moment.',
+  'code.DESKTOP_OFFLINE': 'The desktop app is not running. Start it first.',
+  'code.DESKTOP_DISCONNECTED': 'The connection to the desktop app was lost. Reconnect.',
+  'code.DESKTOP_NOT_READY': 'The desktop app is not ready yet. Try again in a moment.',
+  'code.DESKTOP_LAUNCH_FAILED': 'Could not launch the desktop app. Open it manually.',
+  'code.DESKTOP_LAUNCH_TIMEOUT':
+    'Tried to launch the desktop app, but the connection timed out. Open it manually and try again.',
+};
+
+const MESSAGES: Record<Locale, Record<string, string>> = {
+  'zh-CN': zh,
+  en,
+};
+
+export type Translate = (key: string, params?: TranslationParams) => string;
+
+export function resolveLocale(preference: LocalePreference): Locale {
+  if (preference === 'zh-CN' || preference === 'en') {
+    return preference;
+  }
+  const language = (globalThis.navigator?.language ?? '').toLowerCase();
+  return language.startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+export function translate(locale: Locale, key: string, params?: TranslationParams): string {
+  const template = MESSAGES[locale][key] ?? MESSAGES['zh-CN'][key] ?? key;
+  return template.replace(/\{(\w+)\}/gu, (match, name: string) =>
+    params?.[name] === undefined ? match : String(params[name]),
+  );
+}
+
+export function hasMessage(key: string): boolean {
+  return key in zh;
+}
+
+let activeLocale: Locale = 'zh-CN';
+
+export function setActiveLocale(locale: Locale): void {
+  activeLocale = locale;
+}
+
+/** Translation for non-React code; reflects the last locale read from storage. */
+export function t(key: string, params?: TranslationParams): string {
+  return translate(activeLocale, key, params);
+}
+
+function normalizePreference(value: unknown): LocalePreference {
+  return value === 'system' || value === 'zh-CN' || value === 'en'
+    ? value
+    : DEFAULT_LOCALE_PREFERENCE;
+}
+
+let cachedPreference: LocalePreference | undefined;
+
+export async function readLocalePreference(): Promise<LocalePreference> {
+  try {
+    const stored = await browser.storage.local.get(LOCALE_STORAGE_KEY);
+    cachedPreference = normalizePreference(stored[LOCALE_STORAGE_KEY]);
+  } catch {
+    cachedPreference = DEFAULT_LOCALE_PREFERENCE;
+  }
+  return cachedPreference;
+}
+
+export async function writeLocalePreference(preference: LocalePreference): Promise<void> {
+  await browser.storage.local.set({ [LOCALE_STORAGE_KEY]: preference });
+}
+
+type StorageChangeHandler = Parameters<typeof browser.storage.onChanged.addListener>[0];
+
+function watchLocale(handler: StorageChangeHandler): () => void {
+  try {
+    browser.storage.onChanged.addListener(handler);
+    return () => {
+      browser.storage.onChanged.removeListener(handler);
+    };
+  } catch {
+    return () => undefined;
+  }
+}
+
+/** Initializes `t()` for content scripts; returns a cleanup for the listener. */
+export async function initActiveLocale(): Promise<() => void> {
+  setActiveLocale(resolveLocale(await readLocalePreference()));
+  return watchLocale((changes, areaName) => {
+    if (areaName !== 'local' || !(LOCALE_STORAGE_KEY in changes)) {
+      return;
+    }
+    setActiveLocale(resolveLocale(normalizePreference(changes[LOCALE_STORAGE_KEY]?.newValue)));
+  });
+}
+
+export interface I18n {
+  locale: Locale;
+  preference: LocalePreference;
+  setPreference: (preference: LocalePreference) => void;
+  t: Translate;
+}
+
+export function useExtensionI18n(): I18n {
+  const [preference, setPreferenceState] = useState<LocalePreference>(
+    cachedPreference ?? DEFAULT_LOCALE_PREFERENCE,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void readLocalePreference().then((next) => {
+      if (!cancelled) {
+        setPreferenceState(next);
+        setActiveLocale(resolveLocale(next));
+      }
+    });
+    const unwatch = watchLocale((changes, areaName) => {
+      if (areaName === 'local' && LOCALE_STORAGE_KEY in changes) {
+        const next = normalizePreference(changes[LOCALE_STORAGE_KEY]?.newValue);
+        setPreferenceState(next);
+        setActiveLocale(resolveLocale(next));
+      }
+    });
+    return () => {
+      cancelled = true;
+      unwatch();
+    };
+  }, []);
+
+  const locale = resolveLocale(preference);
+  setActiveLocale(locale);
+
+  return {
+    locale,
+    preference,
+    setPreference: (next) => {
+      setPreferenceState(next);
+      setActiveLocale(resolveLocale(next));
+      void writeLocalePreference(next).catch(() => undefined);
+    },
+    t: (key, params) => translate(locale, key, params),
+  };
+}

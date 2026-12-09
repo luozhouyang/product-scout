@@ -45,7 +45,7 @@ describe('popup App', () => {
     render(<App />);
 
     expect(await screen.findByText('EXTRACTION_FAILED')).toBeInTheDocument();
-    expect(screen.getByText(/Last error code:/)).toBeInTheDocument();
+    expect(screen.getByText(/最近错误码/)).toBeInTheDocument();
   });
 
   it('does not render a stale error label when there is no error code', async () => {
@@ -53,7 +53,7 @@ describe('popup App', () => {
 
     render(<App />);
 
-    expect(await screen.findByText(/No active task/)).toBeInTheDocument();
-    expect(screen.queryByText(/Last error code:/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/暂无进行中的任务/)).toBeInTheDocument();
+    expect(screen.queryByText(/最近错误码/)).not.toBeInTheDocument();
   });
 });

@@ -31,7 +31,7 @@ import { ChannelStateStore } from '../../apps/desktop/src/main/channel/state-sto
  * extension, or is currently running the desktop app, can still run the suite.
  */
 
-const EXTENSION_DIR = path.resolve(process.cwd(), 'apps/extension/.output/chrome-mv3');
+const EXTENSION_DIR = path.resolve(process.cwd(), 'apps/extension/dist/chrome-mv3');
 const EXTENSION_E2E_TIMEOUT_MS = 120_000;
 const PAIRING_TOKEN = 'a'.repeat(64);
 

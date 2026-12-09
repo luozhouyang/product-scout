@@ -7,8 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@product-scout/ui/comp
 import { Progress } from '@product-scout/ui/components/progress';
 import { cn } from '@product-scout/ui/lib/utils';
 
-/** Default title shown before an adapter recognizes the page. */
-export const OVERLAY_IDLE_MESSAGE = 'Product Intelligence：等待采集任务';
+import { useExtensionI18n, type Translate } from '../src/i18n';
 
 export type OverlayStatus = 'idle' | 'collecting' | 'paused' | 'error' | 'completed';
 
@@ -45,12 +44,12 @@ export interface OverlayController {
   destroy(): void;
 }
 
-const STATUS_LABEL: Record<OverlayStatus, string> = {
-  idle: '待命',
-  collecting: '采集中',
-  paused: '已暂停',
-  error: '出错',
-  completed: '已完成',
+const STATUS_LABEL_KEY: Record<OverlayStatus, string> = {
+  idle: 'overlay.statusIdle',
+  collecting: 'overlay.statusCollecting',
+  paused: 'overlay.statusPaused',
+  error: 'overlay.statusError',
+  completed: 'overlay.statusCompleted',
 };
 
 const STATUS_DOT: Record<OverlayStatus, string> = {
@@ -69,19 +68,26 @@ const STATUS_BADGE: Record<OverlayStatus, 'default' | 'secondary' | 'destructive
   completed: 'secondary',
 };
 
-const ACTION_LABEL: Record<string, string> = {
-  search: '搜索结果',
-  listing_detail: '商品详情',
-  seller_detail: '店铺详情',
-  reviews: '评价',
+const ACTION_LABEL_KEY: Record<string, string> = {
+  search: 'overlay.actionSearch',
+  listing_detail: 'overlay.actionListingDetail',
+  seller_detail: 'overlay.actionSellerDetail',
+  reviews: 'overlay.actionReviews',
 };
 
 const DEFAULT_STATE: OverlayState = {
   status: 'idle',
   collectedCount: 0,
   warningCount: 0,
-  message: OVERLAY_IDLE_MESSAGE,
 };
+
+function resolveActionLabel(action: string | undefined, t: Translate): string | undefined {
+  if (action === undefined) {
+    return undefined;
+  }
+  const key = ACTION_LABEL_KEY[action];
+  return key === undefined ? action : t(key);
+}
 
 interface ContentOverlayProps {
   state: OverlayState;
@@ -89,9 +95,12 @@ interface ContentOverlayProps {
 }
 
 function ContentOverlay({ state, actions }: ContentOverlayProps) {
+  const { t } = useExtensionI18n();
   const [minimized, setMinimized] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const terminal = state.status === 'completed' || state.status === 'error';
+  const statusLabel = t(STATUS_LABEL_KEY[state.status]);
+  const actionLabel = resolveActionLabel(state.action, t);
 
   // Finished or failed work collapses to a compact row while keeping a way
   // back to the details. If focus is inside the panel, stay expanded so
@@ -119,16 +128,16 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
   }, [state.status]);
 
   const liveSummary = [
-    STATUS_LABEL[state.status],
-    state.platform === undefined ? undefined : state.platform,
-    state.pageType === undefined ? undefined : state.pageType,
-    `已采集 ${state.collectedCount} 条`,
-    `警告 ${state.warningCount} 条`,
+    statusLabel,
+    state.platform,
+    state.pageType,
+    `${t('overlay.collected')} ${state.collectedCount}`,
+    `${t('overlay.warnings')} ${state.warningCount}`,
     state.message,
-    state.errorCode === undefined ? undefined : `错误码 ${state.errorCode}`,
+    state.errorCode === undefined ? undefined : `${t('overlay.errorCode')}${state.errorCode}`,
   ]
     .filter((part): part is string => part !== undefined)
-    .join('，');
+    .join(' · ');
 
   if (minimized) {
     return (
@@ -136,7 +145,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
         ref={cardRef}
         size="sm"
         role="region"
-        aria-label="Product Intelligence 采集状态"
+        aria-label={t('overlay.aria')}
         className="pointer-events-auto w-80 max-w-[calc(100vw-2rem)] border border-border bg-background/95 py-2 shadow-lg backdrop-blur"
       >
         <p className="sr-only" aria-live="polite">
@@ -144,9 +153,9 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
         </p>
         <div className="flex items-center gap-2 px-3">
           <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[state.status])} />
-          <span className="truncate text-xs font-medium">Product Intelligence</span>
+          <span className="truncate text-xs font-medium">{t('overlay.productName')}</span>
           <Badge variant={STATUS_BADGE[state.status]} className="shrink-0">
-            {state.errorCode ?? STATUS_LABEL[state.status]}
+            {state.errorCode ?? statusLabel}
           </Badge>
           {state.collectedCount > 0 ? (
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -161,7 +170,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
               setMinimized(false);
             }}
           >
-            {state.status === 'completed' ? '查看结果' : '查看'}
+            {state.status === 'completed' ? t('overlay.viewResults') : t('overlay.view')}
           </Button>
         </div>
       </Card>
@@ -177,7 +186,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
     <Card
       ref={cardRef}
       role="region"
-      aria-label="Product Intelligence 采集状态"
+      aria-label={t('overlay.aria')}
       className="pointer-events-auto w-80 max-w-[calc(100vw-2rem)] gap-3 border border-border bg-background/95 py-3 shadow-xl backdrop-blur"
     >
       <p className="sr-only" aria-live="polite">
@@ -185,14 +194,14 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
       </p>
       <CardHeader className="flex flex-row items-center gap-2 px-3">
         <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[state.status])} />
-        <CardTitle className="text-sm">Product Intelligence</CardTitle>
+        <CardTitle className="text-sm">{t('overlay.productName')}</CardTitle>
         <Badge variant={STATUS_BADGE[state.status]} className="ml-auto shrink-0">
-          {STATUS_LABEL[state.status]}
+          {statusLabel}
         </Badge>
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="收起面板"
+          aria-label={t('overlay.collapse')}
           onClick={() => {
             setMinimized(true);
           }}
@@ -207,9 +216,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
             <Badge variant="secondary">{state.platform}</Badge>
           )}
           {state.pageType === undefined ? null : <Badge variant="outline">{state.pageType}</Badge>}
-          {state.action === undefined ? null : (
-            <Badge variant="outline">{ACTION_LABEL[state.action] ?? state.action}</Badge>
-          )}
+          {actionLabel === undefined ? null : <Badge variant="outline">{actionLabel}</Badge>}
         </div>
 
         {state.message === undefined ? null : (
@@ -220,19 +227,22 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
 
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span>
-            已采集 <span className="font-medium tabular-nums">{state.collectedCount}</span>
+            {t('overlay.collected')}{' '}
+            <span className="font-medium tabular-nums">{state.collectedCount}</span>
           </span>
           <span
             className={state.warningCount > 0 ? 'text-amber-600 dark:text-amber-400' : undefined}
           >
-            警告 <span className="font-medium tabular-nums">{state.warningCount}</span>
+            {t('overlay.warnings')}{' '}
+            <span className="font-medium tabular-nums">{state.warningCount}</span>
           </span>
         </div>
 
         {state.status === 'error' ? (
           <div className="space-y-2 rounded-md bg-destructive/10 p-2">
             <p className="text-xs text-destructive">
-              错误码：<code className="font-mono">{state.errorCode ?? 'EXTRACTION_FAILED'}</code>
+              {t('overlay.errorCode')}
+              <code className="font-mono">{state.errorCode ?? 'EXTRACTION_FAILED'}</code>
             </p>
             <Button
               size="sm"
@@ -241,7 +251,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
                 actions.onOpenDesktop?.();
               }}
             >
-              打开 Desktop
+              {t('overlay.openDesktop')}
             </Button>
           </div>
         ) : null}
@@ -253,7 +263,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
               (actions.onViewResults ?? actions.onOpenDesktop)?.();
             }}
           >
-            查看结果
+            {t('overlay.viewResults')}
           </Button>
         ) : null}
 
@@ -267,7 +277,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
                   actions.onPause?.();
                 }}
               >
-                暂停
+                {t('overlay.pause')}
               </Button>
             ) : (
               <Button
@@ -276,7 +286,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
                   actions.onResume?.();
                 }}
               >
-                继续
+                {t('overlay.resume')}
               </Button>
             )}
             <Button
@@ -286,7 +296,7 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
                 actions.onCancel?.();
               }}
             >
-              取消
+              {t('overlay.cancel')}
             </Button>
           </div>
         ) : null}

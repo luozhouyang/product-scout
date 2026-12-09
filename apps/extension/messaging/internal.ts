@@ -14,7 +14,9 @@ export type InternalAction =
   | 'task.pause'
   | 'task.resume'
   | 'task.cancel'
-  | 'channel.reconnect';
+  | 'channel.reconnect'
+  | 'desktop.open'
+  | 'desktop.launch';
 
 export interface TaskActionRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
@@ -24,7 +26,7 @@ export interface TaskActionRequest {
 
 export interface SimpleRequest {
   type: typeof INTERNAL_MESSAGE_TYPE;
-  action: 'state.request' | 'channel.reconnect';
+  action: 'state.request' | 'channel.reconnect' | 'desktop.open' | 'desktop.launch';
 }
 
 export type InternalRequest = TaskActionRequest | SimpleRequest;
@@ -42,7 +44,14 @@ export interface ExtensionState {
   lastErrorCode: string | null;
 }
 
-export type InternalResponse = { ok: true; state: ExtensionState } | { ok: false; error: string };
+export interface InternalFailure {
+  ok: false;
+  error: string;
+  /** Stable reason code the UI can localize; absent for unexpected failures. */
+  code?: string;
+}
+
+export type InternalResponse = { ok: true; state: ExtensionState } | InternalFailure;
 
 export interface StateChangedMessage {
   type: typeof STATE_CHANGED_MESSAGE_TYPE;
@@ -50,7 +59,12 @@ export interface StateChangedMessage {
 }
 
 const TASK_ACTIONS = new Set(['task.pause', 'task.resume', 'task.cancel']);
-const SIMPLE_ACTIONS = new Set(['state.request', 'channel.reconnect']);
+const SIMPLE_ACTIONS = new Set([
+  'state.request',
+  'channel.reconnect',
+  'desktop.open',
+  'desktop.launch',
+]);
 
 export function isInternalRequest(value: unknown): value is InternalRequest {
   if (typeof value !== 'object' || value === null) {

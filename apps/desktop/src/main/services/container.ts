@@ -42,6 +42,8 @@ export interface DesktopContainerOptions {
   pairing?: PairingManager;
   /** Notifies the main process so it can forward `extension.statusChanged`. */
   onStatusChanged?: () => void;
+  /** Reveals/focuses the desktop window when the extension requests it. */
+  onFocusRequested?: () => void;
   /**
    * Internal bridge used by `createDesktopContainer`: the gateway is created
    * before the server so the core transport can reference it. Not part of the
@@ -337,6 +339,9 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
 
   const gateway = new ExtensionGateway({
     send: (envelope) => sendToChannel(holder.server, envelope),
+    ...(options.onFocusRequested === undefined
+      ? {}
+      : { onFocusRequested: options.onFocusRequested }),
   });
 
   const transport: CollectionTransport = {

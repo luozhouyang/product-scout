@@ -258,10 +258,10 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
         closeWithError(websocket, 'AUTH_FAILED', 'Token rejected', 4001);
         return false;
       }
-      if (result.kind === 'occupied') {
-        closeWithError(websocket, 'AUTH_FAILED', 'Another extension is already paired', 4001);
-        return false;
-      }
+      // `occupied` means a different extension ID is asking to connect (for
+      // example after loading a fresh unpacked build). Raise the normal pairing
+      // dialog instead of dead-ending: the user must approve the replacement,
+      // and `respondToPairing` makes the new extension the paired one.
 
       const begin = options.pairing.beginPairing(extensionId, extensionVersion);
       if (begin.kind === 'busy') {

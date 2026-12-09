@@ -1,3 +1,4 @@
+import { DESKTOP_LAUNCH_URL } from '@product-scout/contracts';
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 
@@ -14,6 +15,8 @@ import {
 import { Progress } from '@product-scout/ui/components/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-scout/ui/components/tabs';
 
+import { describeResponseError, describeUiError } from '../../src/errors';
+import { useExtensionI18n, type Translate } from '../../src/i18n';
 import {
   INTERNAL_MESSAGE_TYPE,
   onStateChanged,
@@ -22,20 +25,30 @@ import {
 } from '../../messaging/internal';
 import type { TaskRecord, TaskStatus } from '../../storage/db';
 
-const DASHBOARD_DEV_URL = 'http://localhost:5173';
+const STATUS_LABEL_KEY: Record<TaskStatus, string> = {
+  accepted: 'status.accepted',
+  running: 'status.running',
+  paused: 'status.paused',
+  completed: 'status.completed',
+  failed: 'status.failed',
+  cancelled: 'status.cancelled',
+};
 
-const STATUS_LABELS: Record<TaskStatus, string> = {
-  accepted: 'Queued',
-  running: 'Running',
-  paused: 'Paused',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
+const CONNECTION_LABEL_KEY: Record<ExtensionState['connection'], string> = {
+  connected: 'connection.connected',
+  connecting: 'connection.connecting',
+  pairing: 'connection.pairing',
+  'desktop-offline': 'connection.offline',
+  unauthorized: 'connection.unauthorized',
+  disconnected: 'connection.disconnected',
 };
 
 export function App() {
+  const { t } = useExtensionI18n();
   const [state, setState] = useState<ExtensionState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,7 +61,7 @@ export function App() {
         if (response.ok) {
           setState(response.state);
         } else {
-          setError(response.error);
+          setError(describeUiError(response.error));
         }
       },
     );
@@ -68,39 +81,106 @@ export function App() {
     taskId: string,
   ): Promise<void> {
     const response = await sendInternalRequest({ type: INTERNAL_MESSAGE_TYPE, action, taskId });
+    setNotice(null);
     if (response.ok) {
       setState(response.state);
       setError(null);
     } else {
-      setError(response.error);
+      setError(describeUiError(response.error));
     }
   }
 
-  async function openDashboard(): Promise<void> {
-    if (!import.meta.env.DEV) {
-      setError('Open the dashboard from the Product Intelligence desktop app.');
+  async function reconnect(): Promise<void> {
+    const response = await sendInternalRequest({
+      type: INTERNAL_MESSAGE_TYPE,
+      action: 'channel.reconnect',
+    });
+    if (response.ok) {
+      setState(response.state);
+      setError(null);
+      setNotice(reconnectHint(response.state.connection, t));
+    } else {
+      setError(describeUiError(response.error));
+      setNotice(null);
+    }
+  }
+
+  async function launchDesktop(): Promise<void> {
+    setLaunching(true);
+    setError(null);
+    setNotice(t('guidance.starting'));
+    try {
+      // Handing the custom scheme to the OS is what actually starts the app.
+      await browser.tabs.create({ url: DESKTOP_LAUNCH_URL });
+    } catch {
+      // Chrome may reject the tab synchronously; the background retries it.
+    }
+    const response = await sendInternalRequest({
+      type: INTERNAL_MESSAGE_TYPE,
+      action: 'desktop.launch',
+    });
+    setLaunching(false);
+    if (response.ok) {
+      setState(response.state);
+      setNotice(t('guidance.launched'));
+    } else {
+      setError(describeResponseError(response));
+      setNotice(null);
+    }
+  }
+
+  async function openDesktop(): Promise<void> {
+    const connection = state?.connection;
+    if (connection === 'connected') {
+      const response = await sendInternalRequest({
+        type: INTERNAL_MESSAGE_TYPE,
+        action: 'desktop.open',
+      });
+      setError(describeResponseError(response));
+      setNotice(null);
       return;
     }
 
-    try {
-      await browser.tabs.create({ url: DASHBOARD_DEV_URL });
-    } catch {
-      setError(`Could not open ${DASHBOARD_DEV_URL}`);
+    if (connection === 'pairing') {
+      setError(null);
+      setNotice(t('guidance.pairing'));
+      return;
     }
+
+    if (connection === 'connecting') {
+      setError(null);
+      setNotice(t('guidance.connecting'));
+      return;
+    }
+
+    if (connection === 'unauthorized' || connection === 'disconnected') {
+      await reconnect();
+      return;
+    }
+
+    // Offline (or not loaded yet): start the app through the custom scheme.
+    await launchDesktop();
+  }
+
+  async function openSettings(): Promise<void> {
+    await browser.runtime.openOptionsPage();
   }
 
   const state_ = state;
   const activeTask = state_?.activeTask ?? null;
+  const offline =
+    state_ !== null &&
+    (state_.connection === 'desktop-offline' || state_.connection === 'disconnected');
 
   return (
     <div className="w-[360px] bg-background p-4 text-foreground">
       <header className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-sm font-semibold">Product Intelligence</h1>
-          <p className="text-xs text-muted-foreground">Collector</p>
+          <h1 className="text-sm font-semibold">{t('popup.title')}</h1>
+          <p className="text-xs text-muted-foreground">{t('popup.subtitle')}</p>
         </div>
         {state_ === null ? (
-          <Badge variant="secondary">Connecting…</Badge>
+          <Badge variant="secondary">{t('connection.connecting')}</Badge>
         ) : (
           <ConnectionBadge state={state_} />
         )}
@@ -109,23 +189,23 @@ export function App() {
       {state_ === null ? (
         <Card size="sm">
           <CardContent className="py-4 text-sm text-muted-foreground">
-            Waiting for the background worker…
+            {t('popup.waiting')}
           </CardContent>
         </Card>
       ) : (
         <Tabs defaultValue="task">
           <TabsList className="w-full">
-            <TabsTrigger value="task">Task</TabsTrigger>
-            <TabsTrigger value="history">History</TabsTrigger>
+            <TabsTrigger value="task">{t('popup.tabTask')}</TabsTrigger>
+            <TabsTrigger value="history">{t('popup.tabHistory')}</TabsTrigger>
           </TabsList>
 
           <TabsContent value="task" className="mt-3 space-y-3">
             {activeTask === null ? (
               <Card size="sm">
                 <CardHeader>
-                  <CardTitle>No active task</CardTitle>
+                  <CardTitle>{t('popup.emptyTitle')}</CardTitle>
                   <CardDescription>
-                    Start a collection from Product Intelligence and it will appear here.
+                    {offline ? t('popup.emptyOffline') : t('popup.emptyDescription')}
                   </CardDescription>
                 </CardHeader>
               </Card>
@@ -135,25 +215,33 @@ export function App() {
 
             {state_.lastErrorCode === null ? null : (
               <p className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
-                Last error code: <code className="font-mono">{state_.lastErrorCode}</code>
+                {t('popup.lastError')}
+                <code className="font-mono">{state_.lastErrorCode}</code>
               </p>
             )}
 
             <Card size="sm">
               <CardContent className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">Collected results</span>
+                <span className="text-sm text-muted-foreground">{t('popup.results')}</span>
                 <span className="text-lg font-semibold tabular-nums">{state_.resultCount}</span>
               </CardContent>
             </Card>
 
-            <Button className="w-full" variant="outline" onClick={() => void openDashboard()}>
-              Open Product Intelligence
+            <Button
+              className="w-full"
+              variant="outline"
+              disabled={launching}
+              onClick={() => void openDesktop()}
+            >
+              {t(state_.connection === 'connected' ? 'popup.ctaFocus' : 'popup.ctaConnect')}
             </Button>
           </TabsContent>
 
           <TabsContent value="history" className="mt-3 space-y-2">
             {state_.tasks.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">No tasks yet.</p>
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                {t('popup.historyEmpty')}
+              </p>
             ) : (
               state_.tasks.slice(0, 5).map((task) => (
                 <Card key={task.taskId} size="sm">
@@ -161,11 +249,12 @@ export function App() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">{task.name ?? task.taskId}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {task.platform ?? 'unknown'} · {task.recordsCollected} records
+                        {task.platform ?? t('popup.unknownPlatform')} ·{' '}
+                        {t('popup.records', { count: task.recordsCollected })}
                       </p>
                     </div>
                     <Badge variant={task.status === 'failed' ? 'destructive' : 'secondary'}>
-                      {STATUS_LABELS[task.status]}
+                      {t(STATUS_LABEL_KEY[task.status])}
                     </Badge>
                   </CardContent>
                 </Card>
@@ -173,6 +262,19 @@ export function App() {
             )}
           </TabsContent>
         </Tabs>
+      )}
+
+      <Button className="mt-2 w-full" size="sm" variant="ghost" onClick={() => void openSettings()}>
+        {t('popup.settings')}
+      </Button>
+
+      {notice === null ? null : (
+        <p
+          className="mt-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground"
+          role="status"
+        >
+          {notice}
+        </p>
       )}
 
       {error === null ? null : (
@@ -184,17 +286,26 @@ export function App() {
   );
 }
 
-const CONNECTION_LABELS: Record<ExtensionState['connection'], string> = {
-  connected: 'Connected',
-  connecting: 'Connecting…',
-  pairing: 'Waiting for desktop approval',
-  'desktop-offline': 'Desktop app not running',
-  unauthorized: 'Authorization required',
-  disconnected: 'Disconnected',
-};
+function reconnectHint(connection: ExtensionState['connection'], t: Translate): string {
+  switch (connection) {
+    case 'connected':
+      return t('guidance.reconnect.connected');
+    case 'pairing':
+      return t('guidance.reconnect.pairing');
+    case 'connecting':
+      return t('guidance.reconnect.connecting');
+    case 'unauthorized':
+      return t('guidance.reconnect.unauthorized');
+    case 'desktop-offline':
+      return t('guidance.reconnect.offline');
+    case 'disconnected':
+      return t('guidance.reconnect.disconnected');
+  }
+}
 
 function ConnectionBadge({ state }: { state: ExtensionState }) {
-  const label = CONNECTION_LABELS[state.connection];
+  const { t } = useExtensionI18n();
+  const label = t(CONNECTION_LABEL_KEY[state.connection]);
   if (state.connection === 'connected') {
     return <Badge>{label}</Badge>;
   }
@@ -208,6 +319,7 @@ interface TaskCardProps {
 }
 
 function TaskCard({ task, onAction }: TaskCardProps) {
+  const { t } = useExtensionI18n();
   const progress =
     task.maxItems === undefined
       ? null
@@ -218,21 +330,21 @@ function TaskCard({ task, onAction }: TaskCardProps) {
       <CardHeader>
         <CardTitle className="flex items-center justify-between gap-2">
           <span className="truncate">{task.name ?? task.taskId}</span>
-          <Badge variant="secondary">{STATUS_LABELS[task.status]}</Badge>
+          <Badge variant="secondary">{t(STATUS_LABEL_KEY[task.status])}</Badge>
         </CardTitle>
-        <CardDescription>{task.platform ?? 'unknown platform'}</CardDescription>
+        <CardDescription>{task.platform ?? t('popup.unknownPlatform')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
         <Progress value={progress} />
         <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{task.recordsCollected} records</span>
-          <span>{progress === null ? 'collecting' : `${progress}%`}</span>
+          <span>{t('popup.records', { count: task.recordsCollected })}</span>
+          <span>{progress === null ? t('popup.progressCollecting') : `${progress}%`}</span>
         </div>
       </CardContent>
       <CardFooter className="gap-2">
         {task.status === 'paused' ? (
           <Button size="sm" onClick={() => onAction('task.resume', task.taskId)}>
-            Resume
+            {t('popup.actionResume')}
           </Button>
         ) : (
           <Button
@@ -241,7 +353,7 @@ function TaskCard({ task, onAction }: TaskCardProps) {
             disabled={task.status !== 'running' && task.status !== 'accepted'}
             onClick={() => onAction('task.pause', task.taskId)}
           >
-            Pause
+            {t('popup.actionPause')}
           </Button>
         )}
         <Button
@@ -250,7 +362,7 @@ function TaskCard({ task, onAction }: TaskCardProps) {
           disabled={task.status === 'completed' || task.status === 'cancelled'}
           onClick={() => onAction('task.cancel', task.taskId)}
         >
-          Cancel
+          {t('popup.actionCancel')}
         </Button>
       </CardFooter>
     </Card>

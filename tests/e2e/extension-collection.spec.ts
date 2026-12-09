@@ -23,7 +23,7 @@ import { startFixtureServer, type FixturePlatform, type FixtureServer } from './
  */
 
 const PROJECT_ROOT = process.cwd();
-const EXTENSION_DIR = resolve(PROJECT_ROOT, 'apps/extension/.output/chrome-mv3');
+const EXTENSION_DIR = resolve(PROJECT_ROOT, 'apps/extension/dist/chrome-mv3');
 const ETSY_SEARCH_URL = 'https://www.etsy.com/search?q=wall+art+print';
 
 interface FixtureRoute {
