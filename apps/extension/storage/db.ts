@@ -33,11 +33,13 @@ export interface TaskRecord {
   title?: string | undefined;
   targetKind?: 'listing' | 'card' | undefined;
   completeness?: number | undefined;
-  quickPayload?: unknown | undefined;
+  quickPayload?: unknown;
   syncedAt?: string | undefined;
   ackErrorCode?: string | undefined;
   ackMessage?: string | undefined;
   replayAttempts?: number | undefined;
+  /** Browsing tab that initiated the quick add, used for ack feedback. */
+  sourceTabId?: number | undefined;
 }
 
 /** One batch of records produced by a collection task. */

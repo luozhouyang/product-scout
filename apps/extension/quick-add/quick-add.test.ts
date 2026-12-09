@@ -112,7 +112,12 @@ it('persists before sending and reports a local save', async () => {
   expect(sent).toHaveLength(1);
   expect(toasts.at(-1)).toBe('已保存，正在同步');
   const task = await store.get(QUICK_ID);
-  expect(task).toMatchObject({ kind: 'quick', status: 'completed', syncedAt: undefined });
+  expect(task).toMatchObject({
+    kind: 'quick',
+    status: 'completed',
+    syncedAt: undefined,
+    sourceTabId: 1,
+  });
   expect(await results.listByTask(QUICK_ID)).toHaveLength(1);
 });
 
@@ -149,11 +154,12 @@ it('blocks new adds once 500 quick rows are unsynced', async () => {
   expect(await results.count()).toBe(0);
 });
 
-it('settles on an accepted ack', async () => {
-  const { instance } = service();
+it('settles on an accepted ack and updates the toast', async () => {
+  const { instance, toasts } = service();
   await instance.add({ tabId: 1, documentUrl: 'https://www.etsy.com/listing/123' });
   await instance.handleAck({ quickId: QUICK_ID, status: 'accepted', retryable: false });
   expect((await store.get(QUICK_ID))?.syncedAt).toBe(NOW);
+  expect(toasts.at(-1)).toBe('已加入 ProductScout');
 });
 
 it('keeps a retryable rejection unsynced', async () => {
@@ -168,6 +174,26 @@ it('keeps a retryable rejection unsynced', async () => {
   const task = await store.get(QUICK_ID);
   expect(task?.syncedAt).toBeUndefined();
   expect(task?.replayAttempts).toBe(1);
+});
+
+it('stops retrying after five retryable rejections', async () => {
+  const { instance, toasts } = service();
+  await instance.add({ tabId: 1, documentUrl: 'https://www.etsy.com/listing/123' });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await instance.handleAck({
+      quickId: QUICK_ID,
+      status: 'rejected',
+      retryable: true,
+      errorCode: 'RATE_LIMITED',
+    });
+  }
+
+  const task = await store.get(QUICK_ID);
+  expect(task?.syncedAt).toBe(NOW);
+  expect(task?.replayAttempts).toBe(5);
+  expect(task?.ackErrorCode).toBe('RETRY_EXHAUSTED');
+  expect(toasts.at(-1)).toBe('同步失败，请稍后重试');
 });
 
 it('clears a transient ack error when a later ack is accepted', async () => {

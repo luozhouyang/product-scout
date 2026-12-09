@@ -555,7 +555,14 @@ export class ChannelClient {
 
   private setStatus(status: ChannelClientStatus): void {
     const lastErrorCode = status.lastErrorCode ?? this.currentStatus.lastErrorCode;
-    this.currentStatus = lastErrorCode === undefined ? status : { ...status, lastErrorCode };
+    const features = status.features ?? this.currentStatus.features;
+    const featuresSeen = status.featuresSeen ?? this.currentStatus.featuresSeen;
+    this.currentStatus = {
+      ...status,
+      ...(lastErrorCode === undefined ? {} : { lastErrorCode }),
+      ...(features === undefined ? {} : { features }),
+      ...(featuresSeen === undefined ? {} : { featuresSeen }),
+    };
     for (const listener of this.statusListeners) {
       try {
         listener(this.currentStatus);

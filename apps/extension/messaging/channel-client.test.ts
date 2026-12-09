@@ -290,6 +290,26 @@ describe('ChannelClient', () => {
     client.disconnect();
   });
 
+  it('keeps known capability across transient status updates', async () => {
+    const client = createClient();
+    const statuses: Array<{ status: string; features?: string[]; featuresSeen?: boolean }> = [];
+    client.onStatus((status) => statuses.push(status));
+
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({ type: 'channel.ready', protocolVersion: 1, features: [] });
+    await Promise.resolve();
+    sockets[0]?.receive({ type: 'channel.pairing', protocolVersion: 1, requestId: 'r1' });
+    await Promise.resolve();
+
+    expect(statuses.at(-1)).toMatchObject({
+      status: 'pairing',
+      features: [],
+      featuresSeen: true,
+    });
+    client.disconnect();
+  });
+
   it('reconnects after AUTH_FAILED and sends hello without the cleared token', async () => {
     store.token = 'b'.repeat(64);
     const client = createClient();

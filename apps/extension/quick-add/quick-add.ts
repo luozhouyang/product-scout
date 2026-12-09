@@ -144,6 +144,7 @@ export class QuickAddService {
       quickPayload: payload,
       recordsCollected: 1,
       resultCount: 1,
+      sourceTabId: input.tabId,
       createdAt,
       updatedAt: createdAt,
       syncedAt: undefined,
@@ -178,12 +179,33 @@ export class QuickAddService {
           ? { ackErrorCode: undefined, ackMessage: undefined }
           : { ackErrorCode: payload.errorCode, ackMessage: payload.message }),
       });
+      if (task.sourceTabId !== undefined) {
+        await this.ports.toast(
+          task.sourceTabId,
+          payload.status === 'accepted' ? '已加入 ProductScout' : '同步失败，请稍后重试',
+        );
+      }
+      return;
+    }
+
+    const attempts = (task.replayAttempts ?? 0) + 1;
+    if (attempts >= 5) {
+      await this.ports.store.update(payload.quickId, {
+        syncedAt: updatedAt,
+        updatedAt,
+        replayAttempts: attempts,
+        ackErrorCode: 'RETRY_EXHAUSTED',
+        ackMessage: payload.message ?? 'Quick add sync retries exhausted',
+      });
+      if (task.sourceTabId !== undefined) {
+        await this.ports.toast(task.sourceTabId, '同步失败，请稍后重试');
+      }
       return;
     }
 
     await this.ports.store.update(payload.quickId, {
       updatedAt,
-      replayAttempts: (task.replayAttempts ?? 0) + 1,
+      replayAttempts: attempts,
       ackErrorCode: payload.errorCode,
       ackMessage: payload.message,
     });
