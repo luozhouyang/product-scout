@@ -27,3 +27,4 @@ export * from './messaging/quick.ts';
 export * from './ipc/api.ts';
 export * from './ipc/errors.ts';
 export * from './ipc/events.ts';
+export * from './ipc/update.ts';

@@ -42,6 +42,7 @@ import {
   ScoreSchema,
   UrlSchema,
 } from '../schemas/primitives.ts';
+import { UpdateStatusSchema } from './update.ts';
 
 const PaginationSchema = z.object({
   limit: PositiveIntSchema.optional(),
@@ -558,6 +559,11 @@ export const AgentChatReconnectOutputSchema = z.object({
 export type AgentChatReconnectOutput = z.infer<typeof AgentChatReconnectOutputSchema>;
 
 export const IpcMap = {
+  'update.getStatus': { input: z.undefined(), output: UpdateStatusSchema },
+  'update.check': { input: z.undefined(), output: UpdateStatusSchema },
+  'update.install': { input: z.undefined(), output: z.object({ ok: z.boolean() }) },
+  'update.openReleasePage': { input: z.undefined(), output: z.object({ ok: z.boolean() }) },
+  'extension.openStorePage': { input: z.undefined(), output: z.object({ ok: z.boolean() }) },
   'app.getInfo': { input: z.undefined(), output: AppInfoSchema },
   'settings.get': { input: z.undefined(), output: AppSettingsSchema },
   'settings.update': { input: AppSettingsUpdateSchema, output: AppSettingsSchema },

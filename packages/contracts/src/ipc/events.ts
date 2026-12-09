@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ResearchTaskSchema, TaskStatusSchema } from '../domain/research.ts';
 import { IdSchema, IsoDateSchema } from '../schemas/primitives.ts';
 import { AgentStreamEventSchema, ExtensionStatusSchema } from './api.ts';
+import { UpdateStatusSchema } from './update.ts';
 
 export const ResearchTaskProgressEventSchema = z.object({
   taskId: IdSchema,
@@ -29,6 +30,7 @@ export const IpcEventMap = {
   'agent.stream': AgentStreamEventSchema,
   'extension.pairingRequest': ExtensionPairingRequestSchema,
   'extension.statusChanged': ExtensionStatusSchema,
+  'update.statusChanged': UpdateStatusSchema,
 } as const;
 
 export type IpcEventMap = typeof IpcEventMap;

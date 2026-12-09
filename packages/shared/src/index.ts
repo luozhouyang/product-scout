@@ -6,3 +6,4 @@ export * from './utils/money.ts';
 export * from './utils/redact.ts';
 export * from './utils/time.ts';
 export * from './utils/url.ts';
+export * from './utils/version.ts';
