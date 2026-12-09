@@ -29,6 +29,15 @@ export interface TaskRecord {
   errorCode?: string | undefined;
   createdAt?: string | undefined;
   updatedAt: string;
+  kind?: 'task' | 'quick' | undefined;
+  title?: string | undefined;
+  targetKind?: 'listing' | 'card' | undefined;
+  completeness?: number | undefined;
+  quickPayload?: unknown | undefined;
+  syncedAt?: string | undefined;
+  ackErrorCode?: string | undefined;
+  ackMessage?: string | undefined;
+  replayAttempts?: number | undefined;
 }
 
 /** One batch of records produced by a collection task. */

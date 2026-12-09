@@ -1,0 +1,221 @@
+import {
+  QUICK_ADD_FEATURE,
+  QuickCollectPayloadSchema,
+  parseMarketplaceListing,
+  type QuickCollectAckPayload,
+  type QuickCollectPayload,
+} from '@product-scout/contracts';
+
+import type { ExtractionOutcome } from '../extractors/extraction-runtime';
+import type { TaskRecord } from '../storage/db';
+import type { ResultStore } from '../storage/result-store';
+import type { TaskStore } from '../storage/task-store';
+import { buildQuickCollectPayload, selectCardRecord } from './payload';
+import { resolveQuickTarget, type CachedTarget, type QuickTarget } from './target';
+
+export interface QuickAddPorts {
+  store: TaskStore;
+  results: ResultStore;
+  send(payload: QuickCollectPayload): void;
+  capability(): { featuresSeen?: boolean; features?: string[] };
+  extract(input: {
+    tabId: number;
+    target: QuickTarget;
+    targetKind: 'listing' | 'card';
+  }): Promise<ExtractionOutcome>;
+  toast(tabId: number, message: string): Promise<void>;
+  now?: () => string;
+  createId?: () => string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export class QuickAddService {
+  private readonly now: () => string;
+  private readonly createId: () => string;
+  private readonly debounce = new Map<string, number>();
+
+  constructor(private readonly ports: QuickAddPorts) {
+    this.now = ports.now ?? (() => new Date().toISOString());
+    this.createId = ports.createId ?? (() => crypto.randomUUID());
+  }
+
+  private canRun(): { ok: true } | { ok: false; message: string } {
+    const capability = this.ports.capability();
+    if (capability.featuresSeen !== true) {
+      return { ok: false, message: '请先打开并连接桌面应用' };
+    }
+    if (capability.features?.includes(QUICK_ADD_FEATURE) !== true) {
+      return { ok: false, message: '请升级桌面应用' };
+    }
+    return { ok: true };
+  }
+
+  async add(input: {
+    tabId: number;
+    linkUrl?: string;
+    cached?: CachedTarget;
+    documentUrl: string;
+  }): Promise<void> {
+    const allowed = this.canRun();
+    if (!allowed.ok) {
+      await this.ports.toast(input.tabId, allowed.message);
+      return;
+    }
+
+    const target = resolveQuickTarget({
+      ...(input.linkUrl === undefined ? {} : { linkUrl: input.linkUrl }),
+      ...(input.cached === undefined ? {} : { cached: input.cached }),
+      documentUrl: input.documentUrl,
+      now: Date.now(),
+    });
+    if (target === undefined) {
+      await this.ports.toast(input.tabId, '未识别到商品，请在商品卡片或详情页右键');
+      return;
+    }
+
+    const key = `${input.tabId}:${target.url}`;
+    const last = this.debounce.get(key) ?? 0;
+    if (Date.now() - last < 3_000) {
+      return;
+    }
+    this.debounce.set(key, Date.now());
+
+    const targetKind: 'listing' | 'card' =
+      parseMarketplaceListing(input.documentUrl)?.externalId === target.externalId
+        ? 'listing'
+        : 'card';
+    const outcome = await this.ports.extract({ tabId: input.tabId, target, targetKind });
+    if (!outcome.ok) {
+      await this.ports.toast(input.tabId, outcome.message);
+      return;
+    }
+
+    const records =
+      targetKind === 'card'
+        ? [selectCardRecord(outcome.result.data, target.externalId)].filter(
+            (value) => value !== undefined,
+          )
+        : outcome.result.data;
+
+    if (records.length !== 1) {
+      await this.ports.toast(input.tabId, '未找到该商品卡片，请打开详情页再添加');
+      return;
+    }
+
+    let payload: QuickCollectPayload;
+    try {
+      const first = records[0] as { title?: unknown };
+      payload = buildQuickCollectPayload({
+        quickId: `quick:${this.createId()}`,
+        target,
+        action: targetKind === 'card' ? 'search' : 'listing_detail',
+        targetKind,
+        pageUrl: outcome.pageUrl,
+        records,
+        extractedAt: outcome.result.extractedAt,
+        warnings: outcome.result.warnings,
+        completeness: outcome.result.completeness,
+        ...(typeof first.title === 'string' ? { title: first.title } : {}),
+      });
+    } catch {
+      await this.ports.toast(input.tabId, '采集数据不完整，请重试');
+      return;
+    }
+
+    const createdAt = this.now();
+    const task: TaskRecord = {
+      taskId: payload.quickId,
+      kind: 'quick',
+      status: 'completed',
+      platform: payload.platform,
+      action: payload.action,
+      url: payload.url,
+      ...(payload.title === undefined ? {} : { title: payload.title }),
+      targetKind: payload.targetKind,
+      completeness: payload.completeness,
+      quickPayload: payload,
+      recordsCollected: 1,
+      resultCount: 1,
+      createdAt,
+      updatedAt: createdAt,
+      syncedAt: undefined,
+    };
+    await this.ports.store.put(task);
+    await this.ports.results.ingest({
+      taskId: payload.quickId,
+      platform: payload.platform,
+      pageUrl: payload.pageUrl,
+      records: payload.records,
+      extractedAt: payload.extractedAt,
+      pageIndex: 0,
+      chunkIndex: 0,
+      warnings: payload.warnings,
+    });
+    this.ports.send(payload);
+    await this.ports.toast(input.tabId, '已保存，正在同步');
+  }
+
+  async handleAck(payload: QuickCollectAckPayload): Promise<void> {
+    const task = await this.ports.store.get(payload.quickId);
+    if (task === undefined || task.kind !== 'quick' || task.syncedAt !== undefined) {
+      return;
+    }
+    const updatedAt = this.now();
+
+    if (payload.status === 'accepted' || payload.retryable !== true) {
+      await this.ports.store.update(payload.quickId, {
+        syncedAt: updatedAt,
+        updatedAt,
+        ...(payload.status === 'rejected'
+          ? { ackErrorCode: payload.errorCode, ackMessage: payload.message }
+          : {}),
+      });
+      return;
+    }
+
+    await this.ports.store.update(payload.quickId, {
+      updatedAt,
+      replayAttempts: (task.replayAttempts ?? 0) + 1,
+      ackErrorCode: payload.errorCode,
+      ackMessage: payload.message,
+    });
+  }
+
+  async replay(limit = 20): Promise<number> {
+    const tasks = (await this.ports.store.list())
+      .filter((task) => task.kind === 'quick' && task.syncedAt === undefined)
+      .sort((left, right) => (left.createdAt ?? '').localeCompare(right.createdAt ?? ''))
+      .slice(0, limit);
+
+    let sent = 0;
+    for (const task of tasks) {
+      const payload = QuickCollectPayloadSchema.safeParse(task.quickPayload);
+      if (!payload.success) {
+        continue;
+      }
+      this.ports.send(payload.data);
+      sent += 1;
+    }
+    return sent;
+  }
+
+  async prune(): Promise<number> {
+    const cutoff = new Date(Date.parse(this.now()) - 7 * DAY_MS).toISOString();
+    const tasks = (await this.ports.store.list()).filter(
+      (task) => task.kind === 'quick' && task.syncedAt !== undefined && task.syncedAt < cutoff,
+    );
+
+    for (const task of tasks) {
+      await this.ports.results.deleteByTask(task.taskId);
+      await this.ports.store.delete(task.taskId);
+    }
+    return tasks.length;
+  }
+
+  async unsyncedCount(): Promise<number> {
+    return (await this.ports.store.list()).filter(
+      (task) => task.kind === 'quick' && task.syncedAt === undefined,
+    ).length;
+  }
+}
