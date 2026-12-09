@@ -121,6 +121,20 @@ it('persists before sending and reports a local save', async () => {
   expect(await results.listByTask(QUICK_ID)).toHaveLength(1);
 });
 
+it('uses a listing-specific message when a detail extraction returns no record', async () => {
+  const { instance, sent, toasts } = service({
+    extract: async () => {
+      const base = outcome();
+      return { ...base, result: { ...base.result, data: [] } } as ExtractionOutcome;
+    },
+  });
+
+  await instance.add({ tabId: 1, documentUrl: 'https://www.etsy.com/listing/123' });
+
+  expect(toasts.at(-1)).toBe('未找到该商品详情，请刷新后重试');
+  expect(sent).toHaveLength(0);
+});
+
 it('does nothing when capability is unknown', async () => {
   const { instance, sent, toasts } = service({
     capability: () => ({ featuresSeen: false }),

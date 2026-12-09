@@ -106,7 +106,12 @@ export class QuickAddService {
         : outcome.result.data;
 
     if (records.length !== 1) {
-      await this.ports.toast(input.tabId, '未找到该商品卡片，请打开详情页再添加');
+      await this.ports.toast(
+        input.tabId,
+        targetKind === 'card'
+          ? '未找到该商品卡片，请打开详情页再添加'
+          : '未找到该商品详情，请刷新后重试',
+      );
       return;
     }
 
