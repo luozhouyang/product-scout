@@ -24,6 +24,8 @@ export interface ChannelClientStatus {
   status: ConnectionStatus;
   lastError?: string;
   lastErrorCode?: string;
+  features?: string[];
+  featuresSeen?: boolean;
 }
 
 export interface ChannelSocketLike {
@@ -333,10 +335,10 @@ export class ChannelClient {
       switch (control.data.type) {
         case 'channel.paired':
           await this.persistToken(control.data.token);
-          this.markReady();
+          this.markReady(control.data.features);
           return;
         case 'channel.ready':
-          this.markReady();
+          this.markReady(control.data.features);
           return;
         case 'channel.pairing':
           this.setStatus({ status: 'pairing' });
@@ -436,13 +438,17 @@ export class ChannelClient {
     }
   }
 
-  private markReady(): void {
+  private markReady(features?: string[]): void {
     if (this.stopped || this.socket === null) {
       return;
     }
     this.ready = true;
     this.reconnectAttempts = 0;
-    this.setStatus({ status: 'connected' });
+    this.setStatus({
+      status: 'connected',
+      features: features ?? [],
+      featuresSeen: true,
+    });
     this.flushOutbox();
   }
 
