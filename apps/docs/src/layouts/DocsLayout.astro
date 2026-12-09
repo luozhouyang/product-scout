@@ -25,7 +25,7 @@ import ConnectMcp from "@/components/ConnectMcp.astro";
 import { capabilities } from "virtual:nimbus/agent-capabilities";
 import { Badge } from "@/components/ui/badge";
 import type { DocsPageProps } from "@cloudflare/nimbus-docs/types";
-import { getVersionStatus, getVersionAlternates, withBase } from "@cloudflare/nimbus-docs/runtime";
+import { getVersionStatus, getVersionAlternates, stripBase, withBase } from "@cloudflare/nimbus-docs/runtime";
 
 type NavProps = "sidebar" | "headings" | "breadcrumbs" | "prevNext";
 type Props = Omit<DocsPageProps, NavProps> & Partial<Pick<DocsPageProps, NavProps>> & { audience?: "human" };
@@ -55,6 +55,9 @@ const currentSiblingUrl = versionAlternates?.canonical?.url
   ? withBase(versionAlternates.canonical.url, import.meta.env.BASE_URL)
   : null;
 const homeHref = withBase("/", import.meta.env.BASE_URL);
+const tocAsideLabel = stripBase(Astro.url.pathname, import.meta.env.BASE_URL).startsWith("/en")
+  ? "On this page"
+  : "本页目录";
 
 // Page-body attribute resolution:
 //   - If the user opted out via `searchable: false` (or `noindex: true`
@@ -279,7 +282,7 @@ const showToc = headings !== false && (hasToc || headings.length > 0);
 
 
           {showToc && (
-            <aside aria-label="On this page" data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
+            <aside aria-label={tocAsideLabel} data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
               <div class="pt-6 pb-8 ps-8 pe-6">
                 {hasToc ? <slot name="toc" /> : <TOC headings={headings} />}
               </div>
