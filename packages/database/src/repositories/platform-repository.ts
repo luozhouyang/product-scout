@@ -70,6 +70,19 @@ export class PlatformRepository {
     return toPlatform(row);
   }
 
+  /**
+   * Inserts a platform only when no row with the same name exists.
+   *
+   * Used by the startup catalogue sync: it must never overwrite a display name
+   * the user renamed or the enabled flag they turned off, and it must accept an
+   * existing row whose id differs from the platform key (for example seeded
+   * workspaces).
+   */
+  ensure(input: UpsertPlatformInput): PlatformRecord {
+    const existing = this.findByName(input.name);
+    return existing ?? this.upsert(input);
+  }
+
   findById(id: string): PlatformRecord | undefined {
     const row = this.db.select().from(platforms).where(eq(platforms.id, id)).get();
     return row ? toPlatform(row) : undefined;

@@ -434,6 +434,25 @@ describe('database', () => {
     expect(profit.deleteScenario('scenario-2')).toBe(false);
   });
 
+  it('inserts a platform when ensure finds no existing row', () => {
+    const platforms = new PlatformRepository(handle.db);
+
+    const created = platforms.ensure({ id: 'etsy', name: 'etsy', displayName: 'Etsy' });
+
+    expect(created).toMatchObject({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });
+    expect(platforms.list()).toHaveLength(1);
+  });
+
+  it('keeps an existing platform id and settings when ensured by name', () => {
+    const platforms = new PlatformRepository(handle.db);
+    platforms.upsert({ id: 'seed-etsy', name: 'etsy', displayName: 'Etsy E2E', enabled: false });
+
+    const platform = platforms.ensure({ id: 'etsy', name: 'etsy', displayName: 'Etsy' });
+
+    expect(platform).toMatchObject({ id: 'seed-etsy', displayName: 'Etsy E2E', enabled: false });
+    expect(platforms.list()).toHaveLength(1);
+  });
+
   it('preserves enabled state when platform metadata is upserted', () => {
     const platforms = new PlatformRepository(handle.db);
     platforms.upsert({ id: 'etsy', name: 'etsy', displayName: 'Etsy', enabled: true });

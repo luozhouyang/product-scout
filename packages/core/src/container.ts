@@ -58,6 +58,7 @@ import {
   type CollectionServiceOptions,
   type CollectionTransport,
 } from './services/collection-service.ts';
+import { syncPlatformCatalogue } from './services/platform-catalogue.ts';
 import { ResearchService } from './services/research-service.ts';
 
 /**
@@ -217,6 +218,11 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
       reviews: new ReviewRepository(database.db),
       sellers: new SellerRepository(database.db),
     };
+
+    // Publish the registered marketplaces into the local catalogue so the
+    // settings page is never empty on a fresh install. `ensure` keeps an
+    // existing row's id, display name and enabled flag.
+    syncPlatformCatalogue(repositories.platforms, connectors.listMarketplaces());
 
     const researchService = new ResearchService({
       tasks: taskStore,

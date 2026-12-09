@@ -106,6 +106,51 @@ describe('createCoreContainer marketplace registration', () => {
     }
   });
 
+  it('seeds the platform catalogue from the registered marketplaces', () => {
+    const database = createTestDatabase();
+    container = createCoreContainer({ database });
+
+    try {
+      expect(
+        container.repositories.platforms.list().map((platform) => ({
+          name: platform.name,
+          displayName: platform.displayName,
+          enabled: platform.enabled,
+        })),
+      ).toEqual([
+        { name: 'etsy', displayName: 'Etsy', enabled: true },
+        { name: 'temu', displayName: 'Temu', enabled: true },
+      ]);
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
+
+  it('keeps a renamed and disabled platform when the container is rebuilt', () => {
+    const database = createTestDatabase();
+    container = createCoreContainer({ database });
+    container.repositories.platforms.setEnabled('etsy', false);
+    container.repositories.platforms.updateDisplayName('etsy', 'Etsy US');
+    container.close();
+    container = undefined;
+
+    container = createCoreContainer({ database });
+
+    try {
+      expect(container.repositories.platforms.findByName('etsy')).toMatchObject({
+        displayName: 'Etsy US',
+        enabled: false,
+      });
+      expect(container.repositories.platforms.list()).toHaveLength(2);
+    } finally {
+      container.close();
+      container = undefined;
+      database.close();
+    }
+  });
+
   it('constructs the review and keyword repositories on the shared database', () => {
     const database = createTestDatabase();
     container = createCoreContainer({ database });
