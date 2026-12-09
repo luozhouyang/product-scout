@@ -87,6 +87,29 @@ describe('ChannelServer', () => {
     expect(blocked.status).toBe(403);
   });
 
+  it('advertises the supported protocol range', async () => {
+    const response = await fetch(`http://127.0.0.1:${server?.port}/health`);
+    await expect(response.json()).resolves.toMatchObject({
+      protocolVersion: 1,
+      minProtocolVersion: 1,
+    });
+  });
+
+  it('rejects a protocol outside the supported range', async () => {
+    const socket = await openSocket();
+    socket.send(
+      JSON.stringify({ type: 'channel.hello', protocolVersion: 2, extensionVersion: '0.1.0' }),
+    );
+
+    await expect(nextMessage(socket)).resolves.toMatchObject({
+      type: 'channel.error',
+      code: 'PROTOCOL_MISMATCH',
+    });
+    await vi.waitFor(() => {
+      expect(socket.readyState).toBe(WebSocket.CLOSED);
+    });
+  });
+
   it('rejects websocket connections without an extension origin', async () => {
     await expect(openSocket('https://evil.example')).rejects.toThrow();
   });

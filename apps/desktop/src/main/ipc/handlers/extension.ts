@@ -42,3 +42,12 @@ export async function respondToPairing(
   }
   return service.respondToPairing(input);
 }
+
+export async function openExtensionStorePage(
+  service: ChannelService | undefined,
+): Promise<{ ok: boolean }> {
+  if (service === undefined) {
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
+  }
+  return service.openStorePage();
+}

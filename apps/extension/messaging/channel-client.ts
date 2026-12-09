@@ -2,6 +2,7 @@ import {
   CHANNEL_HEALTH_PATH,
   CHANNEL_PATH,
   CHANNEL_PORT,
+  CHANNEL_PROTOCOL_MIN_VERSION,
   CHANNEL_PROTOCOL_VERSION,
   CHANNEL_SERVICE_NAME,
   ChannelControlSchema,
@@ -191,9 +192,11 @@ export class ChannelClient {
       if (!parsed.success || parsed.data.service !== CHANNEL_SERVICE_NAME) {
         throw new Error('The desktop channel health response is not recognized');
       }
-      if (parsed.data.protocolVersion !== CHANNEL_PROTOCOL_VERSION) {
+      const desktopMin = parsed.data.minProtocolVersion ?? parsed.data.protocolVersion;
+      const desktopMax = parsed.data.protocolVersion;
+      if (CHANNEL_PROTOCOL_MIN_VERSION > desktopMax || CHANNEL_PROTOCOL_VERSION < desktopMin) {
         throw new Error(
-          `Channel protocol mismatch: desktop ${parsed.data.protocolVersion}, extension ${CHANNEL_PROTOCOL_VERSION}`,
+          `Channel protocol mismatch: desktop ${desktopMin}-${desktopMax}, extension ${CHANNEL_PROTOCOL_MIN_VERSION}-${CHANNEL_PROTOCOL_VERSION}`,
         );
       }
       health = parsed.data;

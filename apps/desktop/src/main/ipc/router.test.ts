@@ -258,6 +258,23 @@ describe('createIpcRouter', () => {
     await expect(router.invoke('app.getInfo', FILE_EVENT, undefined)).resolves.toEqual(APP_INFO);
   });
 
+  it('opens the extension store page through the channel service', async () => {
+    const openStorePage = vi.fn(async () => ({ ok: true }));
+    const router = trustedRouter({
+      channel: {
+        getStatus: vi.fn(async () => ({ installed: false, connected: false })),
+        revokePairing: vi.fn(async () => ({ revoked: false })),
+        respondToPairing: vi.fn(async () => ({ ok: true })),
+        openStorePage,
+      },
+    });
+
+    await expect(router.invoke('extension.openStorePage', FILE_EVENT, undefined)).resolves.toEqual({
+      ok: true,
+    });
+    expect(openStorePage).toHaveBeenCalledTimes(1);
+  });
+
   it('returns NOT_IMPLEMENTED for contract channels without a service', async () => {
     const router = trustedRouter();
     await expect(

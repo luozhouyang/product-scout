@@ -30,7 +30,12 @@ import type { SourcingIpcHandlers } from './handlers/sourcing';
 import { getDashboardSummary, type DashboardService } from './handlers/dashboard';
 import { backupDatabase, getDatabaseInfo, type DatabaseService } from './handlers/database';
 import type { ChannelService } from '../channel/service.ts';
-import { getChannelStatus, respondToPairing, revokePairing } from './handlers/extension';
+import {
+  getChannelStatus,
+  openExtensionStorePage,
+  respondToPairing,
+  revokePairing,
+} from './handlers/extension';
 import {
   listPlatforms,
   setPlatformEnabled,
@@ -341,6 +346,9 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   );
   handlers['extension.respondPairing'] = fromMap('extension.respondPairing', (input) =>
     respondToPairing(services.channel, input),
+  );
+  handlers['extension.openStorePage'] = fromMap('extension.openStorePage', () =>
+    openExtensionStorePage(services.channel),
   );
 
   handlers['database.getInfo'] = fromMap('database.getInfo', () =>

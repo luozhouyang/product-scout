@@ -4,7 +4,12 @@ import type { ChannelService } from './service.ts';
 import { createStatusForwarder } from './status-forwarder.ts';
 
 function makeChannel(getStatus: ChannelService['getStatus']): ChannelService {
-  return { getStatus, revokePairing: vi.fn(), respondToPairing: vi.fn() };
+  return {
+    getStatus,
+    revokePairing: vi.fn(),
+    respondToPairing: vi.fn(),
+    openStorePage: vi.fn(async () => ({ ok: false })),
+  };
 }
 
 describe('createStatusForwarder', () => {

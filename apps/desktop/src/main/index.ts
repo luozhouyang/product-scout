@@ -13,6 +13,7 @@ import {
 } from '@product-scout/agent-runtime';
 import {
   DESKTOP_PROTOCOL,
+  EXTENSION_STORE_URL,
   isDesktopLaunchUrl,
   type IpcEventChannel,
 } from '@product-scout/contracts';
@@ -443,6 +444,10 @@ async function bootstrap(): Promise<void> {
     pairing: container.pairing,
     status: () => container.channelStatus,
     revoke: () => container.revokePairing(),
+    openStorePage: async () => {
+      await shell.openExternal(EXTENSION_STORE_URL);
+      return true;
+    },
   });
 
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED

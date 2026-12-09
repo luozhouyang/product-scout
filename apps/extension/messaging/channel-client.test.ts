@@ -77,7 +77,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function createClient(): ChannelClient {
+function createClient(health: Record<string, unknown> = {}): ChannelClient {
   return new ChannelClient({
     baseReconnectDelayMs: 10,
     maxReconnectDelayMs: 1_000,
@@ -87,6 +87,7 @@ function createClient(): ChannelClient {
       protocolVersion: 1,
       appVersion: '0.1.0',
       auth: 'unpaired',
+      ...health,
     }),
     createSocket: () => {
       const socket = new FakeSocket();
@@ -135,6 +136,25 @@ describe('ChannelClient', () => {
     sockets[0]?.open();
 
     expect(JSON.parse(sockets[0]?.sent[0] ?? '{}')).toMatchObject({ token: 'b'.repeat(64) });
+    client.disconnect();
+  });
+
+  it('accepts a desktop range that overlaps its own protocol', async () => {
+    const client = createClient({ protocolVersion: 2, minProtocolVersion: 1 });
+    await client.connect();
+
+    expect(client.status.status).toBe('connecting');
+    expect(sockets).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('refuses a desktop range above its own maximum', async () => {
+    const client = createClient({ protocolVersion: 3, minProtocolVersion: 2 });
+    await client.connect();
+
+    expect(client.status.status).toBe('desktop-offline');
+    expect(client.status.lastError).toContain('protocol');
+    expect(sockets).toHaveLength(0);
     client.disconnect();
   });
 

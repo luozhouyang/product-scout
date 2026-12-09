@@ -3,6 +3,7 @@ import http from 'node:http';
 import {
   CHANNEL_HEALTH_PATH,
   CHANNEL_PATH,
+  CHANNEL_PROTOCOL_MIN_VERSION,
   CHANNEL_PROTOCOL_VERSION,
   CHANNEL_SERVICE_NAME,
   ChannelHealthSchema,
@@ -39,6 +40,8 @@ export interface ChannelServerOptions {
   appVersion: string;
   port?: number;
   protocolVersion?: number;
+  /** Lowest extension protocol accepted; defaults to the contract minimum. */
+  minProtocolVersion?: number;
   /**
    * Capabilities this desktop build offers to the extension, echoed on
    * `channel.ready` and `channel.paired`. Omitted from the frames when empty,
@@ -72,6 +75,7 @@ function extensionIdFromOrigin(origin: string | undefined): string | undefined {
 
 export async function startChannelServer(options: ChannelServerOptions): Promise<ChannelServer> {
   const protocolVersion = options.protocolVersion ?? CHANNEL_PROTOCOL_VERSION;
+  const minProtocolVersion = options.minProtocolVersion ?? CHANNEL_PROTOCOL_MIN_VERSION;
   const features = options.features ?? [];
 
   /**
@@ -115,6 +119,7 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     const body = ChannelHealthSchema.parse({
       service: CHANNEL_SERVICE_NAME,
       protocolVersion,
+      minProtocolVersion,
       appVersion: options.appVersion,
       auth: options.pairing.status().auth,
     });
@@ -224,7 +229,10 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
           closeWithError(websocket, 'INVALID_MESSAGE', 'Invalid channel.hello', 4002);
           return;
         }
-        if (hello.data.protocolVersion !== protocolVersion) {
+        if (
+          hello.data.protocolVersion < minProtocolVersion ||
+          hello.data.protocolVersion > protocolVersion
+        ) {
           closeWithError(websocket, 'PROTOCOL_MISMATCH', 'Protocol version mismatch', 4002);
           return;
         }
@@ -267,7 +275,12 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     ): Promise<boolean> {
       const result = await options.pairing.authenticate(extensionId, token);
       if (result.kind === 'ok') {
-        safeSend(websocket, { type: 'channel.ready', protocolVersion, ...featureFields() });
+        safeSend(websocket, {
+          type: 'channel.ready',
+          protocolVersion,
+          minProtocolVersion,
+          ...featureFields(),
+        });
         return true;
       }
       if (result.kind === 'unauthorized') {
@@ -302,6 +315,7 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
       safeSend(websocket, {
         type: 'channel.paired',
         protocolVersion,
+        minProtocolVersion,
         token: decision.token,
         ...featureFields(),
       });
