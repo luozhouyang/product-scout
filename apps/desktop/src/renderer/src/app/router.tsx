@@ -16,6 +16,7 @@ import { ReportsPage } from '../routes/reports';
 import { ResearchHistoryPage } from '../routes/research/history';
 import { NewResearchPage } from '../routes/research/new';
 import { RunningResearchPage } from '../routes/research/running';
+import { AboutSettingsPage } from '../routes/settings/about';
 import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
 import { DatabaseSettingsPage } from '../routes/settings/database';
 import { DataSourcesSettingsPage } from '../routes/settings/data-sources';
@@ -49,6 +50,7 @@ const ROUTES: Readonly<Record<string, ComponentType>> = {
   '/settings/mcp-servers': McpServersSettingsPage,
   '/settings/skills': SkillsSettingsPage,
   '/settings/database': DatabaseSettingsPage,
+  '/settings/about': AboutSettingsPage,
 };
 
 /**

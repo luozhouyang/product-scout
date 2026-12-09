@@ -10,6 +10,7 @@ import {
   type IpcChannel,
   type ProfitCalculationInput,
   type ProfitCalculationResult,
+  type UpdateStatus,
 } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -273,6 +274,32 @@ describe('createIpcRouter', () => {
       ok: true,
     });
     expect(openStorePage).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates update channels to the update controller', async () => {
+    const status: UpdateStatus = {
+      state: 'downloaded',
+      currentVersion: '0.1.0',
+      availableVersion: '0.2.0',
+      installable: true,
+      channel: 'stable',
+    };
+    const update = {
+      getStatus: vi.fn(() => status),
+      check: vi.fn(async () => status),
+      install: vi.fn(async () => ({ ok: true })),
+      openReleasePage: vi.fn(async () => ({ ok: true })),
+    };
+    const router = trustedRouter({ update });
+
+    await expect(router.invoke('update.getStatus', FILE_EVENT, undefined)).resolves.toEqual(status);
+    await expect(router.invoke('update.check', FILE_EVENT, undefined)).resolves.toEqual(status);
+    await expect(router.invoke('update.install', FILE_EVENT, undefined)).resolves.toEqual({
+      ok: true,
+    });
+    await expect(router.invoke('update.openReleasePage', FILE_EVENT, undefined)).resolves.toEqual({
+      ok: true,
+    });
   });
 
   it('returns NOT_IMPLEMENTED for contract channels without a service', async () => {

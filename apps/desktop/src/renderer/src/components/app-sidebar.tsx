@@ -19,6 +19,7 @@ import {
   Database,
   FileBarChart,
   FlaskConical,
+  Info,
   LayoutDashboard,
   LineChart,
   ListChecks,
@@ -97,6 +98,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { title: 'common.nav.mcpServers', to: '/settings/mcp-servers', icon: Plug },
       { title: 'common.nav.skills', to: '/settings/skills', icon: Sparkles },
       { title: 'common.nav.database', to: '/settings/database', icon: Database },
+      { title: 'common.nav.about', to: '/settings/about', icon: Info },
     ],
   },
 ];

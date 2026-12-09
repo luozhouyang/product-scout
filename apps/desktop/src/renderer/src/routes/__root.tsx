@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { AppSidebar, findNavItem } from '../components/app-sidebar';
 import { LanguageToggle } from '../components/language-toggle';
 import { PairingApprovalDialog } from '../features/extension/pairing-approval-dialog';
+import { UpdateBanner } from '../features/updates/update-banner';
 import { useT } from '../i18n';
 import { applyTheme, cycleTheme, resolveTheme, useTheme } from '../stores/ui-store';
 
@@ -88,6 +89,7 @@ export function RootLayout({ path, children }: RootLayoutProps) {
               <ThemeToggle />
             </div>
           </header>
+          <UpdateBanner />
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         </SidebarInset>
       </SidebarProvider>

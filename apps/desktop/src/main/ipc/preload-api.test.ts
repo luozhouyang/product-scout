@@ -15,13 +15,21 @@ function fakeRenderer(overrides: Partial<IpcRendererLike> = {}): IpcRendererLike
 }
 
 describe('preload api surface', () => {
-  it('exposes only invoke, on, app, extension and agent helpers', () => {
+  it('exposes only invoke, on, app, extension, agent and update helpers', () => {
     const api = createApi(fakeRenderer());
 
-    expect(Object.keys(api).sort()).toEqual(['agent', 'app', 'extension', 'invoke', 'on']);
+    expect(Object.keys(api).sort()).toEqual([
+      'agent',
+      'app',
+      'extension',
+      'invoke',
+      'on',
+      'update',
+    ]);
     expect(Object.keys(api.app)).toEqual(['getInfo']);
     expect(Object.keys(api.extension).sort()).toEqual([
       'getStatus',
+      'openStorePage',
       'respondPairing',
       'revokePairing',
     ]);
@@ -88,6 +96,31 @@ describe('preload api surface', () => {
       ['extension.getStatus', undefined],
       ['extension.revokePairing', undefined],
       ['extension.respondPairing', { requestId: 'request-1', approve: true }],
+    ]);
+  });
+
+  it('delegates update helpers to their contract channels', async () => {
+    const status = {
+      state: 'idle',
+      currentVersion: '0.1.0',
+      installable: false,
+      channel: 'stable',
+    };
+    const invoke = vi.fn(async () => status);
+    const api = createApi(fakeRenderer({ invoke }));
+
+    await api.update.getStatus();
+    await api.update.check();
+    await api.update.install();
+    await api.update.openReleasePage();
+    await api.extension.openStorePage();
+
+    expect(invoke.mock.calls).toEqual([
+      ['update.getStatus', undefined],
+      ['update.check', undefined],
+      ['update.install', undefined],
+      ['update.openReleasePage', undefined],
+      ['extension.openStorePage', undefined],
     ]);
   });
 

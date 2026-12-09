@@ -43,6 +43,13 @@ import {
   type PlatformsService,
 } from './handlers/platforms';
 import { getSettings, updateSettings, type SettingsService } from './handlers/settings';
+import {
+  checkForUpdates,
+  getUpdateStatus,
+  installUpdate,
+  openUpdateReleasePage,
+  type UpdateController,
+} from './handlers/update';
 
 /**
  * The renderer-facing IPC contract is the `IpcMap` in
@@ -163,6 +170,8 @@ export interface IpcServices {
   mcpServers?: McpServersIpcHandlers;
   /** Global skill handlers (`skills.*`). */
   skills?: SkillsIpcHandlers;
+  /** Application update lifecycle (`update.*`). */
+  update?: UpdateController;
 }
 
 export interface IpcSenderPolicy {
@@ -332,6 +341,15 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   }
 
   handlers['app.getInfo'] = fromMap('app.getInfo', () => getAppInfo(services.app));
+
+  handlers['update.getStatus'] = fromMap('update.getStatus', () =>
+    getUpdateStatus(services.update),
+  );
+  handlers['update.check'] = fromMap('update.check', () => checkForUpdates(services.update));
+  handlers['update.install'] = fromMap('update.install', () => installUpdate(services.update));
+  handlers['update.openReleasePage'] = fromMap('update.openReleasePage', () =>
+    openUpdateReleasePage(services.update),
+  );
 
   handlers['settings.get'] = fromMap('settings.get', () => getSettings(services.settings));
   handlers['settings.update'] = fromMap('settings.update', (input) =>

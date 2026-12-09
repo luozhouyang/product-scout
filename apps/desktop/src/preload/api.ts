@@ -33,6 +33,14 @@ export interface ProductIntelligenceApi {
     getStatus: () => Promise<IpcOutput<'extension.getStatus'>>;
     revokePairing: () => Promise<IpcOutput<'extension.revokePairing'>>;
     respondPairing: (input: RespondPairingInput) => Promise<IpcOutput<'extension.respondPairing'>>;
+    openStorePage: () => Promise<IpcOutput<'extension.openStorePage'>>;
+  };
+  /** Typed update helpers; `invoke` remains the generic path. */
+  update: {
+    getStatus: () => Promise<IpcOutput<'update.getStatus'>>;
+    check: () => Promise<IpcOutput<'update.check'>>;
+    install: () => Promise<IpcOutput<'update.install'>>;
+    openReleasePage: () => Promise<IpcOutput<'update.openReleasePage'>>;
   };
   /** Typed agent chat helpers; `invoke` remains the generic path. */
   agent: {
@@ -75,6 +83,13 @@ export function createApi(ipcRenderer: IpcRendererLike): ProductIntelligenceApi 
       getStatus: () => invoke('extension.getStatus', undefined),
       revokePairing: () => invoke('extension.revokePairing', undefined),
       respondPairing: (input) => invoke('extension.respondPairing', input),
+      openStorePage: () => invoke('extension.openStorePage', undefined),
+    },
+    update: {
+      getStatus: () => invoke('update.getStatus', undefined),
+      check: () => invoke('update.check', undefined),
+      install: () => invoke('update.install', undefined),
+      openReleasePage: () => invoke('update.openReleasePage', undefined),
     },
     agent: {
       chat: {
