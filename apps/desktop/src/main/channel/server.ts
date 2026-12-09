@@ -39,6 +39,12 @@ export interface ChannelServerOptions {
   appVersion: string;
   port?: number;
   protocolVersion?: number;
+  /**
+   * Capabilities this desktop build offers to the extension, echoed on
+   * `channel.ready` and `channel.paired`. Omitted from the frames when empty,
+   * so a build with no features keeps the previous wire shape.
+   */
+  features?: string[];
 }
 
 export interface ChannelStatus {
@@ -66,6 +72,16 @@ function extensionIdFromOrigin(origin: string | undefined): string | undefined {
 
 export async function startChannelServer(options: ChannelServerOptions): Promise<ChannelServer> {
   const protocolVersion = options.protocolVersion ?? CHANNEL_PROTOCOL_VERSION;
+  const features = options.features ?? [];
+
+  /**
+   * Spread into `channel.ready` / `channel.paired`. An empty feature list adds
+   * no fields at all, so older extensions see byte-identical frames.
+   */
+  function featureFields(): { features?: string[] } {
+    return features.length > 0 ? { features } : {};
+  }
+
   const reportError = (error: unknown): void => {
     options.onError?.(error);
   };
@@ -251,7 +267,7 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
     ): Promise<boolean> {
       const result = await options.pairing.authenticate(extensionId, token);
       if (result.kind === 'ok') {
-        safeSend(websocket, { type: 'channel.ready', protocolVersion });
+        safeSend(websocket, { type: 'channel.ready', protocolVersion, ...featureFields() });
         return true;
       }
       if (result.kind === 'unauthorized') {
@@ -283,7 +299,12 @@ export async function startChannelServer(options: ChannelServerOptions): Promise
         closeWithError(websocket, 'PAIRING_DENIED', 'Pairing was not approved', 4003);
         return false;
       }
-      safeSend(websocket, { type: 'channel.paired', protocolVersion, token: decision.token });
+      safeSend(websocket, {
+        type: 'channel.paired',
+        protocolVersion,
+        token: decision.token,
+        ...featureFields(),
+      });
       return true;
     }
 

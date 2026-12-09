@@ -152,4 +152,11 @@ describe('ResultStore.ingest', () => {
       }),
     ).toBe('r-1');
   });
+
+  it('deletes every result of one task', async () => {
+    await results.ingest(chunk(0, [{ id: 1 }]));
+    await results.ingest(chunk(1, [{ id: 2 }]));
+    await results.deleteByTask(TASK_ID);
+    expect(await results.listByTask(TASK_ID)).toEqual([]);
+  });
 });

@@ -62,6 +62,31 @@ describe('channel protocol', () => {
     ).toMatchObject({ type: 'channel.error', code: 'REVOKED' });
   });
 
+  it('carries optional feature lists on ready and paired frames', () => {
+    const ready = ChannelControlSchema.parse({
+      type: 'channel.ready',
+      protocolVersion: CHANNEL_PROTOCOL_VERSION,
+      features: ['collect.quick'],
+    });
+    expect(ready).toMatchObject({ features: ['collect.quick'] });
+
+    const paired = ChannelControlSchema.parse({
+      type: 'channel.paired',
+      protocolVersion: CHANNEL_PROTOCOL_VERSION,
+      token: 'a'.repeat(64),
+      features: ['collect.quick'],
+    });
+    expect(paired).toMatchObject({ features: ['collect.quick'] });
+
+    // Frames from older desktops omit the field entirely and must still parse.
+    expect(
+      ChannelControlSchema.parse({
+        type: 'channel.ready',
+        protocolVersion: CHANNEL_PROTOCOL_VERSION,
+      }),
+    ).not.toHaveProperty('features');
+  });
+
   it('validates the health payload', () => {
     expect(
       ChannelHealthSchema.parse({

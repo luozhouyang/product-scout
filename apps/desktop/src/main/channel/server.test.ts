@@ -120,6 +120,53 @@ describe('ChannelServer', () => {
     socket.close();
   });
 
+  it('advertises features on the first pairing and on reconnect', async () => {
+    await server?.close();
+    server = await startChannelServer({
+      port: 0,
+      pairing,
+      appVersion: '0.1.0',
+      features: ['collect.quick'],
+      onEnvelope: () => undefined,
+    });
+
+    const socket = await openSocket();
+    socket.send(
+      JSON.stringify({
+        type: 'channel.hello',
+        protocolVersion: 1,
+        extensionVersion: '0.1.0',
+      }),
+    );
+
+    const pairingMessage = await nextMessage(socket);
+    expect(pairingMessage).toMatchObject({ type: 'channel.pairing' });
+    const pending = pairing.pendingRequest;
+    expect(pending).toBeDefined();
+    await pairing.respondToPairing(pending!.requestId, true);
+
+    const paired = await nextMessage(socket);
+    expect(paired).toMatchObject({ type: 'channel.paired', features: ['collect.quick'] });
+    socket.close();
+
+    // A reconnecting extension authenticates with its token and gets
+    // `channel.ready`, which must advertise the same features.
+    const reconnect = await openSocket();
+    reconnect.send(
+      JSON.stringify({
+        type: 'channel.hello',
+        protocolVersion: 1,
+        extensionVersion: '0.1.0',
+        token: 'a'.repeat(64),
+      }),
+    );
+    await expect(nextMessage(reconnect)).resolves.toMatchObject({
+      type: 'channel.ready',
+      features: ['collect.quick'],
+    });
+    reconnect.close();
+  });
+
   it('lets a new extension replace a paired one after approval', async () => {
     const requests: { requestId: string; extensionId: string }[] = [];
     pairing.on('pairingRequest', (request: { requestId: string; extensionId: string }) => {

@@ -45,6 +45,35 @@ export class SqliteTaskStore implements TaskStore {
     });
   }
 
+  createTaskWithSteps(input: CreateTaskInput, steps: CreateStepInput[]): ResearchTask {
+    return this.repository.createTaskWithSteps(
+      {
+        id: input.id,
+        name: input.name,
+        input: input.input,
+        status: input.status,
+        platforms: input.platforms,
+        progress: input.progress,
+        startedAt: input.startedAt,
+        completedAt: input.completedAt,
+        createdAt: input.createdAt,
+      },
+      steps.map((step) => ({
+        id: step.id,
+        taskId: step.taskId,
+        name: step.name,
+        status: step.status,
+        input: step.input,
+        output: step.output,
+        startedAt: step.startedAt,
+        completedAt: step.completedAt,
+        error: step.error,
+        retryCount: step.retryCount,
+        createdAt: step.createdAt,
+      })),
+    );
+  }
+
   getTask(id: string): ResearchTask | undefined {
     return this.repository.findTask(id);
   }

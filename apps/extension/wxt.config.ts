@@ -18,7 +18,7 @@ export default defineConfig({
     name: 'ProductScout',
     description: '采集商品数据到产品情报桌面应用',
     key: extensionKey,
-    permissions: ['tabs', 'scripting', 'storage', 'alarms'],
+    permissions: ['tabs', 'scripting', 'storage', 'alarms', 'contextMenus'],
     host_permissions: [
       'https://www.etsy.com/*',
       'https://www.temu.com/*',

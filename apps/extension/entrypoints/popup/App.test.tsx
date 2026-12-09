@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ function state(lastErrorCode: string | null) {
     tasks: [],
     activeTask: null,
     resultCount: 0,
+    unsyncedQuickCount: 0,
     lastErrorCode,
   };
 }
@@ -55,5 +57,32 @@ describe('popup App', () => {
 
     expect(await screen.findByText(/暂无进行中的任务/)).toBeInTheDocument();
     expect(screen.queryByText(/最近错误码/)).not.toBeInTheDocument();
+  });
+
+  it('shows the unsynced quick count and hides quick tasks from history', async () => {
+    mocks.sendInternalRequest.mockResolvedValue({
+      ok: true,
+      state: {
+        ...state(null),
+        unsyncedQuickCount: 1,
+        tasks: [
+          {
+            taskId: 'quick:1',
+            kind: 'quick',
+            name: '快速采集 · Wall art',
+            status: 'completed',
+            recordsCollected: 1,
+            updatedAt: '2026-12-09T00:00:00.000Z',
+          },
+        ],
+      },
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText('待同步 1 条')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: '历史' }));
+    expect(screen.queryByText('快速采集 · Wall art')).not.toBeInTheDocument();
   });
 });

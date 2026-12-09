@@ -3,12 +3,17 @@ import type {
   CollectPlatform,
   CollectResultPayload,
   CollectionEvent,
+  QuickCollectPayload,
   ResearchTask,
   ResearchTaskInput,
   ResearchTaskStep,
   TaskStatus,
 } from '@product-scout/contracts';
-import { CollectResultPayloadSchema, ResearchTaskInputSchema } from '@product-scout/contracts';
+import {
+  CollectResultPayloadSchema,
+  ResearchTaskInputSchema,
+  validateQuickCollectConsistency,
+} from '@product-scout/contracts';
 import {
   runDataPipeline,
   type AdapterListing,
@@ -49,6 +54,12 @@ import type { EventBus } from '../events/event-bus.ts';
  */
 
 export type CollectionServiceErrorCode = 'INVALID_PAYLOAD' | 'NOT_FOUND' | 'TASK_TERMINAL';
+
+/** Outcome of a Quick Add delivery, mirrored by the `collect.quick.ack` envelope. */
+export type QuickCollectOutcome =
+  | { status: 'accepted'; taskId: string }
+  | { status: 'already_completed'; taskId: string }
+  | { status: 'rejected'; taskId: string; message: string };
 
 export class CollectionServiceError extends Error {
   constructor(
@@ -176,6 +187,24 @@ function toAdapterListing(
   const images = stringArray(record.images) ?? stringArray(record.imageUrls);
   const seller = sellerRef(record.seller);
   const attributes = asRecord(record.attributes);
+  const price = record.price;
+  const priceCurrency =
+    typeof price === 'object' &&
+    price !== null &&
+    typeof (price as { currency?: unknown }).currency === 'string'
+      ? (price as { currency: string }).currency.toUpperCase()
+      : undefined;
+  const priceFields =
+    typeof price === 'number' || typeof price === 'string'
+      ? { price }
+      : typeof price === 'object' &&
+          price !== null &&
+          typeof (price as { amount?: unknown }).amount === 'number' &&
+          Number.isFinite((price as { amount: number }).amount) &&
+          priceCurrency !== undefined &&
+          /^[A-Z]{3}$/u.test(priceCurrency)
+        ? { price: { amount: (price as { amount: number }).amount, currency: priceCurrency } }
+        : {};
 
   return {
     platform: payload.platform,
@@ -183,9 +212,7 @@ function toAdapterListing(
     title: typeof record.title === 'string' ? record.title : '',
     url,
     ...(typeof record.description === 'string' ? { description: record.description } : {}),
-    ...(typeof record.price === 'number' || typeof record.price === 'string'
-      ? { price: record.price }
-      : {}),
+    ...priceFields,
     ...(typeof record.currency === 'string' ? { currency: record.currency } : {}),
     ...(typeof record.rating === 'number' ? { rating: record.rating } : {}),
     ...(typeof record.reviewCount === 'number' ? { reviewCount: record.reviewCount } : {}),
@@ -245,6 +272,14 @@ export class CollectionService {
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly inFlightChunks = new Map<string, Promise<void>>();
   private ingestionQueue: Promise<unknown> = Promise.resolve();
+  /**
+   * Serializes Quick Add deliveries independently of `ingestionQueue`.
+   *
+   * `handleResult` participates in `ingestionQueue`; wrapping `ingestQuickCollect`
+   * in that same queue and awaiting `handleResult` would deadlock, so the whole
+   * quick-add decision/ingest sequence gets its own serialization instead.
+   */
+  private quickIngestQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: CollectionServiceOptions) {
     this.database = options.database;
@@ -591,6 +626,129 @@ export class CollectionService {
 
   steps(taskId: string): ResearchTaskStep[] {
     return this.taskStore.listSteps(taskId);
+  }
+
+  getTask(taskId: string): ResearchTask | undefined {
+    return this.taskStore.getTask(taskId);
+  }
+
+  /**
+   * Turns a Quick Add delivery into a deterministic research task.
+   *
+   * The research task id is the payload's `quickId`, so a replayed delivery
+   * addresses the same rows. Deliveries are serialized through their own queue
+   * (not `ingestionQueue`, which `handleResult` uses) so concurrent quick adds
+   * for the same id cannot race task creation or double-ingest the chunk.
+   */
+  async ingestQuickCollect(payload: QuickCollectPayload): Promise<QuickCollectOutcome> {
+    const consistency = validateQuickCollectConsistency(payload);
+    if (!consistency.ok) {
+      return { status: 'rejected', taskId: payload.quickId, message: consistency.message };
+    }
+
+    return this.serializeQuickIngest(() => this.ingestQuickCollectSerialized(payload));
+  }
+
+  private async ingestQuickCollectSerialized(
+    payload: QuickCollectPayload,
+  ): Promise<QuickCollectOutcome> {
+    const taskId = payload.quickId;
+    const existing = this.taskStore.getTask(taskId);
+
+    if (existing !== undefined) {
+      if (existing.status === 'completed' || existing.status === 'partial') {
+        return { status: 'already_completed', taskId };
+      }
+      if (existing.status === 'failed' || existing.status === 'cancelled') {
+        return {
+          status: 'rejected',
+          taskId,
+          message: this.quickRejectionMessage(taskId, existing.status),
+        };
+      }
+      if (existing.status !== 'running') {
+        const promoted = this.updateTask(taskId, {
+          status: 'running',
+          startedAt: existing.startedAt ?? this.timestamp(),
+        });
+        this.emitTaskUpdated(promoted);
+      }
+      this.ensureQuickSteps(payload);
+    } else {
+      this.createQuickTask(payload);
+    }
+
+    const extensionTask = extensionTaskId(taskId, payload.platform);
+    await this.handleResult({
+      taskId: extensionTask,
+      platform: payload.platform,
+      pageUrl: payload.pageUrl,
+      records: payload.records,
+      extractedAt: payload.extractedAt,
+      warnings: payload.warnings,
+      pageIndex: 0,
+      chunkIndex: 0,
+    });
+    this.handleCompleted(extensionTask);
+
+    return { status: 'accepted', taskId };
+  }
+
+  private serializeQuickIngest<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.quickIngestQueue.then(work, work);
+    this.quickIngestQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private createQuickTask(payload: QuickCollectPayload): void {
+    const taskId = payload.quickId;
+    const createdAt = this.timestamp();
+    const name = payload.title ?? payload.url;
+    this.taskStore.createTaskWithSteps(
+      {
+        id: taskId,
+        name,
+        status: 'running',
+        input: { goal: name, platforms: [payload.platform] },
+        platforms: [payload.platform],
+        progress: 0,
+        startedAt: createdAt,
+        createdAt,
+      },
+      [
+        {
+          id: this.createId(),
+          taskId,
+          name: `${COLLECT_STEP_PREFIX}${payload.platform}`,
+          createdAt,
+        },
+        { id: this.createId(), taskId, name: NORMALIZE_STEP, createdAt },
+        { id: this.createId(), taskId, name: PERSIST_STEP, createdAt },
+      ],
+    );
+    const created = this.taskStore.getTask(taskId);
+    if (created !== undefined) {
+      this.emitTaskUpdated(created);
+    }
+  }
+
+  private ensureQuickSteps(payload: QuickCollectPayload): void {
+    const taskId = payload.quickId;
+    const existing = new Set(this.taskStore.listSteps(taskId).map((step) => step.name));
+    const required = [`${COLLECT_STEP_PREFIX}${payload.platform}`, NORMALIZE_STEP, PERSIST_STEP];
+    for (const name of required) {
+      if (!existing.has(name)) {
+        this.taskStore.createStep({ id: this.createId(), taskId, name });
+      }
+    }
+  }
+
+  private quickRejectionMessage(taskId: string, status: TaskStatus): string {
+    const error = this.taskStore.listSteps(taskId).find((step) => step.error !== undefined)?.error;
+    return error ?? `quick add task is ${status}`;
   }
 
   /**

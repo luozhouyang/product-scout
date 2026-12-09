@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
@@ -6,6 +7,11 @@ import {
   type CoreContainer,
 } from '@product-scout/core/container';
 import { createExtensionCollectionGateway } from '@product-scout/connectors';
+import {
+  QUICK_ADD_FEATURE,
+  QUICK_COLLECT_ACK_ENVELOPE_TYPE,
+  QUICK_COLLECT_ENVELOPE_TYPE,
+} from '@product-scout/contracts';
 import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import type { Logger } from 'pino';
@@ -13,6 +19,7 @@ import type { Logger } from 'pino';
 import { createAppPaths, type AppPaths } from '../app-paths';
 import { ExtensionGateway } from '../channel/gateway.ts';
 import { PairingManager } from '../channel/pairing.ts';
+import { createQuickHandler } from '../channel/quick-handler.ts';
 import { startChannelServer, type ChannelServer } from '../channel/server.ts';
 import { ChannelStateStore } from '../channel/state-store.ts';
 
@@ -64,6 +71,7 @@ export class DesktopContainer {
   private readonly channelPort: number;
   private readonly appVersion: string;
   private readonly onStatusChanged: (() => void) | undefined;
+  private readonly quickHandler: ReturnType<typeof createQuickHandler>;
   private readonly unsubscribeGateway: () => void;
   private server: ChannelServer | undefined;
   private startPromise: Promise<void> | undefined;
@@ -91,6 +99,23 @@ export class DesktopContainer {
       new PairingManager({
         store: new ChannelStateStore(join(appPaths.userData, 'channel', 'state.json')),
       });
+    // Created once so the quota window spans every quick-add envelope; a fresh
+    // handler per envelope would reset the sliding window on each delivery.
+    this.quickHandler = createQuickHandler({
+      ingest: (payload) => this.core.collectionService.ingestQuickCollect(payload),
+      sendAck: (payload) => {
+        this.server?.send({
+          id: randomUUID(),
+          version: '1',
+          type: QUICK_COLLECT_ACK_ENVELOPE_TYPE,
+          timestamp: new Date().toISOString(),
+          source: 'desktop',
+          target: 'extension',
+          correlationId: payload.quickId,
+          payload: { ...payload },
+        });
+      },
+    });
     this.unsubscribeGateway = gateway.onEvent((event) => {
       if (event.type === 'task.completed') {
         this.core.collectionService.handleCompleted(event.taskId);
@@ -155,6 +180,8 @@ export class DesktopContainer {
       pairing: this.pairing,
       port: this.channelPort,
       appVersion: this.appVersion,
+      // Advertised to the extension so it can gate the quick-add entry point.
+      features: [QUICK_ADD_FEATURE],
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
         this.awaitingReconnect = true;
@@ -203,6 +230,11 @@ export class DesktopContainer {
     }
 
     try {
+      if (envelope.type === QUICK_COLLECT_ENVELOPE_TYPE) {
+        await this.quickHandler.handle(envelope);
+        return;
+      }
+
       if (envelope.type === 'collect.result') {
         try {
           await this.core.collectionService.handleResult(envelope.payload as CollectResultPayload);

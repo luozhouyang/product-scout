@@ -86,23 +86,29 @@ export class ResearchRepository {
   constructor(private readonly db: DatabaseClient) {}
 
   createTask(input: CreateResearchTaskInput): ResearchTask {
-    const row = this.db
-      .insert(researchTasks)
-      .values({
-        id: input.id,
-        name: input.name,
-        status: input.status ?? 'pending',
-        inputJson: stringifyJson(input.input),
-        platformsJson: JSON.stringify(input.platforms ?? input.input.platforms),
-        progress: input.progress ?? 0,
-        startedAt: input.startedAt ?? null,
-        completedAt: input.completedAt ?? null,
-        createdAt: input.createdAt ?? nowIso(),
-      })
-      .returning()
-      .get();
+    const row = this.db.insert(researchTasks).values(taskValues(input)).returning().get();
 
     return toTask(row);
+  }
+
+  /**
+   * Creates a task and all of its steps in one transaction. A failing step
+   * insert (duplicate id, constraint violation) rolls the task back, so a task
+   * never exists without its full step list.
+   */
+  createTaskWithSteps(
+    input: CreateResearchTaskInput,
+    steps: CreateResearchTaskStepInput[],
+  ): ResearchTask {
+    return this.db.transaction((tx) => {
+      const taskRow = tx.insert(researchTasks).values(taskValues(input)).returning().get();
+
+      for (const step of steps) {
+        tx.insert(researchTaskSteps).values(stepValues(step)).run();
+      }
+
+      return toTask(taskRow);
+    });
   }
 
   updateTask(id: string, patch: UpdateResearchTaskInput): void {
@@ -151,23 +157,7 @@ export class ResearchRepository {
   }
 
   createStep(input: CreateResearchTaskStepInput): ResearchTaskStep {
-    const row = this.db
-      .insert(researchTaskSteps)
-      .values({
-        id: input.id,
-        taskId: input.taskId,
-        name: input.name,
-        status: input.status ?? 'pending',
-        inputJson: input.input === undefined ? null : JSON.stringify(input.input),
-        outputJson: input.output === undefined ? null : JSON.stringify(input.output),
-        startedAt: input.startedAt ?? null,
-        completedAt: input.completedAt ?? null,
-        error: input.error ?? null,
-        retryCount: input.retryCount ?? 0,
-        createdAt: input.createdAt ?? nowIso(),
-      })
-      .returning()
-      .get();
+    const row = this.db.insert(researchTaskSteps).values(stepValues(input)).returning().get();
 
     return toStep(row);
   }
@@ -276,6 +266,36 @@ export class ResearchRepository {
 
     return rows.map(toReport);
   }
+}
+
+function taskValues(input: CreateResearchTaskInput) {
+  return {
+    id: input.id,
+    name: input.name,
+    status: input.status ?? 'pending',
+    inputJson: stringifyJson(input.input),
+    platformsJson: JSON.stringify(input.platforms ?? input.input.platforms),
+    progress: input.progress ?? 0,
+    startedAt: input.startedAt ?? null,
+    completedAt: input.completedAt ?? null,
+    createdAt: input.createdAt ?? nowIso(),
+  };
+}
+
+function stepValues(input: CreateResearchTaskStepInput) {
+  return {
+    id: input.id,
+    taskId: input.taskId,
+    name: input.name,
+    status: input.status ?? 'pending',
+    inputJson: input.input === undefined ? null : JSON.stringify(input.input),
+    outputJson: input.output === undefined ? null : JSON.stringify(input.output),
+    startedAt: input.startedAt ?? null,
+    completedAt: input.completedAt ?? null,
+    error: input.error ?? null,
+    retryCount: input.retryCount ?? 0,
+    createdAt: input.createdAt ?? nowIso(),
+  };
 }
 
 function toTask(row: ResearchTaskRow): ResearchTask {

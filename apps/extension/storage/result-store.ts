@@ -154,11 +154,10 @@ export class ResultStore {
 
   async deleteByTask(taskId: string): Promise<void> {
     const transaction = this.db.transaction('results', 'readwrite');
-    const index = transaction.store.index('by-task');
-    let cursor = await index.openCursor(taskId);
-    while (cursor !== null) {
-      await cursor.delete();
-      cursor = await cursor.continue();
+    const index = transaction.objectStore('results').index('by-task');
+    const keys = await index.getAllKeys(taskId);
+    for (const key of keys) {
+      await transaction.objectStore('results').delete(key);
     }
     await transaction.done;
   }

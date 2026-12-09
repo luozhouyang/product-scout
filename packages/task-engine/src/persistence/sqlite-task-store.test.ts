@@ -174,6 +174,45 @@ describe('SqliteTaskStore', () => {
     expect(store.claimNextStep()).toBeUndefined();
   });
 
+  it('creates a task and its steps in one transaction', () => {
+    const task = store.createTaskWithSteps(
+      {
+        id: 'quick-1',
+        name: 'Quick collect',
+        status: 'running',
+        input: { goal: 'Quick collect', platforms: ['etsy'] },
+        platforms: ['etsy'],
+      },
+      [
+        { id: 'step-collect', taskId: 'quick-1', name: 'collect_marketplace:etsy' },
+        { id: 'step-normalize', taskId: 'quick-1', name: 'normalize' },
+        { id: 'step-persist', taskId: 'quick-1', name: 'persist' },
+      ],
+    );
+
+    expect(task.id).toBe('quick-1');
+    expect(store.listSteps('quick-1')).toHaveLength(3);
+  });
+
+  it('rolls back the task when a step insert fails', () => {
+    expect(() =>
+      store.createTaskWithSteps(
+        {
+          id: 'quick-2',
+          name: 'Quick collect',
+          input: { goal: 'Quick collect', platforms: ['etsy'] },
+          platforms: ['etsy'],
+        },
+        [
+          { id: 'duplicate-step', taskId: 'quick-2', name: 'collect' },
+          { id: 'duplicate-step', taskId: 'quick-2', name: 'normalize' },
+        ],
+      ),
+    ).toThrow();
+
+    expect(store.getTask('quick-2')).toBeUndefined();
+  });
+
   it('pages runnable tasks with limit and offset', () => {
     for (let index = 0; index < 5; index += 1) {
       store.createTask({

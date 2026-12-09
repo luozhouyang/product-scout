@@ -8,6 +8,8 @@ export const CHANNEL_PROTOCOL_VERSION = 1;
 
 export const ChannelTokenSchema = z.string().regex(/^[0-9a-f]{64}$/u, 'Invalid channel token');
 
+const FeaturesSchema = z.array(z.string().min(1).max(64)).max(32).optional();
+
 export const ChannelHelloSchema = z.object({
   type: z.literal('channel.hello'),
   protocolVersion: z.number().int().positive(),
@@ -25,11 +27,13 @@ export const ChannelPairedSchema = z.object({
   type: z.literal('channel.paired'),
   protocolVersion: z.number().int().positive(),
   token: ChannelTokenSchema,
+  features: FeaturesSchema,
 });
 
 export const ChannelReadySchema = z.object({
   type: z.literal('channel.ready'),
   protocolVersion: z.number().int().positive(),
+  features: FeaturesSchema,
 });
 
 export const ChannelErrorCodeSchema = z.enum([

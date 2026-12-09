@@ -265,6 +265,44 @@ test('extension extracts a fixture Etsy search page and updates its overlay', as
       dataLength: 6,
     });
 
+    // The captured search fixture's first card is listing 8123456001.
+    await page
+      .locator('[data-listing-id="8123456001"] a.listing-link')
+      .first()
+      .dispatchEvent('contextmenu');
+
+    const quickTarget = await popup.evaluate(async () => {
+      const chromeApi = (globalThis as unknown as { chrome?: ChromeApi }).chrome;
+      if (chromeApi === undefined) return { error: 'chrome API is unavailable' };
+      const tabs = await chromeApi.tabs.query({ url: 'https://www.etsy.com/*' });
+      const tab = tabs.find((candidate) => typeof candidate.id === 'number');
+      if (tab?.id === undefined) return { error: 'no fixture tab was found' };
+      return chromeApi.tabs.sendMessage(tab.id, { type: 'ps.quick-target' });
+    });
+
+    expect(quickTarget).toMatchObject({
+      target: { url: 'https://www.etsy.com/listing/8123456001' },
+    });
+
+    const quickOutcome = await popup.evaluate(async () => {
+      const chromeApi = (globalThis as unknown as { chrome?: ChromeApi }).chrome;
+      if (chromeApi === undefined) return { error: 'chrome API is unavailable' };
+      const tabs = await chromeApi.tabs.query({ url: 'https://www.etsy.com/*' });
+      const tab = tabs.find((candidate) => typeof candidate.id === 'number');
+      if (tab?.id === undefined) return { error: 'no fixture tab was found' };
+      return chromeApi.tabs.sendMessage(tab.id, {
+        type: 'ps.quick-extract',
+        targetUrl: 'https://www.etsy.com/listing/8123456001',
+        targetKind: 'card',
+      });
+    });
+
+    expect(quickOutcome).toMatchObject({
+      ok: true,
+      action: 'search',
+      result: { data: [expect.objectContaining({ externalId: '8123456001' })] },
+    });
+
     // The content script commits the completed overlay state before it returns
     // the extraction outcome, so this assertion is deterministic.
     await expect(panel).toContainText('已完成');

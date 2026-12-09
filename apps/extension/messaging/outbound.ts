@@ -1,5 +1,9 @@
 import { newId } from '@product-scout/shared';
-import type { MessageEnvelope } from '@product-scout/contracts';
+import {
+  QUICK_COLLECT_ENVELOPE_TYPE,
+  type MessageEnvelope,
+  type QuickCollectPayload,
+} from '@product-scout/contracts';
 
 import type { ResultRecord, TaskRecord } from '../storage/db';
 import type { ChannelClient } from './channel-client';
@@ -57,6 +61,11 @@ export class OutboundMessenger {
       },
       result.taskId,
     );
+  }
+
+  /** Sends a captured quick add record to the desktop for review. */
+  quickCollect(payload: QuickCollectPayload): void {
+    this.send(QUICK_COLLECT_ENVELOPE_TYPE, { ...payload }, payload.quickId);
   }
 
   taskFailed(task: TaskRecord, error: string): void {

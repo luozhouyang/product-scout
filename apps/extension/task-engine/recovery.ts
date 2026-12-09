@@ -35,7 +35,9 @@ export async function recoverInterruptedTasks(
   options: RecoverInterruptedTasksOptions,
 ): Promise<RecoverySummary> {
   const now = options.now ?? (() => new Date().toISOString());
-  const interrupted = await options.store.listByStatus('running');
+  const interrupted = (await options.store.listByStatus('running')).filter(
+    (task) => task.kind !== 'quick',
+  );
   const recovered: TaskRecord[] = [];
   const withCheckpoint: string[] = [];
   const resumePages: Record<string, number> = {};
