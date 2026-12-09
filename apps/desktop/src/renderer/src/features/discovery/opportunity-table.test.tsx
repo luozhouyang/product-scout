@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Opportunity, OpportunityScore } from '@product-intelligence/contracts';
+import type { Opportunity, OpportunityScore } from '@product-scout/contracts';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 

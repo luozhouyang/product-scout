@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import net from 'node:net';
 import type { Readable, Writable } from 'node:stream';
 
-import { MessageEnvelopeSchema, type NativeHostConfig } from '@product-intelligence/contracts';
+import { MessageEnvelopeSchema, type NativeHostConfig } from '@product-scout/contracts';
 
 import type { NativeHostConfigOptions } from './config.ts';
 import { readNativeHostConfig } from './config.ts';

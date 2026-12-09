@@ -1,4 +1,4 @@
-import { ConnectorRegistry, type SourcingConnector } from '@product-intelligence/connector-sdk';
+import { ConnectorRegistry, type SourcingConnector } from '@product-scout/connector-sdk';
 import { describe, expect, it } from 'vitest';
 
 import { registerSourcingConnectors } from './register.ts';

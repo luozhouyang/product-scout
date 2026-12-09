@@ -3,12 +3,12 @@ import {
   rateLimited,
   unavailable,
   type ConnectorResult,
-} from '@product-intelligence/connector-sdk';
+} from '@product-scout/connector-sdk';
 import type {
   CollectAction,
   CollectPlatform,
   CollectResultPayload,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 /**
  * Injectable port between the desktop connectors and the browser extension.

@@ -6,18 +6,18 @@ import type {
   ProfitScenario,
   ProfitSimulationInput,
   ProfitSimulationResult,
-} from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+} from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Label } from '@product-intelligence/ui/components/label';
+} from '@product-scout/ui/components/card';
+import { Input } from '@product-scout/ui/components/input';
+import { Label } from '@product-scout/ui/components/label';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 

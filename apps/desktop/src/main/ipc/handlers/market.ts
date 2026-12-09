@@ -8,9 +8,9 @@ import type {
   Market,
   MarketOverview,
   TrendObservation,
-} from '@product-intelligence/contracts';
-import { analyzeCustomerSegmentsDetailed, extractReviewThemes } from '@product-intelligence/core';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { analyzeCustomerSegmentsDetailed, extractReviewThemes } from '@product-scout/core';
+import { AppError } from '@product-scout/shared';
 
 /**
  * `market.*` IPC handlers.

@@ -1,6 +1,6 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
@@ -8,7 +8,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
+} from '@product-scout/ui/components/card';
 import {
   Dialog,
   DialogContent,
@@ -16,10 +16,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@product-intelligence/ui/components/dialog';
-import { Skeleton } from '@product-intelligence/ui/components/skeleton';
-import { Textarea } from '@product-intelligence/ui/components/textarea';
-import type { McpServerSummary } from '@product-intelligence/contracts';
+} from '@product-scout/ui/components/dialog';
+import { Skeleton } from '@product-scout/ui/components/skeleton';
+import { Textarea } from '@product-scout/ui/components/textarea';
+import type { McpServerSummary } from '@product-scout/contracts';
 import { CircleAlert, CircleCheck, Plug } from 'lucide-react';
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 

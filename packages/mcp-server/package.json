@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/mcp-server",
+  "name": "@product-scout/mcp-server",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/core": "workspace:*",
-    "@product-intelligence/shared": "workspace:*",
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/core": "workspace:*",
+    "@product-scout/shared": "workspace:*",
     "ai": "7.1.1",
     "zod": "catalog:"
   },

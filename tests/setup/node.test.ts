@@ -2,7 +2,7 @@ import type { Socket } from 'node:net';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { DatabaseHandle } from '@product-intelligence/database';
+import type { DatabaseHandle } from '@product-scout/database';
 
 import { createTestDatabase, seedMarketplaceFixture } from '../fixtures/database/seed.ts';
 import {

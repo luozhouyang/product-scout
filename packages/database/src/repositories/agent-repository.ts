@@ -5,7 +5,7 @@ import type {
   AgentSession,
   AgentToolCall,
   JsonObject,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { agentMessages, agentSessions, agentToolCalls, skillExecutions } from '../schema/index.ts';

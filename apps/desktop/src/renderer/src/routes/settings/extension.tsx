@@ -1,23 +1,23 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Separator } from '@product-intelligence/ui/components/separator';
-import { Skeleton } from '@product-intelligence/ui/components/skeleton';
+} from '@product-scout/ui/components/card';
+import { Input } from '@product-scout/ui/components/input';
+import { Separator } from '@product-scout/ui/components/separator';
+import { Skeleton } from '@product-scout/ui/components/skeleton';
 import type {
   Browser,
   ExtensionBrowserStatus,
   ExtensionStatus,
   InstallNativeHostResult,
   UninstallNativeHostResult,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { CircleAlert, CircleCheck, Plug, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 

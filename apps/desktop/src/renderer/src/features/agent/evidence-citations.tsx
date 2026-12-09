@@ -1,11 +1,11 @@
-import { Badge } from '@product-intelligence/ui/components/badge';
+import { Badge } from '@product-scout/ui/components/badge';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
+} from '@product-scout/ui/components/card';
 
 import { useT } from '../../i18n/hooks';
 import type { AgentDataParts } from './types';

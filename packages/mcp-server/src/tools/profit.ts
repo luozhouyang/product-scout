@@ -1,4 +1,4 @@
-import { PlatformFeeRuleSchema } from '@product-intelligence/contracts';
+import { PlatformFeeRuleSchema } from '@product-scout/contracts';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';

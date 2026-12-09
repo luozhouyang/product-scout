@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import type { JsonObject, NormalizedListing } from '@product-intelligence/contracts';
-import { canonicalizeUrl } from '@product-intelligence/shared';
+import type { JsonObject, NormalizedListing } from '@product-scout/contracts';
+import { canonicalizeUrl } from '@product-scout/shared';
 
 import { parsePrice } from './price-parser.ts';
 

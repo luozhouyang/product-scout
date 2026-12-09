@@ -7,7 +7,7 @@ files:
   - out/**/*
   - package.json
   # better-sqlite3 is hoisted to the repo root (it belongs to
-  # @product-intelligence/database), so copy it explicitly into the app.
+  # @product-scout/database), so copy it explicitly into the app.
   - from: ../../node_modules/better-sqlite3
     to: node_modules/better-sqlite3
 asarUnpack:

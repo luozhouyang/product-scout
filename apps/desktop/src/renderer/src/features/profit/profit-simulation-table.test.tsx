@@ -2,7 +2,7 @@ import type {
   ProfitCalculationInput,
   ProfitCalculationResult,
   ProfitSimulationResult,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';

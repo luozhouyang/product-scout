@@ -3,7 +3,7 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 import {
   NATIVE_HOST_BROWSERS,

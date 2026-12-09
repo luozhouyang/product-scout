@@ -1,4 +1,4 @@
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Native Messaging framing (Chrome docs): a 4-byte little-endian unsigned

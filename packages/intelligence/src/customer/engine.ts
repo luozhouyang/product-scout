@@ -8,11 +8,11 @@
  * from attention/scenario evidence.
  */
 
-import type { CustomerSegment } from '@product-intelligence/contracts';
+import type { CustomerSegment } from '@product-scout/contracts';
 
 import type { ReviewTheme } from './themes.ts';
 
-export type { CustomerSegment } from '@product-intelligence/contracts';
+export type { CustomerSegment } from '@product-scout/contracts';
 
 export interface CountrySignal {
   country: string;

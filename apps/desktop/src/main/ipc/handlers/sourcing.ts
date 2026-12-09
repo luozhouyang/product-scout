@@ -5,8 +5,8 @@ import type {
   SupplierQuote,
   SupplierQuoteUpsert,
   SupplierUpsert,
-} from '@product-intelligence/contracts';
-import { AppError, newId } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, newId } from '@product-scout/shared';
 
 /**
  * `sourcing.*` IPC handlers.

@@ -1,4 +1,4 @@
-import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligence/contracts';
+import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-scout/contracts';
 
 export type RouteTarget = 'dispatcher' | 'popup' | 'overlay';
 

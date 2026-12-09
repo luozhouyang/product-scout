@@ -1,4 +1,4 @@
-export type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-intelligence/contracts';
+export type { ResearchTask, ResearchTaskStep, TaskStatus } from '@product-scout/contracts';
 
 /** Keys used to bound concurrency by the kind of resource an operation uses. */
 export type ResourceKey =

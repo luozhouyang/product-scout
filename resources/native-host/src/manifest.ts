@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 export const NATIVE_HOST_NAME = 'com.product_intelligence.host';
 export const NATIVE_HOST_DESCRIPTION = 'Product Intelligence native messaging host';

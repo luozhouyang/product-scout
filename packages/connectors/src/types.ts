@@ -1,4 +1,4 @@
-import type { ConnectorRateLimit } from '@product-intelligence/connector-sdk';
+import type { ConnectorRateLimit } from '@product-scout/connector-sdk';
 
 /** Minimal `fetch` shape so tests can inject a deterministic response. */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

@@ -8,7 +8,7 @@ import {
   type ListingDetail,
   type NormalizedListing,
   type NormalizedReview,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 

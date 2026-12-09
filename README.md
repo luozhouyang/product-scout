@@ -65,7 +65,7 @@
 | `pnpm test`                                         | 运行全部单元/集成测试                             |
 | `pnpm build`                                        | 构建全部 workspace（native-host 使用本机 target） |
 | `pnpm ready`                                        | check + boundaries + test + build                 |
-| `pnpm --filter @product-intelligence/desktop build` | 只构建桌面应用                                    |
+| `pnpm --filter @product-scout/desktop build` | 只构建桌面应用                                    |
 | `pnpm exec playwright test`                         | 运行 E2E（不可用时自动跳过）                      |
 
 ## 开发与验证
@@ -78,14 +78,14 @@ pnpm test
 pnpm build
 ```
 
-测试不访问外网。E2E 需要先构建桌面应用并安装 Electron；缺失时 `test.skip` 而不是伪造通过。Native Host 发布构建使用 `pnpm --filter @product-intelligence/native-host build:release`（多平台 target）；本机 `build` 只打包 host target，避免跨架构 base binary 在本地失败。
+测试不访问外网。E2E 需要先构建桌面应用并安装 Electron；缺失时 `test.skip` 而不是伪造通过。Native Host 发布构建使用 `pnpm --filter @product-scout/native-host build:release`（多平台 target）；本机 `build` 只打包 host target，避免跨架构 base binary 在本地失败。
 
 ## 扩展加载
 
-1. 构建扩展：`pnpm --filter @product-intelligence/extension build`。
+1. 构建扩展：`pnpm --filter @product-scout/extension build`。
 2. Chrome/Edge 打开 `chrome://extensions`，启用开发者模式。
 3. “加载已解压的扩展程序”，选择 `apps/extension/.output/chrome-mv3`。
-4. 开发模式还需构建本机 Native Host：`pnpm --filter @product-intelligence/native-host build`。
+4. 开发模式还需构建本机 Native Host：`pnpm --filter @product-scout/native-host build`。
 5. 在桌面设置 → Extension 中填写扩展 ID 并 **Save ID**，再点 **Install for Chrome**。
 
 扩展 ID 由加载目录的绝对路径决定。重新构建后请覆盖同一目录再点“重新加载”，不要换目录加载，否则 ID 会变化，需要重新保存 ID 并安装 Native Host。

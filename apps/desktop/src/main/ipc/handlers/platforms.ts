@@ -1,5 +1,5 @@
-import type { Platform } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { Platform } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /** Platform catalogue backed by the `platforms` table. */
 export interface PlatformsService {

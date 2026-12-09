@@ -9,8 +9,8 @@ import type {
   NormalizedReview,
   ProductMatch,
   SellerObservation,
-} from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { newId } from '@product-scout/shared';
 
 import { deduplicateListings, deduplicateReviews } from './deduplication/deduplicator.ts';
 import {
@@ -38,7 +38,7 @@ import { assessQuality } from './quality/quality-assessor.ts';
  *
  * The pipeline never opens files or a database itself. The desktop
  * `CollectionService` injects repository ports backed by
- * `@product-intelligence/database`, which keeps this package unit-testable and
+ * `@product-scout/database`, which keeps this package unit-testable and
  * free of Electron dependencies.
  *
  * Controller wiring (CollectionService, owned by Task 2.4):

@@ -5,7 +5,7 @@ import {
   normalizeListing,
   parsePrice,
   assessQuality,
-} from '@product-intelligence/data-engine';
+} from '@product-scout/data-engine';
 import {
   CollectionChunkRepository,
   createDatabase,
@@ -20,37 +20,37 @@ import {
   ReviewRepository,
   SellerRepository,
   type DatabaseHandle,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,
   discoverProductOpportunities,
   validateMarket,
-} from '@product-intelligence/intelligence';
+} from '@product-scout/intelligence';
 import {
   calculateBreakEvenPrice,
   calculateProfit,
   resolveFeeRule,
   simulateProfit,
-} from '@product-intelligence/profit-engine';
+} from '@product-scout/profit-engine';
 import {
   generateCsvReport,
   generateHtmlReport,
   generateMarkdownReport,
-} from '@product-intelligence/report-engine';
-import { AppError, newId } from '@product-intelligence/shared';
+} from '@product-scout/report-engine';
+import { AppError, newId } from '@product-scout/shared';
 import {
   sharedTaskScheduler,
   SqliteTaskStore,
   TaskExecutor,
   TaskScheduler,
-} from '@product-intelligence/task-engine';
+} from '@product-scout/task-engine';
 import {
   registerMarketplaceConnectors,
   registerSourcingConnectors,
   type CollectionGateway,
-} from '@product-intelligence/connectors';
-import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+} from '@product-scout/connectors';
+import { ConnectorRegistry } from '@product-scout/connector-sdk';
 
 import { EventBus } from './events/event-bus.ts';
 import {
@@ -92,14 +92,14 @@ export type {
   CollectionTransportRequest,
   CollectionTransportResult,
 } from './services/collection-service.ts';
-export type { CollectionGateway, CollectionGatewayRequest } from '@product-intelligence/connectors';
+export type { CollectionGateway, CollectionGatewayRequest } from '@product-scout/connectors';
 export type {
   ListingRecord,
   OpportunityScoreRecord,
   ReviewRecord,
   SellerRecord,
   SellerStats,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 
 /**
  * Domain functions consumed by application adapters (MCP tools, IPC handlers).
@@ -116,18 +116,18 @@ export {
   validateMarket,
   type ReviewInput,
   type ReviewTheme,
-} from '@product-intelligence/intelligence';
+} from '@product-scout/intelligence';
 export {
   calculateBreakEvenPrice,
   calculateProfit,
   resolveFeeRule,
   simulateProfit,
-} from '@product-intelligence/profit-engine';
+} from '@product-scout/profit-engine';
 export {
   generateCsvReport,
   generateHtmlReport,
   generateMarkdownReport,
-} from '@product-intelligence/report-engine';
+} from '@product-scout/report-engine';
 
 export interface CoreRepositories {
   collectionChunks: CollectionChunkRepository;

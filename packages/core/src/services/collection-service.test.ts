@@ -1,11 +1,11 @@
-import type { CollectResultPayload } from '@product-intelligence/contracts';
-import { runDataPipeline } from '@product-intelligence/data-engine';
+import type { CollectResultPayload } from '@product-scout/contracts';
+import { runDataPipeline } from '@product-scout/data-engine';
 import {
   CollectionChunkRepository,
   ListingRepository,
   type DatabaseHandle,
-} from '@product-intelligence/database';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/database';
+import { AppError } from '@product-scout/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase } from '../../../../tests/fixtures/database/seed.ts';

@@ -7,7 +7,7 @@ import { PassThrough, Writable } from 'node:stream';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { MessageEnvelope } from '@product-intelligence/contracts';
+import type { MessageEnvelope } from '@product-scout/contracts';
 
 import { writeNativeHostConfig } from './config.ts';
 import { FrameDecoder, encodeFrame } from './frames.ts';

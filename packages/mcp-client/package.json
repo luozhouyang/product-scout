@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/mcp-client",
+  "name": "@product-scout/mcp-client",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@ai-sdk/mcp": "2.0.110",
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/shared": "workspace:*",
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/shared": "workspace:*",
     "ai": "7.1.1",
     "guarded-fetch": "^0.3.0",
     "zod": "catalog:"

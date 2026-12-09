@@ -6,8 +6,8 @@ import type {
   SetExtensionIdResult,
   UninstallNativeHostInput,
   UninstallNativeHostResult,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Browser extension status and native-host lifecycle.

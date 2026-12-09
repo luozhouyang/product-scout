@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/contracts",
+  "name": "@product-scout/contracts",
   "version": "0.0.0",
   "private": true,
   "type": "module",

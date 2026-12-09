@@ -1,4 +1,4 @@
-import type { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+import type { ConnectorRegistry } from '@product-scout/connector-sdk';
 
 import type { CollectionGateway } from './collection-gateway.ts';
 import { EtsyConnector, type EtsyConnectorOptions } from './etsy/connector.ts';

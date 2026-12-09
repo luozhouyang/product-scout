@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/task-engine",
+  "name": "@product-scout/task-engine",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/database": "workspace:*",
-    "@product-intelligence/shared": "workspace:*",
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/database": "workspace:*",
+    "@product-scout/shared": "workspace:*",
     "drizzle-orm": "catalog:",
     "p-queue": "catalog:",
     "p-retry": "catalog:",

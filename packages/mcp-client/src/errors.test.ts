@@ -1,4 +1,4 @@
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 import { describe, expect, it } from 'vitest';
 
 import { classifyMcpFailure, toMcpAppError } from './errors.ts';

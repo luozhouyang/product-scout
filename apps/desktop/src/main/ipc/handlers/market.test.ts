@@ -2,8 +2,8 @@ import {
   CompetitionAnalysisSchema,
   CustomerAnalysisSchema,
   MarketOverviewSchema,
-} from '@product-intelligence/contracts';
-import type { Keyword, TrendObservation } from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
+import type { Keyword, TrendObservation } from '@product-scout/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {

@@ -10,7 +10,7 @@ import {
   createToolApprovalPolicy,
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
-} from '@product-intelligence/agent-runtime';
+} from '@product-scout/agent-runtime';
 import {
   McpConnectionManager,
   RateLimiter,
@@ -18,9 +18,9 @@ import {
   closeSharedGuardedFetch,
   createAiSdkMcpClient,
   secretKeyFor,
-} from '@product-intelligence/mcp-client';
-import { AgentRepository } from '@product-intelligence/database';
-import { createInProcessClient, type McpServices } from '@product-intelligence/mcp-server';
+} from '@product-scout/mcp-client';
+import { AgentRepository } from '@product-scout/database';
+import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';

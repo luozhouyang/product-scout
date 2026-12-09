@@ -11,8 +11,8 @@ import type {
   SetExtensionIdResult,
   UninstallNativeHostInput,
   UninstallNativeHostResult,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import { uninstallNativeHost as uninstallNativeHostManifests } from '../../../../../resources/native-host/src/install.ts';
 import { createToken } from './token-store.ts';

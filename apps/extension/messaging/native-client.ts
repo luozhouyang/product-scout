@@ -1,4 +1,4 @@
-import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligence/contracts';
+import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-scout/contracts';
 import { browser } from 'wxt/browser';
 
 export const NATIVE_HOST_NAME = 'com.product_intelligence.host';

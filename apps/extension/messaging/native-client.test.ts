@@ -1,4 +1,4 @@
-import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-intelligence/contracts';
+import { MessageEnvelopeSchema, type MessageEnvelope } from '@product-scout/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NativeClient, type NativeClientStatus, type NativePortLike } from './native-client';

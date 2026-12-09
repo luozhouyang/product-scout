@@ -1,5 +1,5 @@
-import type { ResearchReport } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
+import type { ResearchReport } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 

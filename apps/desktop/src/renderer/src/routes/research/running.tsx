@@ -1,7 +1,7 @@
-import type { ResearchTask } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Input } from '@product-intelligence/ui/components/input';
+import type { ResearchTask } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
+import { Input } from '@product-scout/ui/components/input';
 import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 

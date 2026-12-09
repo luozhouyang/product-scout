@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/core",
+  "name": "@product-scout/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,16 +12,16 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@product-intelligence/connector-sdk": "workspace:*",
-    "@product-intelligence/connectors": "workspace:*",
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/data-engine": "workspace:*",
-    "@product-intelligence/database": "workspace:*",
-    "@product-intelligence/intelligence": "workspace:*",
-    "@product-intelligence/profit-engine": "workspace:*",
-    "@product-intelligence/report-engine": "workspace:*",
-    "@product-intelligence/shared": "workspace:*",
-    "@product-intelligence/task-engine": "workspace:*"
+    "@product-scout/connector-sdk": "workspace:*",
+    "@product-scout/connectors": "workspace:*",
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/data-engine": "workspace:*",
+    "@product-scout/database": "workspace:*",
+    "@product-scout/intelligence": "workspace:*",
+    "@product-scout/profit-engine": "workspace:*",
+    "@product-scout/report-engine": "workspace:*",
+    "@product-scout/shared": "workspace:*",
+    "@product-scout/task-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

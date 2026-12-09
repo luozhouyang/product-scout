@@ -8,8 +8,8 @@ import {
   type McpServerSummary,
   type McpServerUpsert,
   type McpTransport,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Persisted MCP server metadata (architecture §17.4).

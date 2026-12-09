@@ -1,10 +1,10 @@
-import { createLanguageModel, type AiModelConfig } from '@product-intelligence/agent-runtime';
+import { createLanguageModel, type AiModelConfig } from '@product-scout/agent-runtime';
 import type {
   AiProvider,
   AiProviderKind,
   AiTestProviderResult,
-} from '@product-intelligence/contracts';
-import { AppError, REDACTED } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, REDACTED } from '@product-scout/shared';
 import type { LanguageModel } from 'ai';
 import { generateText } from 'ai';
 

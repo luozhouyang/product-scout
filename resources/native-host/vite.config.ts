@@ -9,7 +9,7 @@ export default defineConfig({
   pack: {
     format: 'cjs',
     deps: {
-      alwaysBundle: [/^@product-intelligence\//, 'zod'],
+      alwaysBundle: [/^@product-scout\//, 'zod'],
     },
   },
 });

@@ -1,4 +1,4 @@
-import type { IpcEventPayload } from '@product-intelligence/contracts';
+import type { IpcEventPayload } from '@product-scout/contracts';
 
 /**
  * Renderer-visible application events.

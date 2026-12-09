@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { MessageEnvelope } from '@product-intelligence/contracts';
+import type { MessageEnvelope } from '@product-scout/contracts';
 
 import { startNativeMessagingServer, type NativeMessagingServer } from './server.ts';
 import { FrameDecoder, encodeFrame } from './wire.ts';

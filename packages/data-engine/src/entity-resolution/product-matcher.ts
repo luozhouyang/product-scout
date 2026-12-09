@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { ProductMatch } from '@product-intelligence/contracts';
+import type { ProductMatch } from '@product-scout/contracts';
 
 /**
  * Product matching v1 (entity resolution, Spec §10).

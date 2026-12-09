@@ -7,8 +7,8 @@ import {
   HostHelloSchema,
   MessageEnvelopeSchema,
   type MessageEnvelope,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import {
   EXTENSION_TO_HOST_MAX_BYTES,

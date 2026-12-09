@@ -1,4 +1,4 @@
-import { serializeIpcError } from '@product-intelligence/contracts';
+import { serializeIpcError } from '@product-scout/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApi, type IpcRendererLike } from '../../../preload/api';

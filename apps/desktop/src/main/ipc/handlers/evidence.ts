@@ -1,5 +1,5 @@
-import type { Evidence, IpcInput, IpcOutput } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { Evidence, IpcInput, IpcOutput } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * `evidence.get` IPC handler.

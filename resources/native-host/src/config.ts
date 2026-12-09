@@ -3,8 +3,8 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 
-import { NativeHostConfigSchema, type NativeHostConfig } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import { NativeHostConfigSchema, type NativeHostConfig } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 export const PI_USER_DATA_DIR_ENV = 'PI_USER_DATA_DIR';
 export const NATIVE_HOST_CONFIG_RELATIVE_PATH = path.join('native-host', 'config.json');

@@ -1,4 +1,4 @@
-import type { MarketplaceCapabilities } from '@product-intelligence/connector-sdk';
+import type { MarketplaceCapabilities } from '@product-scout/connector-sdk';
 
 /**
  * The Etsy adapter implements search, listing detail, shop detail and review

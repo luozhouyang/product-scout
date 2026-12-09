@@ -1,7 +1,7 @@
 import { useChat } from '@ai-sdk/react';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Textarea } from '@product-intelligence/ui/components/textarea';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
+import { Textarea } from '@product-scout/ui/components/textarea';
 import type { ChatTransport } from 'ai';
 import { isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
 import { CircleAlert, Square } from 'lucide-react';

@@ -1,4 +1,4 @@
-import type { ProductCostProfile } from '@product-intelligence/contracts';
+import type { ProductCostProfile } from '@product-scout/contracts';
 
 /** Coerces a possibly missing/invalid amount to a nonnegative finite number. */
 export function perUnitMoney(value: number | undefined): number {

@@ -1,11 +1,11 @@
-import { Button } from '@product-intelligence/ui/components/button';
-import { Separator } from '@product-intelligence/ui/components/separator';
+import { Button } from '@product-scout/ui/components/button';
+import { Separator } from '@product-scout/ui/components/separator';
 import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
-} from '@product-intelligence/ui/components/sidebar';
-import { TooltipProvider } from '@product-intelligence/ui/components/tooltip';
+} from '@product-scout/ui/components/sidebar';
+import { TooltipProvider } from '@product-scout/ui/components/tooltip';
 import { Moon, Monitor, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 

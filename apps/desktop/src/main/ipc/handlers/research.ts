@@ -1,6 +1,6 @@
-import type { ResearchService } from '@product-intelligence/core';
-import type { IpcInput, IpcOutput } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { ResearchService } from '@product-scout/core';
+import type { IpcInput, IpcOutput } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import { deleteReportFile } from '../../services/report-file.ts';
 import { RESEARCH_CONTROL_CHANNELS, createResearchControlIpcHandlers } from './research-controls';

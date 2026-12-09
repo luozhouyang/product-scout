@@ -4,8 +4,8 @@ import {
   unavailable,
   type ConnectorResult,
   type ConnectorSourceType,
-} from '@product-intelligence/connector-sdk';
-import { JsonValueSchema, type JsonValue } from '@product-intelligence/contracts';
+} from '@product-scout/connector-sdk';
+import { JsonValueSchema, type JsonValue } from '@product-scout/contracts';
 
 import type { FetchLike } from './types.ts';
 

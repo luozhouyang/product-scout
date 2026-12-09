@@ -1,11 +1,11 @@
-import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+import { ConnectorRegistry } from '@product-scout/connector-sdk';
 import type {
   CollectResultPayload,
   ListingDetail,
   NormalizedListing,
   NormalizedReview,
   SellerDetail,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {

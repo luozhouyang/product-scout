@@ -7,8 +7,8 @@ import type {
   OpportunityEvidence,
   OpportunityScore,
   OpportunityScoreStatus,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 /**
  * `opportunities.list` and `opportunities.get` IPC handlers.

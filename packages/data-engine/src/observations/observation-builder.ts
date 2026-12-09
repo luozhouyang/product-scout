@@ -4,7 +4,7 @@ import type {
   ListingObservation,
   NormalizedListing,
   SellerObservation,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 /**
  * Append-only observation builders (Spec §8).

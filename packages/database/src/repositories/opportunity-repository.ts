@@ -4,7 +4,7 @@ import type {
   Opportunity,
   OpportunityDimension,
   OpportunityEvidence,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { opportunities, opportunityEvidence, opportunityScores } from '../schema/index.ts';

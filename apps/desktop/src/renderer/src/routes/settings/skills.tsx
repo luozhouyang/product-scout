@@ -1,9 +1,9 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@product-intelligence/ui/components/card';
-import { Skeleton } from '@product-intelligence/ui/components/skeleton';
-import type { Skill } from '@product-intelligence/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@product-scout/ui/components/card';
+import { Skeleton } from '@product-scout/ui/components/skeleton';
+import type { Skill } from '@product-scout/contracts';
 import { CircleAlert, RefreshCw, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 

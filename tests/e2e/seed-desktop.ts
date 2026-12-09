@@ -11,8 +11,8 @@ import {
   ProfitRepository,
   ResearchRepository,
   type DatabaseHandle,
-} from '@product-intelligence/database';
-import { calculateProfit } from '@product-intelligence/profit-engine';
+} from '@product-scout/database';
+import { calculateProfit } from '@product-scout/profit-engine';
 
 import { TEST_MIGRATIONS_FOLDER } from '../fixtures/database/seed.ts';
 

@@ -1,4 +1,4 @@
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Maps a transport/tool failure to a stable `AppError` code (spec §5.7).

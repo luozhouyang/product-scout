@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryOptions, type UseQueryResult } from '@tanstack/react-query';
-import type { IpcChannel, IpcInput, IpcOutput } from '@product-intelligence/contracts';
+import type { IpcChannel, IpcInput, IpcOutput } from '@product-scout/contracts';
 
 import { invokeIpc } from '../lib/ipc';
 

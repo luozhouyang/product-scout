@@ -1,5 +1,5 @@
-import type { CollectResultPayload } from '@product-intelligence/contracts';
-import { ConnectorRegistry } from '@product-intelligence/connector-sdk';
+import type { CollectResultPayload } from '@product-scout/contracts';
+import { ConnectorRegistry } from '@product-scout/connector-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase } from '../../../tests/fixtures/database/seed.ts';

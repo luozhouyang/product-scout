@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@product-intelligence/contracts';
+import type { AgentEvent } from '@product-scout/contracts';
 
 export interface MapStreamOptions {
   sessionId: string;

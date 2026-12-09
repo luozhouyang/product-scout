@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 export const TOKEN_BYTES = 32;
 

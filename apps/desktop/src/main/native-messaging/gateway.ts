@@ -9,8 +9,8 @@ import {
   type CollectTaskPayload,
   type CollectionEvent,
   type MessageEnvelope,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 export const DEFAULT_TASK_ACCEPT_TIMEOUT_MS = 10_000;
 

@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@product-intelligence/contracts';
+import type { AgentEvent } from '@product-scout/contracts';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@product-intelligence/ui/components/card';
-import { Progress } from '@product-intelligence/ui/components/progress';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@product-scout/ui/components/card';
+import { Progress } from '@product-scout/ui/components/progress';
+import { cn } from '@product-scout/ui/lib/utils';
 
 /** Default title shown before an adapter recognizes the page. */
 export const OVERLAY_IDLE_MESSAGE = 'Product Intelligence：等待采集任务';

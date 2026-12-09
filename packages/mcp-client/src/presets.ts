@@ -1,4 +1,4 @@
-import type { ExternalToolPolicy } from '@product-intelligence/contracts';
+import type { ExternalToolPolicy } from '@product-scout/contracts';
 
 /**
  * SellerSprite tool policy preset.

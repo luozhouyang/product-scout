@@ -2,7 +2,6 @@ packages:
   - apps/*
   - packages/*
   - tools/*
-  - resources/native-host
 
 catalogMode: prefer
 
@@ -21,6 +20,8 @@ catalog:
   xstate: ^5.33.5
   p-queue: ^10.0.0
   p-retry: ^9.0.0
+  ws: ^8.23.1
+  '@types/ws': ^8.18.2
   load-skills: ^0.3.1
 
 allowBuilds:

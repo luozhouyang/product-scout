@@ -279,34 +279,34 @@ importers:
       '@ai-sdk/react':
         specifier: 4.0.196
         version: 4.0.196(react@19.3.1)(zod@4.6.7)
-      '@product-intelligence/agent-runtime':
+      '@product-scout/agent-runtime':
         specifier: workspace:*
         version: link:../../packages/agent-runtime
-      '@product-intelligence/connectors':
+      '@product-scout/connectors':
         specifier: workspace:*
         version: link:../../packages/connectors
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@product-intelligence/core':
+      '@product-scout/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@product-intelligence/database':
+      '@product-scout/database':
         specifier: workspace:*
         version: link:../../packages/database
-      '@product-intelligence/mcp-client':
+      '@product-scout/mcp-client':
         specifier: workspace:*
         version: link:../../packages/mcp-client
-      '@product-intelligence/mcp-server':
+      '@product-scout/mcp-server':
         specifier: workspace:*
         version: link:../../packages/mcp-server
-      '@product-intelligence/report-engine':
+      '@product-scout/report-engine':
         specifier: workspace:*
         version: link:../../packages/report-engine
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@product-intelligence/ui':
+      '@product-scout/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@tanstack/react-query':
@@ -382,13 +382,13 @@ importers:
 
   apps/extension:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@product-intelligence/ui':
+      '@product-scout/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       idb:
@@ -455,13 +455,13 @@ importers:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.100
         version: 3.0.100(zod@4.6.7)
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/core':
+      '@product-scout/core':
         specifier: workspace:*
         version: link:../core
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       ai:
@@ -486,10 +486,10 @@ importers:
 
   packages/connector-sdk:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -505,13 +505,13 @@ importers:
 
   packages/connectors:
     dependencies:
-      '@product-intelligence/connector-sdk':
+      '@product-scout/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -543,34 +543,34 @@ importers:
 
   packages/core:
     dependencies:
-      '@product-intelligence/connector-sdk':
+      '@product-scout/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
-      '@product-intelligence/connectors':
+      '@product-scout/connectors':
         specifier: workspace:*
         version: link:../connectors
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/data-engine':
+      '@product-scout/data-engine':
         specifier: workspace:*
         version: link:../data-engine
-      '@product-intelligence/database':
+      '@product-scout/database':
         specifier: workspace:*
         version: link:../database
-      '@product-intelligence/intelligence':
+      '@product-scout/intelligence':
         specifier: workspace:*
         version: link:../intelligence
-      '@product-intelligence/profit-engine':
+      '@product-scout/profit-engine':
         specifier: workspace:*
         version: link:../profit-engine
-      '@product-intelligence/report-engine':
+      '@product-scout/report-engine':
         specifier: workspace:*
         version: link:../report-engine
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
-      '@product-intelligence/task-engine':
+      '@product-scout/task-engine':
         specifier: workspace:*
         version: link:../task-engine
     devDependencies:
@@ -586,10 +586,10 @@ importers:
 
   packages/data-engine:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -605,10 +605,10 @@ importers:
 
   packages/database:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       better-sqlite3:
@@ -636,10 +636,10 @@ importers:
 
   packages/intelligence:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -658,10 +658,10 @@ importers:
       '@ai-sdk/mcp':
         specifier: 2.0.110
         version: 2.0.110(zod@4.6.7)
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       ai:
@@ -692,13 +692,13 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(supports-color@7.2.0)(zod@4.6.7)
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/core':
+      '@product-scout/core':
         specifier: workspace:*
         version: link:../core
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       ai:
@@ -720,10 +720,10 @@ importers:
 
   packages/profit-engine:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -739,10 +739,10 @@ importers:
 
   packages/report-engine:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       exceljs:
@@ -773,13 +773,13 @@ importers:
 
   packages/task-engine:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@product-intelligence/database':
+      '@product-scout/database':
         specifier: workspace:*
         version: link:../database
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../shared
       drizzle-orm:
@@ -877,10 +877,10 @@ importers:
 
   resources/native-host:
     dependencies:
-      '@product-intelligence/contracts':
+      '@product-scout/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@product-intelligence/shared':
+      '@product-scout/shared':
         specifier: workspace:*
         version: link:../../packages/shared
     devDependencies:

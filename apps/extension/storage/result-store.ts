@@ -1,4 +1,4 @@
-import { newId } from '@product-intelligence/shared';
+import { newId } from '@product-scout/shared';
 import type { IDBPDatabase } from 'idb';
 
 import {

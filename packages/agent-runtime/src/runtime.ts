@@ -13,8 +13,8 @@
  * pretending the run succeeded.
  */
 
-import type { AgentEvent, AgentPlan, JsonObject } from '@product-intelligence/contracts';
-import { isAppError } from '@product-intelligence/shared';
+import type { AgentEvent, AgentPlan, JsonObject } from '@product-scout/contracts';
+import { isAppError } from '@product-scout/shared';
 
 import type { AgentRunOptions, ToolProvider } from './executor/task-executor.ts';
 import { SessionMemory, type SessionSnapshot } from './memory/session-memory.ts';

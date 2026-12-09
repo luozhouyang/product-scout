@@ -4,7 +4,7 @@ import type {
   AgentChatReconnectOutput,
   AgentChatStartInput,
   AgentStreamEvent,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import type { ChatTransport, UIMessageChunk } from 'ai';
 
 import type { AgentUIMessage } from '../features/agent/types';

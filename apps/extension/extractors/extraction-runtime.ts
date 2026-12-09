@@ -1,5 +1,5 @@
-import type { CollectAction } from '@product-intelligence/contracts';
-import { AppError, isAppError, type AppErrorCode } from '@product-intelligence/shared';
+import type { CollectAction } from '@product-scout/contracts';
+import { AppError, isAppError, type AppErrorCode } from '@product-scout/shared';
 
 import type { ExtractionResult, PageContext, PlatformAdapter } from '../adapters/base/adapter';
 import type { AdapterRegistry } from '../adapters/base/registry';

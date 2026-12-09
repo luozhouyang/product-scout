@@ -3,8 +3,8 @@ import type {
   CollectTaskPayload,
   CollectionEvent,
   MessageEnvelope,
-} from '@product-intelligence/contracts';
-import { ListingRepository, type DatabaseHandle } from '@product-intelligence/database';
+} from '@product-scout/contracts';
+import { ListingRepository, type DatabaseHandle } from '@product-scout/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ExtensionGateway } from '../../apps/desktop/src/main/native-messaging/gateway.ts';

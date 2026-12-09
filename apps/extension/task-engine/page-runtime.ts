@@ -1,4 +1,4 @@
-import { AppError, type AppErrorCode } from '@product-intelligence/shared';
+import { AppError, type AppErrorCode } from '@product-scout/shared';
 
 import type { ExtractPageInput, ExtractPageResult } from './dispatcher';
 

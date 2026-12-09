@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
-import type { StoredImage } from '@product-intelligence/contracts';
-import { storedImages, type DatabaseHandle } from '@product-intelligence/database';
-import { newId } from '@product-intelligence/shared';
+import type { StoredImage } from '@product-scout/contracts';
+import { storedImages, type DatabaseHandle } from '@product-scout/database';
+import { newId } from '@product-scout/shared';
 import { eq } from 'drizzle-orm';
 
 /**

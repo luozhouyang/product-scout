@@ -1,12 +1,12 @@
-import { Button } from '@product-intelligence/ui/components/button';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Textarea } from '@product-intelligence/ui/components/textarea';
+} from '@product-scout/ui/components/card';
+import { Textarea } from '@product-scout/ui/components/textarea';
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 

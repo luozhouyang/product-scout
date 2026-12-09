@@ -5,7 +5,7 @@ import type {
   DataSource,
   JsonObject,
   Platform,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { connectorConfigs, dataSources, platforms } from '../schema/index.ts';

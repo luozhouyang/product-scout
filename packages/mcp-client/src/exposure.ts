@@ -1,4 +1,4 @@
-import type { McpServerConfig } from '@product-intelligence/contracts';
+import type { McpServerConfig } from '@product-scout/contracts';
 
 import { classifyToolName, type ToolClassification } from './approval.ts';
 

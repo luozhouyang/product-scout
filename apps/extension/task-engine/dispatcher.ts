@@ -2,8 +2,8 @@ import type {
   CollectAction,
   CollectPlatform,
   MessageEnvelope,
-} from '@product-intelligence/contracts';
-import { AppError, newId } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, newId } from '@product-scout/shared';
 
 import type { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord, TaskStatus } from '../storage/db';

@@ -16,8 +16,8 @@ import {
   AgentPlanStepSchema,
   type AgentPlan,
   type AgentPlanStep,
-} from '@product-intelligence/contracts';
-import { AppError, nowIso } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, nowIso } from '@product-scout/shared';
 import { z } from 'zod';
 
 /** Hard cap from spec §13.2. Configuration may lower it, never raise it. */

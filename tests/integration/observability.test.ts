@@ -1,5 +1,5 @@
-import { type IpcChannel } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import { type IpcChannel } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import { describe, expect, it } from 'vitest';
 
 import { taskFailedEnvelope } from '../../apps/extension/task-engine/dispatcher.ts';

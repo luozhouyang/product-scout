@@ -2,19 +2,19 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { NormalizedReview } from '@product-intelligence/contracts';
+import type { NormalizedReview } from '@product-scout/contracts';
 import {
   runDataPipeline,
   type PipelineDeps,
   type PipelineRawInput,
   type PipelineRawReview,
-} from '@product-intelligence/data-engine';
+} from '@product-scout/data-engine';
 import {
   EvidenceRepository,
   ListingRepository,
   ObservationRepository,
   type DatabaseHandle,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

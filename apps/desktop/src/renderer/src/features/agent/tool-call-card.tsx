@@ -1,12 +1,12 @@
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardAction,
   CardContent,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
+} from '@product-scout/ui/components/card';
 import { useState } from 'react';
 
 import { useT, type TranslateFunction } from '../../i18n/hooks';

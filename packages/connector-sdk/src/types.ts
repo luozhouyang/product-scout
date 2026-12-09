@@ -7,14 +7,14 @@ import type {
   Supplier,
   SupplierQuote,
   TrendObservation,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import type { ConnectorRateLimit } from './rate-limit.ts';
 
 /**
  * Connector contracts (architecture §7.2).
  *
- * Domain entities are imported from `@product-intelligence/contracts`; only
+ * Domain entities are imported from `@product-scout/contracts`; only
  * connector-specific input/output DTOs live here.
  */
 
@@ -93,7 +93,7 @@ export interface DiscussionSearchInput {
 
 /**
  * Connector-facing keyword trend reading. Reuses the persisted
- * `KeywordObservation` fields from `@product-intelligence/contracts` and adds
+ * `KeywordObservation` fields from `@product-scout/contracts` and adds
  * the keyword/market context that the observation's `keywordId` points at.
  */
 export type KeywordTrend = Pick<
@@ -107,7 +107,7 @@ export type KeywordTrend = Pick<
 
 /**
  * Connector-facing discussion payload (e.g. Reddit). Persisted research
- * models live in `@product-intelligence/contracts`; this is the raw connector
+ * models live in `@product-scout/contracts`; this is the raw connector
  * shape before normalization.
  */
 export interface Discussion {

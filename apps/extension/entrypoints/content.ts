@@ -1,5 +1,5 @@
-import type { CollectAction } from '@product-intelligence/contracts';
-import { canonicalizeUrl } from '@product-intelligence/shared';
+import type { CollectAction } from '@product-scout/contracts';
+import { canonicalizeUrl } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';

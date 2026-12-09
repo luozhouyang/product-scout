@@ -1,12 +1,12 @@
-import type { CustomerAnalysis as CustomerAnalysisData } from '@product-intelligence/contracts';
+import type { CustomerAnalysis as CustomerAnalysisData } from '@product-scout/contracts';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
-import { Badge } from '@product-intelligence/ui/components/badge';
+} from '@product-scout/ui/components/card';
+import { Badge } from '@product-scout/ui/components/badge';
 
 import { EmptyState } from '../../components/empty-state';
 import { useT } from '../../i18n';

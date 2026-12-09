@@ -1,4 +1,4 @@
-import type { MessageEnvelope } from '@product-intelligence/contracts';
+import type { MessageEnvelope } from '@product-scout/contracts';
 
 export {
   EXTENSION_TO_HOST_MAX_BYTES,
@@ -31,6 +31,6 @@ export {
   writeNativeHostConfig,
 } from '../../../../../resources/native-host/src/config.ts';
 
-export type { NativeHostConfig } from '@product-intelligence/contracts';
+export type { NativeHostConfig } from '@product-scout/contracts';
 
 export type { MessageEnvelope };

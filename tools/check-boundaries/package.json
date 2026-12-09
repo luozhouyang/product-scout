@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/check-boundaries",
+  "name": "@product-scout/check-boundaries",
   "version": "0.0.0",
   "private": true,
   "bin": {

@@ -6,9 +6,9 @@ import type {
   DatabaseBackupInput,
   DatabaseBackupResult,
   DatabaseInfo,
-} from '@product-intelligence/contracts';
-import { backupDatabase, type DatabaseHandle } from '@product-intelligence/database';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { backupDatabase, type DatabaseHandle } from '@product-scout/database';
+import { AppError } from '@product-scout/shared';
 
 /**
  * Local SQLite diagnostics and backups (Spec §16.1/§16.3).

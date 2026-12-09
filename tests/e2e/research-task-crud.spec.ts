@@ -124,7 +124,7 @@ test('renames and deletes a seeded research task with confirmation', async () =>
   if (!existsSync(MAIN_ENTRY) || !existsSync(RENDERER_ENTRY)) {
     test.skip(
       true,
-      'Desktop build output is missing. Run `pnpm --filter @product-intelligence/desktop build` first.',
+      'Desktop build output is missing. Run `pnpm --filter @product-scout/desktop build` first.',
     );
     return;
   }

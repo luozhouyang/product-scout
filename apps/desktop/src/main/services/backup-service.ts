@@ -17,7 +17,7 @@ import {
   backupDatabase,
   createDatabase,
   type DatabaseHandle,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 
 /**
  * Backup and restore (Spec §16.3).

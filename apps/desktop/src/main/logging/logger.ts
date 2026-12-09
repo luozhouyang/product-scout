@@ -1,4 +1,4 @@
-import { REDACTED } from '@product-intelligence/shared';
+import { REDACTED } from '@product-scout/shared';
 import { join } from 'node:path';
 import pino, { type DestinationStream, type LogFn, type Logger, type LoggerOptions } from 'pino';
 

@@ -1,4 +1,4 @@
-import type { TrendObservation } from '@product-intelligence/contracts';
+import type { TrendObservation } from '@product-scout/contracts';
 import { render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';

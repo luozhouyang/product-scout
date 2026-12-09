@@ -1,20 +1,20 @@
-import type { TrendObservation } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+import type { TrendObservation } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@product-intelligence/ui/components/card';
+} from '@product-scout/ui/components/card';
 import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
-} from '@product-intelligence/ui/components/chart';
-import { cn } from '@product-intelligence/ui/lib/utils';
+} from '@product-scout/ui/components/chart';
+import { cn } from '@product-scout/ui/lib/utils';
 import { CircleAlert } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts';
 

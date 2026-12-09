@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import type { Evidence } from '@product-intelligence/contracts';
+import type { Evidence } from '@product-scout/contracts';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

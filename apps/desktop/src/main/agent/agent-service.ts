@@ -11,8 +11,8 @@ import type {
   AgentSessionUpdateInput,
   AgentToolCall,
   JsonObject,
-} from '@product-intelligence/contracts';
-import { AppError, isAppError, REDACTED, redactSecrets } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, isAppError, REDACTED, redactSecrets } from '@product-scout/shared';
 import type {
   LanguageModel,
   LanguageModelUsage,

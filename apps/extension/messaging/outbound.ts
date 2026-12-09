@@ -1,5 +1,5 @@
-import { newId } from '@product-intelligence/shared';
-import type { MessageEnvelope } from '@product-intelligence/contracts';
+import { newId } from '@product-scout/shared';
+import type { MessageEnvelope } from '@product-scout/contracts';
 
 import type { ResultRecord, TaskRecord } from '../storage/db';
 import type { NativeClient } from './native-client';

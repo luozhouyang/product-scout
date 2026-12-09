@@ -6,8 +6,8 @@ describe('checkBoundaries', () => {
   it('rejects connectors -> database', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/connectors',
-        dependencies: { '@product-intelligence/database': 'workspace:*' },
+        name: '@product-scout/connectors',
+        dependencies: { '@product-scout/database': 'workspace:*' },
       },
     ]);
 
@@ -18,8 +18,8 @@ describe('checkBoundaries', () => {
   it('accepts core -> intelligence', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/core',
-        dependencies: { '@product-intelligence/intelligence': 'workspace:*' },
+        name: '@product-scout/core',
+        dependencies: { '@product-scout/intelligence': 'workspace:*' },
       },
     ]);
 
@@ -29,8 +29,8 @@ describe('checkBoundaries', () => {
   it('accepts desktop -> report-engine for the report export service', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/desktop',
-        dependencies: { '@product-intelligence/report-engine': 'workspace:*' },
+        name: '@product-scout/desktop',
+        dependencies: { '@product-scout/report-engine': 'workspace:*' },
       },
     ]);
 
@@ -40,8 +40,8 @@ describe('checkBoundaries', () => {
   it('rejects a forbidden edge with a non-workspace specifier', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/connectors',
-        dependencies: { '@product-intelligence/intelligence': '^1.0.0' },
+        name: '@product-scout/connectors',
+        dependencies: { '@product-scout/intelligence': '^1.0.0' },
       },
     ]);
 
@@ -52,8 +52,8 @@ describe('checkBoundaries', () => {
   it('rejects a forbidden edge in devDependencies', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/connectors',
-        devDependencies: { '@product-intelligence/database': 'workspace:*' },
+        name: '@product-scout/connectors',
+        devDependencies: { '@product-scout/database': 'workspace:*' },
       },
     ]);
 
@@ -64,8 +64,8 @@ describe('checkBoundaries', () => {
   it('fails closed for an unknown package depending on a known package', () => {
     const result = checkBoundaries([
       {
-        name: '@product-intelligence/unknown',
-        dependencies: { '@product-intelligence/shared': 'workspace:*' },
+        name: '@product-scout/unknown',
+        dependencies: { '@product-scout/shared': 'workspace:*' },
       },
     ]);
 

@@ -1,5 +1,5 @@
 {
-  "name": "@product-intelligence/profit-engine",
+  "name": "@product-scout/profit-engine",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,8 +11,8 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@product-intelligence/contracts": "workspace:*",
-    "@product-intelligence/shared": "workspace:*"
+    "@product-scout/contracts": "workspace:*",
+    "@product-scout/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

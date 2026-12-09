@@ -2,7 +2,7 @@ import {
   McpServerConfigSchema,
   type McpServerConfig,
   type McpTransport,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 /** Non-secret defaults, applied when a field is absent from the file. */
 export const DEFAULT_MCP_SERVER_CONFIG = {

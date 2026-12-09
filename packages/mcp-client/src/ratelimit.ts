@@ -1,4 +1,4 @@
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 export interface RateLimiterOptions {
   requestsPerMinute: number;

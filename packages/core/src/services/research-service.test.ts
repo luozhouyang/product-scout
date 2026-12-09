@@ -1,6 +1,6 @@
-import type { ResearchRepository } from '@product-intelligence/database';
-import type { ResearchTask } from '@product-intelligence/contracts';
-import type { TaskStore } from '@product-intelligence/task-engine';
+import type { ResearchRepository } from '@product-scout/database';
+import type { ResearchTask } from '@product-scout/contracts';
+import type { TaskStore } from '@product-scout/task-engine';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CollectionService } from './collection-service.ts';

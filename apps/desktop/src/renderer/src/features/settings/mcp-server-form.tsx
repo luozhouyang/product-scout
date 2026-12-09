@@ -1,5 +1,5 @@
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Button } from '@product-intelligence/ui/components/button';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Button } from '@product-scout/ui/components/button';
 import {
   Dialog,
   DialogContent,
@@ -7,24 +7,24 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@product-intelligence/ui/components/dialog';
-import { Input } from '@product-intelligence/ui/components/input';
-import { Label } from '@product-intelligence/ui/components/label';
+} from '@product-scout/ui/components/dialog';
+import { Input } from '@product-scout/ui/components/input';
+import { Label } from '@product-scout/ui/components/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@product-intelligence/ui/components/select';
-import { Textarea } from '@product-intelligence/ui/components/textarea';
+} from '@product-scout/ui/components/select';
+import { Textarea } from '@product-scout/ui/components/textarea';
 import type {
   McpApprovalMode,
   McpImportResult,
   McpServerSummary,
   McpServerUpsert,
   McpTransport,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import { CircleAlert, CircleCheck, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 

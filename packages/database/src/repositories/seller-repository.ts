@@ -1,7 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 
-import type { JsonObject, SellerObservation } from '@product-intelligence/contracts';
-import { newId } from '@product-intelligence/shared';
+import type { JsonObject, SellerObservation } from '@product-scout/contracts';
+import { newId } from '@product-scout/shared';
 
 import type { DatabaseClient } from '../client.ts';
 import { sellers, sellerObservations } from '../schema/index.ts';

@@ -1,5 +1,5 @@
-import type { Skill } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { Skill } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 
 import type { SkillCatalog, SkillEntry } from '../../services/skill-catalog.ts';
 import type { SkillSettingsStore } from '../../services/skill-settings-store.ts';

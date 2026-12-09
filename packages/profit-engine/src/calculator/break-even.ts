@@ -1,5 +1,5 @@
-import type { PlatformFeeRule, ProductCostProfile } from '@product-intelligence/contracts';
-import { roundCurrency } from '@product-intelligence/shared';
+import type { PlatformFeeRule, ProductCostProfile } from '@product-scout/contracts';
+import { roundCurrency } from '@product-scout/shared';
 
 import { resolveEffectiveFeeModel } from '../fee-rules/fee-rule.ts';
 import { normalizeQuantity, sumPerUnitNonFeeCost } from './money.ts';

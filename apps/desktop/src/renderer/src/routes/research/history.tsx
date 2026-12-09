@@ -1,9 +1,9 @@
-import type { AgentSession, AgentSessionStatus } from '@product-intelligence/contracts';
-import { Alert, AlertDescription, AlertTitle } from '@product-intelligence/ui/components/alert';
-import { Badge } from '@product-intelligence/ui/components/badge';
-import { Button } from '@product-intelligence/ui/components/button';
-import { Input } from '@product-intelligence/ui/components/input';
-import { cn } from '@product-intelligence/ui/lib/utils';
+import type { AgentSession, AgentSessionStatus } from '@product-scout/contracts';
+import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
+import { Input } from '@product-scout/ui/components/input';
+import { cn } from '@product-scout/ui/lib/utils';
 import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 

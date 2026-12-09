@@ -4,14 +4,14 @@ import {
   createCoreContainer,
   type CollectionTransport,
   type CoreContainer,
-} from '@product-intelligence/core/container';
-import { createExtensionCollectionGateway } from '@product-intelligence/connectors';
+} from '@product-scout/core/container';
+import { createExtensionCollectionGateway } from '@product-scout/connectors';
 import type {
   CollectResultPayload,
   MessageEnvelope,
   NativeHostConfig,
-} from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import type { Logger } from 'pino';
 
 import { createAppPaths, type AppPaths } from '../app-paths';

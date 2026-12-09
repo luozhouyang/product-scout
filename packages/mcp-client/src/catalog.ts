@@ -1,5 +1,5 @@
-import type { McpServerConfig } from '@product-intelligence/contracts';
-import { AppError } from '@product-intelligence/shared';
+import type { McpServerConfig } from '@product-scout/contracts';
+import { AppError } from '@product-scout/shared';
 import { jsonSchema, tool as aiTool } from 'ai';
 import type { ToolSet } from 'ai';
 

@@ -2,7 +2,7 @@ import type {
   OpportunityDimension,
   OpportunityScore as ContractOpportunityScore,
   OpportunityScoreStatus,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 export type { OpportunityDimension, OpportunityScoreStatus };
 

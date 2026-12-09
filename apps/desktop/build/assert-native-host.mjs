@@ -19,7 +19,7 @@ const binaryPath = join(distDir, expectedBinary);
 if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
   console.error(
     `Missing native host build directory: ${distDir}\n` +
-      'Run `pnpm --filter @product-intelligence/native-host build` before packaging.',
+      'Run `pnpm --filter @product-scout/native-host build` before packaging.',
   );
   process.exit(1);
 }
@@ -27,7 +27,7 @@ if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
 if (!existsSync(binaryPath)) {
   console.error(
     `Missing native host binary for ${process.platform}/${process.arch}: ${binaryPath}\n` +
-      'Run `pnpm --filter @product-intelligence/native-host build` before packaging.',
+      'Run `pnpm --filter @product-scout/native-host build` before packaging.',
   );
   process.exit(1);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AppError } from '@product-intelligence/shared';
+import { AppError } from '@product-scout/shared';
 
 import {
   EXTENSION_TO_HOST_MAX_BYTES,

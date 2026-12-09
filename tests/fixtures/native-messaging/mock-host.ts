@@ -4,7 +4,7 @@ import { createConnection, createServer, type Server, type Socket } from 'node:n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { HostHello, HostHelloAck } from '@product-intelligence/contracts';
+import type { HostHello, HostHelloAck } from '@product-scout/contracts';
 
 /** Default token used by the mock host unless a test overrides it. */
 export const DEFAULT_MOCK_NATIVE_HOST_TOKEN = 'test-native-host-token';

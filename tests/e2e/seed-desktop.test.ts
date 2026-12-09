@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createDatabase, type DatabaseHandle } from '@product-intelligence/database';
+import { createDatabase, type DatabaseHandle } from '@product-scout/database';
 
 import { seedDesktopUserData } from './seed-desktop.ts';
 

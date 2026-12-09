@@ -5,7 +5,7 @@ import type {
   Opportunity,
   OpportunityDetail,
   OpportunityScore,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -11,8 +11,8 @@
  * abortable and bounded by a package-level timeout.
  */
 
-import type { AgentPlan } from '@product-intelligence/contracts';
-import { AppError, isAppError, nowIso } from '@product-intelligence/shared';
+import type { AgentPlan } from '@product-scout/contracts';
+import { AppError, isAppError, nowIso } from '@product-scout/shared';
 import { generateText, Output, type LanguageModel } from 'ai';
 import { z } from 'zod';
 

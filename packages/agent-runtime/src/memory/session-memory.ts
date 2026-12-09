@@ -18,8 +18,8 @@ import {
   type AgentToolCall,
   type AgentToolCallStatus,
   type JsonObject,
-} from '@product-intelligence/contracts';
-import { AppError, nowIso } from '@product-intelligence/shared';
+} from '@product-scout/contracts';
+import { AppError, nowIso } from '@product-scout/shared';
 
 type MaybePromise<T> = T | Promise<T>;
 

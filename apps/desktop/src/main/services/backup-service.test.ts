@@ -6,7 +6,7 @@ import {
   createDatabase,
   ListingRepository,
   type DatabaseHandle,
-} from '@product-intelligence/database';
+} from '@product-scout/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { BackupService, BackupServiceError } from './backup-service.ts';

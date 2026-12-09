@@ -8,8 +8,8 @@ import {
   type TrendConnector,
   type TrendHistoryInput,
   type TrendSearchInput,
-} from '@product-intelligence/connector-sdk';
-import type { JsonValue, TrendObservation } from '@product-intelligence/contracts';
+} from '@product-scout/connector-sdk';
+import type { JsonValue, TrendObservation } from '@product-scout/contracts';
 
 import {
   fetchJson,

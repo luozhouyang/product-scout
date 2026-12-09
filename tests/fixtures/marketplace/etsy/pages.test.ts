@@ -11,7 +11,7 @@ import {
   NormalizedListingSchema,
   NormalizedReviewSchema,
   SellerDetailSchema,
-} from '@product-intelligence/contracts';
+} from '@product-scout/contracts';
 
 import { EtsyAdapter } from '../../../../apps/extension/adapters/etsy/index.ts';
 
