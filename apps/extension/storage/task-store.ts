@@ -48,7 +48,9 @@ export class TaskStore {
   /** Oldest queue entry first, so recovered tasks are retried in order. */
   async nextAccepted(): Promise<TaskRecord | undefined> {
     const accepted = await this.listByStatus('accepted');
-    return accepted.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))[0];
+    return accepted
+      .filter((task) => task.kind !== 'quick')
+      .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))[0];
   }
 
   /**

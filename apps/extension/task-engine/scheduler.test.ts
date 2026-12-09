@@ -35,6 +35,28 @@ beforeEach(async () => {
 });
 
 describe('Scheduler', () => {
+  it('never claims a quick add task', async () => {
+    await store.put({
+      taskId: 'quick:1',
+      kind: 'quick',
+      status: 'accepted',
+      recordsCollected: 0,
+      updatedAt: NOW,
+    });
+
+    const started: string[] = [];
+    const scheduler = new Scheduler({
+      store,
+      alarms,
+      startTask: (task) => {
+        started.push(task.taskId);
+      },
+    });
+
+    await scheduler.kick();
+    expect(started).toEqual([]);
+  });
+
   it('runs one task at a time and starts the next after release', async () => {
     await store.put(task('first', '2026-12-07T00:00:00.000Z'));
     await store.put(task('second', '2026-12-07T00:00:01.000Z'));
