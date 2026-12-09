@@ -71,4 +71,44 @@ describe('OutboundMessenger', () => {
       errorCode: 'EXTRACTION_FAILED',
     });
   });
+
+  it('emits a collect.quick envelope with source extension and target desktop', () => {
+    const sent: MessageEnvelope[] = [];
+    const client = {
+      send: (envelope: MessageEnvelope) => {
+        sent.push(envelope);
+      },
+    } as unknown as ChannelClient;
+    const messenger = new OutboundMessenger(client, () => TIMESTAMP);
+
+    messenger.quickCollect({
+      quickId: 'quick:9f4c1a2b-3d4e-4f50-8a9b-0c1d2e3f4a5b',
+      platform: 'etsy',
+      action: 'listing_detail',
+      targetKind: 'listing',
+      url: 'https://www.etsy.com/listing/123',
+      pageUrl: 'https://www.etsy.com/listing/123',
+      records: [
+        {
+          platform: 'etsy',
+          externalId: '123',
+          title: 'Wall art',
+          url: 'https://www.etsy.com/listing/123',
+          images: [],
+        },
+      ],
+      extractedAt: TIMESTAMP,
+      warnings: [],
+      completeness: 0.9,
+    });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: 'collect.quick',
+      source: 'extension',
+      target: 'desktop',
+      correlationId: 'quick:9f4c1a2b-3d4e-4f50-8a9b-0c1d2e3f4a5b',
+    });
+    expect(MessageEnvelopeSchema.safeParse(sent[0]).success).toBe(true);
+  });
 });

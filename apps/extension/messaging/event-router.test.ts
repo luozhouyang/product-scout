@@ -34,6 +34,14 @@ describe('EventRouter', () => {
     });
   });
 
+  it('routes quick add acks to the dispatcher surface', () => {
+    const router = new EventRouter();
+    expect(router.route(envelope({ type: 'collect.quick.ack' }))).toMatchObject({
+      ok: true,
+      target: 'dispatcher',
+    });
+  });
+
   it('drops malformed envelopes with a code', () => {
     const router = new EventRouter();
 
