@@ -24,9 +24,12 @@ extraResources:
   - from: ../../packages/database/src/migrations
     to: drizzle
 mac:
-  target: [dmg]
+  # `zip` is required for Squirrel.Mac auto-update; electron-updater downloads
+  # the zip, never the dmg. Both are published, and latest-mac.yml points at the
+  # zip.
+  target: [dmg, zip]
   # The release matrix builds one architecture per job; keep the arch in the
-  # file name so the two dmgs cannot overwrite each other when the release job
+  # file name so the two builds cannot overwrite each other when the release job
   # collects artifacts.
   artifactName: ${productName}-${version}-${arch}.${ext}
   category: public.app-category.business
@@ -49,3 +52,10 @@ linux:
   # The hoisted workspace derives an invalid executable name
   # ("@product-scoutdesktop") from the package name; pin a filesystem-safe one.
   executableName: product-intelligence
+publish:
+  provider: github
+  owner: luozhouyang
+  repo: product-scout
+  # Drafts are invisible to `releases.atom`, so a half-built release cannot be
+  # picked up by the updater before every platform asset is uploaded.
+  releaseType: draft

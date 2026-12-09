@@ -113,9 +113,12 @@ jobs:
       - name: Package, sign and notarize
         run: pnpm --filter @product-scout/desktop exec electron-builder --mac ${{ matrix.electron_arch }} --publish never
 
-      - name: Notarize and staple the dmg
+      - name: Notarize and staple the notarization artifacts
         run: |
           set -euo pipefail
+          # The zip is what electron-updater downloads, so it must be notarized
+          # and stapled too, not only the dmg. Staple the dmg, re-create the zip
+          # from the stapled bundle, then staple the zip's own signature.
           dmgs="$(find apps/desktop/release -maxdepth 1 -name '*.dmg' -print)"
           if [ -z "$dmgs" ]; then
             echo "no dmg was produced" >&2
@@ -132,6 +135,21 @@ jobs:
             xcrun stapler validate "$dmg"
           done
 
+          # The bundle inside the zip was signed before zipping, so submitting
+          # the zip notarizes the same bundle; stapling it keeps the on-disk
+          # ticket with the archive the updater will expand.
+          zips="$(find apps/desktop/release -maxdepth 1 -name '*.zip' -print)"
+          printf '%s\n' "$zips" | while IFS= read -r zip; do
+            [ -n "$zip" ] || continue
+            xcrun notarytool submit "$zip" \
+              --key "$APPLE_API_KEY" \
+              --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER" \
+              --wait
+            xcrun stapler staple "$zip"
+            xcrun stapler validate "$zip"
+          done
+
       - name: Verify the app signature
         run: |
           set -euo pipefail
@@ -143,11 +161,29 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | grep -E "Identifier|TeamIdentifier|Authority" || true
 
-      - name: Upload the dmg
+      - name: Keep the channel file per architecture
+        # Both matrix jobs write `latest-mac.yml`. Renaming it per arch stops one
+        # architecture from overwriting the other's file list when the publish
+        # job merges the artifacts; the publish job then merges them into a
+        # single latest-mac.yml that lists both zips.
+        run: |
+          set -euo pipefail
+          cd apps/desktop/release
+          if [[ -f latest-mac.yml ]]; then
+            mv latest-mac.yml "latest-mac-${{ matrix.arch }}.yml"
+          fi
+
+      - name: Upload the mac artifacts
         uses: actions/upload-artifact@v7
         with:
           name: product-scout-macos-${{ matrix.arch }}
-          path: apps/desktop/release/*.dmg
+          # The zip and channel file are required for auto-update; the dmg is
+          # the manual install path.
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest-mac-*.yml
           if-no-files-found: error
           retention-days: 14
 
@@ -177,11 +213,14 @@ jobs:
       - name: Package the installer
         run: pnpm --filter @product-scout/desktop exec electron-builder --win --x64 --publish never
 
-      - name: Upload the installer
+      - name: Upload the installer and update channel
         uses: actions/upload-artifact@v7
         with:
           name: product-scout-windows-x64
-          path: apps/desktop/release/*.exe
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest.yml
           if-no-files-found: error
           retention-days: 14
 
@@ -211,11 +250,14 @@ jobs:
       - name: Package the AppImage
         run: pnpm --filter @product-scout/desktop exec electron-builder --linux AppImage --x64 --publish never
 
-      - name: Upload the AppImage
+      - name: Upload the AppImage and update channel
         uses: actions/upload-artifact@v7
         with:
           name: product-scout-linux-x64
-          path: apps/desktop/release/*.AppImage
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest-linux.yml
           if-no-files-found: error
           retention-days: 14
 
@@ -252,12 +294,31 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           mkdir -p dist
-          assets=(artifacts/*.dmg artifacts/*.exe artifacts/*.AppImage)
+          # `latest*.yml` and the blockmaps are the auto-update contract: the
+          # updater reads the channel file, verifies the sha512 in it, and may
+          # fetch a blockmap for a differential download.
+          assets=(artifacts/*.dmg artifacts/*.zip artifacts/*.exe artifacts/*.AppImage \
+            artifacts/*.blockmap artifacts/latest.yml artifacts/latest-linux.yml)
           if (( ${#assets[@]} == 0 )); then
             echo "no release assets were downloaded" >&2
             exit 1
           fi
+          for required in latest.yml latest-linux.yml; do
+            if [[ ! -f "artifacts/$required" ]]; then
+              echo "missing $required; auto-update needs a channel file per platform" >&2
+              exit 1
+            fi
+          done
           cp "${assets[@]}" dist/
+
+          # macOS: each matrix job produced its own latest-mac-<arch>.yml. Merge
+          # the file lists into one latest-mac.yml so a single channel file
+          # serves both architectures. electron-updater picks the zip by the
+          # `arm64`/`x64` token in the file name, so `path` (the primary entry)
+          # must point at a file whose name carries the running arch; the arm64
+          # entry is the primary one and x64 still resolves through `files`.
+          node scripts/merge-latest-mac.mjs artifacts dist
+
           (cd dist && sha256sum -- * > SHA256SUMS)
 
       - name: Publish the GitHub Release
