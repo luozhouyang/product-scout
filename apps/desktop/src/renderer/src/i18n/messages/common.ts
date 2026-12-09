@@ -36,6 +36,7 @@ export const zh: Record<string, string> = {
   'update.ready': '新版本 {version} 已下载，重启后生效。',
   'update.restartNow': '重启并安装',
   'update.later': '稍后',
+  'update.dismiss': '关闭更新提示',
   'sidebar.primary': '主导航',
   'sidebar.toggle': '切换侧边栏',
 
@@ -163,6 +164,7 @@ export const en: Record<string, string> = {
   'update.ready': 'Version {version} is ready. Restart to install.',
   'update.restartNow': 'Restart and install',
   'update.later': 'Later',
+  'update.dismiss': 'Dismiss update notice',
   'sidebar.primary': 'Primary',
   'sidebar.toggle': 'Toggle sidebar',
 

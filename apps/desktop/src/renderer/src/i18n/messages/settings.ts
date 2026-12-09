@@ -242,6 +242,8 @@ export const zh: Record<string, string> = {
   'about.appTitle': '桌面应用',
   'about.appDescription': '更新从 GitHub Releases 下载，安装前会校验摘要。',
   'about.currentVersion': '当前版本 {version}',
+  'about.channel': '通道 {channel}',
+  'about.checkedAt': '上次检查：{time}',
   'about.progress': '正在下载：{percent}%',
   'about.actionError': '操作失败',
   'about.updateError': '更新失败',
@@ -532,6 +534,8 @@ export const en: Record<string, string> = {
   'about.appDescription':
     'Updates are downloaded from GitHub Releases and verified before install.',
   'about.currentVersion': 'Current version {version}',
+  'about.channel': 'Channel {channel}',
+  'about.checkedAt': 'Last checked: {time}',
   'about.progress': 'Downloading: {percent}%',
   'about.actionError': 'Action failed',
   'about.updateError': 'Update failed',

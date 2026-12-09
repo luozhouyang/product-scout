@@ -60,6 +60,22 @@ describe('UpdateBanner', () => {
     expect(screen.getByText('42%')).toBeInTheDocument();
   });
 
+  it('dismisses the downloading banner for the session', async () => {
+    updateMock.mockReturnValue({
+      ...IDLE,
+      status: {
+        ...IDLE.status,
+        state: 'downloading',
+        availableVersion: '0.2.0',
+        progress: { percent: 42, transferred: 42, total: 100, bytesPerSecond: 1 },
+      },
+    });
+    renderBanner();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss update notice' }));
+    expect(screen.queryByText(/Downloading version 0.2.0/)).not.toBeInTheDocument();
+  });
+
   it('offers restart and later when downloaded', async () => {
     updateMock.mockReturnValue({
       ...IDLE,

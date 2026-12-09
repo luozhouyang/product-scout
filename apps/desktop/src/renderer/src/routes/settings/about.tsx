@@ -82,7 +82,20 @@ export function AboutSettingsPage() {
               {status?.availableVersion === undefined ? null : (
                 <Badge variant="outline">{status.availableVersion}</Badge>
               )}
+              {status?.channel === undefined ? null : (
+                <Badge variant="outline">
+                  {t('settings.about.channel', { channel: status.channel })}
+                </Badge>
+              )}
             </div>
+
+            {status?.checkedAt === undefined ? null : (
+              <p className="text-sm text-muted-foreground">
+                {t('settings.about.checkedAt', {
+                  time: new Date(status.checkedAt).toLocaleString(),
+                })}
+              </p>
+            )}
 
             {status?.progress === undefined ? null : (
               <p className="text-sm text-muted-foreground">

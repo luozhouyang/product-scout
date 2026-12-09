@@ -14,6 +14,9 @@ class FakeUpdater implements UpdaterLike {
   readonly setFeedURL = vi.fn();
   readonly checkForUpdates = vi.fn(async (): Promise<unknown> => undefined);
   readonly quitAndInstall = vi.fn();
+  readonly off = vi.fn((event: string, _listener: (...args: unknown[]) => void): void => {
+    this.listeners.delete(event);
+  });
 
   on(event: string, listener: (...args: unknown[]) => void): void {
     this.listeners.set(event, listener);
@@ -88,7 +91,9 @@ describe('update lifecycle', () => {
 
     await vi.advanceTimersByTimeAsync(15_000);
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
-    expect(service.getStatus().state).toBe('checking');
+    // No event arrived before the promise resolved, so the check falls through to
+    // up-to-date instead of stranding the UI in `checking`.
+    expect(service.getStatus()).toMatchObject({ state: 'up-to-date' });
 
     updater.emit('update-available', {
       version: '0.2.0',
@@ -125,6 +130,108 @@ describe('update lifecycle', () => {
     });
 
     await expect(service.check()).resolves.toMatchObject({ state: 'up-to-date' });
+  });
+
+  it('records checkedAt when a check resolves without any event', async () => {
+    const { service } = createService();
+
+    const status = await service.check();
+    expect(status).toMatchObject({ state: 'up-to-date', checkedAt: NOW.toISOString() });
+  });
+
+  it('does not restart a check that is still in flight', async () => {
+    const { updater, service } = createService();
+    let release: (() => void) | undefined;
+    updater.checkForUpdates.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const first = service.check();
+    expect(service.getStatus().state).toBe('checking');
+
+    await expect(service.check()).resolves.toMatchObject({ state: 'checking' });
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+
+    release?.();
+    await first;
+  });
+
+  it('does not restart a download with a manual check', async () => {
+    const { updater, service } = createService();
+    updater.emit('update-available', { version: '0.2.0' });
+
+    await expect(service.check()).resolves.toMatchObject({ state: 'downloading' });
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('ignores progress events unless a download is in progress', () => {
+    const { updater, service } = createService();
+
+    updater.emit('download-progress', {
+      percent: 50,
+      transferred: 50,
+      total: 100,
+      bytesPerSecond: 1,
+    });
+    expect(service.getStatus()).toMatchObject({ state: 'idle' });
+    expect(service.getStatus().progress).toBeUndefined();
+
+    updater.emit('update-available', { version: '0.2.0' });
+    updater.emit('update-downloaded', { version: '0.2.0' });
+    updater.emit('download-progress', {
+      percent: 10,
+      transferred: 10,
+      total: 100,
+      bytesPerSecond: 1,
+    });
+    expect(service.getStatus()).toMatchObject({ state: 'downloaded' });
+    expect(service.getStatus().progress?.percent).toBe(100);
+  });
+
+  it('ignores a duplicate update-available for the version already in flight', () => {
+    const { updater, statuses, service } = createService();
+
+    updater.emit('update-available', { version: '0.2.0' });
+    const afterFirst = statuses.length;
+    clock += 1_000;
+    updater.emit('update-available', { version: '0.2.0' });
+    expect(statuses.length).toBe(afterFirst);
+
+    updater.emit('update-downloaded', { version: '0.2.0' });
+    const afterDownloaded = statuses.length;
+    updater.emit('update-available', { version: '0.2.0' });
+    expect(statuses.length).toBe(afterDownloaded);
+    expect(service.getStatus().state).toBe('downloaded');
+  });
+
+  it('clears the previous snapshot when a new check starts', async () => {
+    const { updater, statuses, service } = createService();
+
+    updater.emit('update-available', { version: '0.2.0', releaseNotes: '<b>notes</b>' });
+    updater.emit('download-progress', {
+      percent: 42,
+      transferred: 42,
+      total: 100,
+      bytesPerSecond: 1,
+    });
+    updater.emit('error', Object.assign(new Error('offline'), { code: 'ENOTFOUND' }));
+    expect(service.getStatus()).toMatchObject({
+      state: 'error',
+      availableVersion: '0.2.0',
+      releaseNotes: 'notes',
+    });
+
+    await service.check();
+
+    const checking = statuses.find((status) => status.state === 'checking');
+    expect(checking).toBeDefined();
+    expect(checking?.error).toBeUndefined();
+    expect(checking?.progress).toBeUndefined();
+    expect(checking?.releaseNotes).toBeUndefined();
+    expect(checking?.availableVersion).toBeUndefined();
   });
 
   it('deduplicates concurrent checks', async () => {
@@ -189,6 +296,18 @@ describe('update lifecycle', () => {
     expect(service.getStatus().state).toBe('up-to-date');
   });
 
+  it.each(['ERR_UPDATER_CHANNEL_FILE_NOT_FOUND', 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND'])(
+    'treats %s as up-to-date instead of a failure',
+    (code) => {
+      const { updater, service } = createService();
+
+      updater.emit('error', Object.assign(new Error('nothing published'), { code }));
+
+      expect(service.getStatus()).toMatchObject({ state: 'up-to-date' });
+      expect(service.getStatus().error).toBeUndefined();
+    },
+  );
+
   it('does not install unless downloaded', async () => {
     const { updater, service } = createService();
     await expect(service.install()).resolves.toEqual({ ok: false });
@@ -227,5 +346,25 @@ describe('scheduling and disposal', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1_000);
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('detaches every subscribed listener on dispose', () => {
+    const { updater, service } = createService();
+    const subscribed = [...updater.listeners.keys()];
+    expect(subscribed.sort()).toEqual([
+      'download-progress',
+      'error',
+      'update-available',
+      'update-downloaded',
+      'update-not-available',
+    ]);
+
+    service.dispose();
+
+    expect(updater.off).toHaveBeenCalledTimes(subscribed.length);
+    for (const event of subscribed) {
+      expect(updater.off).toHaveBeenCalledWith(event, expect.any(Function));
+    }
+    expect(updater.listeners.size).toBe(0);
   });
 });

@@ -14,6 +14,7 @@ export interface UpdaterLike {
   allowPrerelease: boolean;
   allowDowngrade: boolean;
   on(event: string, listener: (...args: unknown[]) => void): void;
+  off?(event: string, listener: (...args: unknown[]) => void): void;
   checkForUpdates(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   setFeedURL?(url: string): void;
@@ -56,9 +57,7 @@ function errorKind(code: string): UpdateError['kind'] {
   if (/INSTALL|EACCES|EPERM|ENOSPC/u.test(code)) {
     return 'install';
   }
-  if (
-    /NETWORK|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONN|HTTP_ERROR|LATEST_VERSION_NOT_FOUND/u.test(code)
-  ) {
+  if (/NETWORK|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONN|HTTP_ERROR/u.test(code)) {
     return 'network';
   }
   return 'unknown';
@@ -154,6 +153,7 @@ export class UpdateService {
   #installStarted = false;
   #lastProgressAt: number | undefined;
   #lastProgressPercent = -1;
+  readonly #listeners: Array<[event: string, listener: (...args: unknown[]) => void]> = [];
 
   constructor(options: UpdateServiceOptions) {
     this.#options = options;
@@ -196,7 +196,9 @@ export class UpdateService {
     if (
       this.#disposed ||
       this.#status.state === 'disabled' ||
-      this.#status.state === 'downloaded'
+      this.#status.state === 'downloaded' ||
+      this.#status.state === 'checking' ||
+      this.#status.state === 'downloading'
     ) {
       return this.#status;
     }
@@ -206,15 +208,22 @@ export class UpdateService {
 
     this.#checking = true;
     this.#clearTimer();
-    this.#replace({ state: 'checking' });
+    this.#replace({
+      state: 'checking',
+      error: undefined,
+      progress: undefined,
+      releaseNotes: undefined,
+      availableVersion: undefined,
+    });
 
     try {
       // Terminal states come from the updater events (available / not available /
-      // error). A resolved promise only records that a check completed; staying in
-      // `checking` keeps the UI honest while the download event is still pending.
+      // error). electron-updater emits them before this promise resolves, so a
+      // still-`checking` state here means no event will arrive: treat it as
+      // up-to-date rather than stranding the UI in `checking`.
       await this.#options.updater.checkForUpdates();
-      if (this.#status.state === 'checking') {
-        this.#replace({ checkedAt: this.#isoNow() });
+      if (this.#state() === 'checking') {
+        this.#replace({ state: 'up-to-date', checkedAt: this.#isoNow(), installable: false });
       }
     } catch (error) {
       this.#fail(error);
@@ -270,23 +279,35 @@ export class UpdateService {
   dispose(): void {
     this.#disposed = true;
     this.#clearTimer();
+    for (const [event, listener] of this.#listeners) {
+      this.#options.updater.off?.(event, listener);
+    }
+    this.#listeners.length = 0;
+  }
+
+  #state(): UpdateStatus['state'] {
+    return this.#status.state;
   }
 
   #bindEvents(): void {
     const updater = this.#options.updater;
-    updater.on('update-available', (info) => {
+    const subscribe = (event: string, listener: (...args: unknown[]) => void): void => {
+      updater.on(event, listener);
+      this.#listeners.push([event, listener]);
+    };
+    subscribe('update-available', (info) => {
       this.#onAvailable(info);
     });
-    updater.on('download-progress', (progress) => {
+    subscribe('download-progress', (progress) => {
       this.#onProgress(progress);
     });
-    updater.on('update-downloaded', (info) => {
+    subscribe('update-downloaded', (info) => {
       this.#onDownloaded(info);
     });
-    updater.on('update-not-available', () => {
+    subscribe('update-not-available', () => {
       this.#onNotAvailable();
     });
-    updater.on('error', (error) => {
+    subscribe('error', (error) => {
       this.#fail(error);
     });
   }
@@ -301,6 +322,12 @@ export class UpdateService {
       );
       return;
     }
+    if (
+      (this.#status.state === 'downloading' || this.#status.state === 'downloaded') &&
+      this.#status.availableVersion === version
+    ) {
+      return;
+    }
     this.#replace({
       state: 'downloading',
       availableVersion: version,
@@ -313,6 +340,9 @@ export class UpdateService {
   }
 
   #onProgress(value: unknown): void {
+    if (this.#status.state !== 'downloading') {
+      return;
+    }
     const progress = progressOf(value);
     if (progress === undefined) {
       return;
@@ -361,7 +391,11 @@ export class UpdateService {
 
   #fail(error: unknown): void {
     const code = errorCodeOf(error);
-    if (code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS') {
+    if (
+      code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' ||
+      code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' ||
+      code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND'
+    ) {
       this.#replace({
         state: 'up-to-date',
         checkedAt: this.#isoNow(),

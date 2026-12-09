@@ -69,6 +69,31 @@ import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/mai
 
 const APP_NAME = 'Product Intelligence';
 
+/** Upper bound on the resource teardown that runs before the installer takes over. */
+const INSTALL_TEARDOWN_TIMEOUT_MS = 10_000;
+
+/**
+ * Rejects if `promise` has not settled within `timeoutMs`. The promise itself is
+ * never cancelled; `Promise.race` keeps its eventual rejection observed.
+ */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(Object.assign(new Error(message), { code: 'ERR_UPDATE_TEARDOWN_TIMEOUT' }));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Loopback channel port. E2E specs run in parallel and each needs its own
  * port; the Playwright config sets `PI_CHANNEL_PORT=0` so the OS assigns a
@@ -240,6 +265,19 @@ async function bootstrap(): Promise<void> {
   }
   desktopContainer = container;
 
+  // Core events are forwarded to every renderer. Named so the subscription can
+  // be re-established if the pre-install teardown fails and the app keeps running.
+  const subscribeContainerEvents = (): void => {
+    unsubscribeEvents?.();
+    unsubscribeEvents = container.events.onAny((channel, payload) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(channel, payload);
+        }
+      }
+    });
+  };
+
   const updateController = new UpdateService({
     updater: autoUpdater,
     currentVersion: app.getVersion(),
@@ -248,12 +286,29 @@ async function bootstrap(): Promise<void> {
     env: process.env,
     onStatus: (status) => sendToRenderers('update.statusChanged', status),
     // Stop owned resources before the installer runs. `shuttingDown` also tells
-    // `before-quit` not to preventDefault, so the installer can take over.
+    // `before-quit` not to preventDefault, so the installer can take over. It is
+    // set only after teardown succeeds: on failure the app must keep working,
+    // so events are re-subscribed and the error propagates to `install()`.
     beforeInstall: async () => {
+      try {
+        await withTimeout(
+          (async () => {
+            unsubscribeEvents?.();
+            unsubscribeEvents = undefined;
+            shutdownMcp();
+            await container.stop();
+          })(),
+          INSTALL_TEARDOWN_TIMEOUT_MS,
+          'Timed out stopping resources before installing the update',
+        );
+      } catch (error) {
+        // Restore event forwarding so the app stays usable and the update
+        // service can still broadcast the failure to the renderer.
+        subscribeContainerEvents();
+        throw error;
+      }
+      updateService?.dispose();
       shuttingDown = true;
-      unsubscribeEvents?.();
-      shutdownMcp();
-      await container.stop();
       appLogger?.flush();
     },
     openExternal: (url) => shell.openExternal(url),
@@ -271,13 +326,7 @@ async function bootstrap(): Promise<void> {
 
   // Forward core events to every renderer. IPC event channels are part of the
   // contracts package, so the renderer validates the same shapes.
-  unsubscribeEvents = container.events.onAny((channel, payload) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send(channel, payload);
-      }
-    }
-  });
+  subscribeContainerEvents();
 
   // AI provider metadata and encrypted API keys live beside the database under
   // the app's user-data directory. Provider settings are non-secret JSON; keys

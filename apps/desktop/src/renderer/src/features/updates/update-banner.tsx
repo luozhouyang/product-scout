@@ -1,6 +1,6 @@
 import { Button } from '@product-scout/ui/components/button';
 import { Progress } from '@product-scout/ui/components/progress';
-import { Download } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { useT } from '../../i18n';
@@ -14,6 +14,14 @@ export function UpdateBanner() {
   if (status === undefined) {
     return null;
   }
+
+  if (status.availableVersion !== undefined && dismissedVersion === status.availableVersion) {
+    return null;
+  }
+
+  const dismiss = (): void => {
+    setDismissedVersion(status.availableVersion);
+  };
 
   if (status.state === 'downloading') {
     const percent = Math.round(status.progress?.percent ?? 0);
@@ -30,15 +38,20 @@ export function UpdateBanner() {
             aria-label={t('common.update.progressLabel')}
           />
           <span className="tabular-nums text-muted-foreground">{percent}%</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={dismiss}
+            aria-label={t('common.update.dismiss')}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
         </div>
       </div>
     );
   }
 
   if (status.state !== 'downloaded') {
-    return null;
-  }
-  if (status.availableVersion !== undefined && dismissedVersion === status.availableVersion) {
     return null;
   }
 

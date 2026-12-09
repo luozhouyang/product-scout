@@ -70,6 +70,22 @@ describe('AboutSettingsPage', () => {
     expect(screen.getByText('Up to date')).toBeInTheDocument();
   });
 
+  it('shows the update channel and last checked time', () => {
+    mockUpdate();
+    renderPage();
+
+    expect(screen.getByText('Channel stable')).toBeInTheDocument();
+    expect(screen.getByText(/Last checked:/)).toBeInTheDocument();
+  });
+
+  it('hides the last checked line when checkedAt is absent', () => {
+    mockUpdate({ status: { ...STATUS, checkedAt: undefined } });
+    renderPage();
+
+    expect(screen.getByText('Channel stable')).toBeInTheDocument();
+    expect(screen.queryByText(/Last checked:/)).not.toBeInTheDocument();
+  });
+
   it('installs a downloaded update', async () => {
     const install = vi.fn();
     mockUpdate({
