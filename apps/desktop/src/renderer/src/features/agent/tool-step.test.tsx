@@ -1,0 +1,92 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { I18nProvider } from '../../i18n';
+import { ToolStep, humanizeToolName, toolArgSummary, toolCategory } from './tool-step';
+import type { AgentToolPart } from './transcript-items';
+
+function renderEn(ui: ReactElement) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
+function donePart(overrides: Record<string, unknown> = {}): AgentToolPart {
+  return {
+    type: 'tool-search_listings',
+    toolCallId: 'call-1',
+    state: 'output-available',
+    input: { query: 'ceramic mug' },
+    output: { count: 2 },
+    ...overrides,
+  } as unknown as AgentToolPart;
+}
+
+describe('ToolStep', () => {
+  it('shows one line and hides the payload until expanded', async () => {
+    const user = userEvent.setup();
+    renderEn(<ToolStep part={donePart()} />);
+
+    expect(screen.getByText('search listings')).toBeInTheDocument();
+    expect(screen.getByText('· ceramic mug')).toBeInTheDocument();
+    expect(screen.queryByText(/"count": 2/)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /search listings/ }));
+
+    expect(screen.getByText(/"count": 2/)).toBeVisible();
+  });
+
+  it('renders an error line with the error in the detail', async () => {
+    const user = userEvent.setup();
+    renderEn(
+      <ToolStep
+        part={donePart({
+          state: 'output-error',
+          output: undefined,
+          errorText: 'rate limited',
+        })}
+      />,
+    );
+
+    expect(screen.getByText('Error')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /search listings/ }));
+    expect(screen.getByText('rate limited')).toBeVisible();
+  });
+
+  it('keeps approval outside the disclosure', async () => {
+    const onRespond = vi.fn();
+    renderEn(
+      <ToolStep
+        part={donePart({
+          state: 'approval-requested',
+          output: undefined,
+          approval: { id: 'a1' },
+        })}
+        onApprovalResponse={onRespond}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+  });
+});
+
+describe('tool helpers', () => {
+  it('humanizes namespaced tool names', () => {
+    expect(humanizeToolName('mcp__sellersprite__product_research')).toBe('product research');
+    expect(humanizeToolName('search_listings')).toBe('search listings');
+  });
+
+  it('picks the first useful argument', () => {
+    expect(toolArgSummary({ query: 'mug', url: 'https://x' })).toBe('mug');
+    expect(toolArgSummary({ listingId: 42 })).toBe('42');
+    expect(toolArgSummary(null)).toBeUndefined();
+  });
+
+  it('classifies tools for the icon only', () => {
+    expect(toolCategory('mcp__x__y')).toBe('mcp');
+    expect(toolCategory('search_listings')).toBe('search');
+    expect(toolCategory('http_fetch')).toBe('web');
+    expect(toolCategory('read_file')).toBe('file');
+    expect(toolCategory('unknown')).toBe('tool');
+  });
+});
