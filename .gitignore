@@ -43,9 +43,7 @@ playwright-report
 apps/extension/product-scout/
 
 # Local design and implementation docs
-docs/
-!apps/docs/
-!apps/docs/**
+/docs/
 
 # Local worktrees and SDD scratch
 .worktrees/

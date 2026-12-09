@@ -28,7 +28,7 @@ const { sidebar: sidebarOn, tableOfContents: tocOn } = await getRouteFlags(entry
 const sidebar = sidebarOn
   ? await getSidebar(currentSlug, {
       collection: entry.collection,
-      transform: ({ tree }) => selectLocaleSidebar(tree, true),
+      transform: ({ tree }) => selectLocaleSidebar(tree, true, currentSlug),
     })
   : false;
 const prevNext = await getPrevNext(currentSlug, {

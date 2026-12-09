@@ -20,8 +20,10 @@ interface Props extends HTMLAttributes<"details"> {
   collapsed?: boolean;
   badge?: SidebarBadge;
   /** Landing-page URL when the group has an `index.mdx`. Renders as the
-   *  group's first child row, labelled "Overview". */
+   *  group's first child row, labelled `indexLabel`. */
   indexHref?: string;
+  /** Label for the landing-page row; defaults to "Overview". */
+  indexLabel?: string;
   /** True when the landing page is the current route. */
   indexIsCurrent?: boolean;
   /** True when `indexHref` is an off-site URL — render with target="_blank" rel="noopener". */
@@ -36,6 +38,7 @@ const {
   collapsed,
   badge,
   indexHref,
+  indexLabel = "Overview",
   indexIsCurrent,
   indexIsExternal,
   icon,
@@ -69,7 +72,7 @@ const isOpen = Boolean(hasActive || collapsed === false || collapsed === undefin
     {indexHref && (
       <li>
         <SidebarLink
-          label="Overview"
+          label={indexLabel}
           href={indexHref}
           isCurrent={indexIsCurrent}
           target={indexIsExternal ? "_blank" : undefined}
@@ -87,6 +90,7 @@ const isOpen = Boolean(hasActive || collapsed === false || collapsed === undefin
             badge={item.badge}
             icon={item.icon}
             indexHref={item.indexHref}
+            indexLabel={item._indexLabel}
             indexIsCurrent={item.indexIsCurrent}
             indexIsExternal={item.indexIsExternal}
           />

@@ -23,7 +23,7 @@ the Visual Studio build tools.
 pnpm install
 ```
 
-The workspace uses `node-linker=hoisted` in `pnpm-workspace.yaml`. Electron
+The workspace uses `nodeLinker: hoisted` in `pnpm-workspace.yaml`. Electron
 loads `better-sqlite3` from a real path inside `node_modules`, and packaging
 expects that layout; the default isolated linker breaks both. Do not switch the
 linker to "fix" a duplicate dependency — resolve the version instead.
