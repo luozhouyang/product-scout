@@ -113,12 +113,14 @@ jobs:
       - name: Package, sign and notarize
         run: pnpm --filter @product-scout/desktop exec electron-builder --mac ${{ matrix.electron_arch }} --publish never
 
-      - name: Notarize and staple the notarization artifacts
+      - name: Notarize and staple the dmg
         run: |
           set -euo pipefail
-          # The zip is what electron-updater downloads, so it must be notarized
-          # and stapled too, not only the dmg. Staple the dmg, re-create the zip
-          # from the stapled bundle, then staple the zip's own signature.
+          # Notarizing the dmg also notarizes the app bundle inside it, and the
+          # zip contains the same signed build, so the zip's bytes share that
+          # notarization record. `stapler` cannot staple a zip, so the zip is
+          # not stapled here; Squirrel.Mac validates the Developer ID signature,
+          # not the stapled ticket.
           dmgs="$(find apps/desktop/release -maxdepth 1 -name '*.dmg' -print)"
           if [ -z "$dmgs" ]; then
             echo "no dmg was produced" >&2
@@ -133,21 +135,6 @@ jobs:
               --wait
             xcrun stapler staple "$dmg"
             xcrun stapler validate "$dmg"
-          done
-
-          # The bundle inside the zip was signed before zipping, so submitting
-          # the zip notarizes the same bundle; stapling it keeps the on-disk
-          # ticket with the archive the updater will expand.
-          zips="$(find apps/desktop/release -maxdepth 1 -name '*.zip' -print)"
-          printf '%s\n' "$zips" | while IFS= read -r zip; do
-            [ -n "$zip" ] || continue
-            xcrun notarytool submit "$zip" \
-              --key "$APPLE_API_KEY" \
-              --key-id "$APPLE_API_KEY_ID" \
-              --issuer "$APPLE_API_ISSUER" \
-              --wait
-            xcrun stapler staple "$zip"
-            xcrun stapler validate "$zip"
           done
 
       - name: Verify the app signature
@@ -271,6 +258,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # The merge script reads the channel files with js-yaml, which is a
+      # workspace dependency; without an install the publish job has no
+      # node_modules and the merge step fails.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Verify the tag matches the desktop version
         run: |
