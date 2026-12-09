@@ -25,6 +25,10 @@ extraResources:
     to: drizzle
 mac:
   target: [dmg]
+  # The release matrix builds one architecture per job; keep the arch in the
+  # file name so the two dmgs cannot overwrite each other when the release job
+  # collects artifacts.
+  artifactName: ${productName}-${version}-${arch}.${ext}
   category: public.app-category.business
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
@@ -42,3 +46,6 @@ win:
   target: [nsis]
 linux:
   target: [AppImage]
+  # The hoisted workspace derives an invalid executable name
+  # ("@product-scoutdesktop") from the package name; pin a filesystem-safe one.
+  executableName: product-intelligence
