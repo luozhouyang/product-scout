@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 import { LinkButton } from "./ui/link-button";
 import { ThemeToggle } from "./ui/theme-toggle";
 import SearchTrigger from "./ui/search/SearchTrigger.astro";
+import LanguageSwitcher from "./LanguageSwitcher.astro";
 import { ShortcutsToggle } from "./ui/shortcuts";
 import { config } from "virtual:nimbus/config";
 import { getCollectionUrl, getSidebarSections, stripBase, withBase } from "@cloudflare/nimbus-docs/runtime";
@@ -24,10 +25,9 @@ interface Props {
   sections?: SidebarSection[];
 }
 
-// `entryId` is part of Props as a forward-compat hook (the version-switcher
-// recipe reads it) but the base Header doesn't use it — leave it off the
-// destructure to avoid an unused-var warning.
-const { collection, showSidebar = true, sections: sectionsProp } = Astro.props;
+// `entryId` maps the current page onto its counterpart in the other
+// language collection (see LanguageSwitcher).
+const { collection, entryId, showSidebar = true, sections: sectionsProp } = Astro.props;
 
 // Normalize trailing slash so isActive matches sidebar hrefs.
 const currentSlug = stripBase(Astro.url.pathname, import.meta.env.BASE_URL).replace(/\/$/, "") || "/";
@@ -94,6 +94,7 @@ const resolveSectionHref = (href: string): string =>
 
     <div class="flex items-center gap-2 shrink-0">
       <slot name="actions" />
+      <LanguageSwitcher collection={collection} entryId={entryId} />
       {config.search !== false && <SearchTrigger />}
       {/* Without search, the reader's single-key switch lives here. */}
       {config.search === false && <ShortcutsToggle compact />}

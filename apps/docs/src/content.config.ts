@@ -14,5 +14,14 @@ export const collections = {
       },
     }),
   ),
+  // English counterpart of `docs`. Same schema, same entry ids; the
+  // `src/pages/en/[...slug].astro` route serves it at `/en`.
+  "docs-en": defineCollection(
+    docsCollection({
+      schemaFields: {
+        audience: z.literal("human").optional(),
+      },
+    }),
+  ),
   partials: defineCollection(partialsCollection()),
 };
