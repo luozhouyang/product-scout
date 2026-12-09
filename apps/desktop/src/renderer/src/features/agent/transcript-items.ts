@@ -19,16 +19,16 @@ export type TranscriptItem =
  * Parts that render on their own and therefore end the current thinking group.
  * `step-start` is deliberately absent: the AI SDK inserts one per step, so
  * treating it as a boundary would fragment a multi-step run.
+ *
+ * This is the single source of truth: the transcript builder flushes on these
+ * parts and `PartView` refuses to render anything else.
  */
-const RENDERABLE_PART_TYPES: ReadonlySet<string> = new Set([
-  'text',
-  'data-plan',
-  'data-evidence',
-  'source-url',
-]);
+export const RENDERABLE_PART_TYPES = ['text', 'data-plan', 'data-evidence', 'source-url'] as const;
 
-function isRenderablePart(part: AgentMessagePart): boolean {
-  return RENDERABLE_PART_TYPES.has(part.type);
+const RENDERABLE_PART_TYPE_SET: ReadonlySet<string> = new Set(RENDERABLE_PART_TYPES);
+
+export function isRenderablePart(part: AgentMessagePart): boolean {
+  return RENDERABLE_PART_TYPE_SET.has(part.type);
 }
 
 /**

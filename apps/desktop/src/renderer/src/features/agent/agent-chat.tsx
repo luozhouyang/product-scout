@@ -20,7 +20,16 @@ import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-approval'
 import type { AgentUIMessage } from './types';
 import { useStickToBottom } from './use-stick-to-bottom';
 
-function statusHint(status: string, approvalPending: boolean, t: TranslateFunction): string {
+function statusHint(
+  status: string,
+  approvalPending: boolean,
+  noProvider: boolean,
+  t: TranslateFunction,
+): string {
+  if (noProvider) {
+    return t('agent.chat.status.noProvider');
+  }
+
   if (approvalPending) {
     return t('agent.chat.status.approvalPending');
   }
@@ -50,10 +59,12 @@ function AgentMessage({
   message,
   onApprovalResponse,
   stopped,
+  streaming,
 }: {
   message: AgentUIMessage;
   onApprovalResponse: ToolApprovalHandler;
   stopped: boolean;
+  streaming: boolean;
 }) {
   const t = useT();
 
@@ -62,7 +73,11 @@ function AgentMessage({
       <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {roleLabel(message.role, t)}
       </p>
-      <MessageParts message={message} onApprovalResponse={onApprovalResponse} />
+      <MessageParts
+        message={message}
+        onApprovalResponse={onApprovalResponse}
+        streaming={streaming}
+      />
       {stopped ? (
         <p role="status" className="text-xs text-muted-foreground">
           {t('agent.chat.stopped')}
@@ -268,6 +283,20 @@ export function AgentChat({
     });
 
   const busy = status === 'submitted' || status === 'streaming';
+  // Only the last assistant message can still be receiving chunks; every other
+  // message is settled history. `submitted` means the first chunk has not
+  // arrived, so nothing is streaming yet. The same id marks the message Stop
+  // interrupted.
+  const lastAssistantId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.role === 'assistant') {
+        return message.id;
+      }
+    }
+    return undefined;
+  }, [messages]);
+  const streamingMessageId = status === 'streaming' ? lastAssistantId : undefined;
   // While a tool call waits for the user, the agent cannot accept another
   // message: the composer is disabled until the approval is answered.
   const approvalPending = messages.some((message) =>
@@ -333,6 +362,7 @@ export function AgentChat({
               message={message}
               onApprovalResponse={handleApprovalResponse}
               stopped={stoppedMessageId === message.id}
+              streaming={message.id === streamingMessageId}
             />
           ))
         )}
@@ -375,7 +405,7 @@ export function AgentChat({
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-xs text-muted-foreground">
-            {statusHint(status, approvalPending, t)}
+            {statusHint(status, approvalPending, noProvider, t)}
           </p>
           <div className="flex items-center gap-2">
             {providers === undefined ? null : (
@@ -395,13 +425,13 @@ export function AgentChat({
                 }}
               />
             )}
-            {busy ? (
+            {busy && !approvalPending ? (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setStoppedMessageId(messages.at(-1)?.id);
+                  setStoppedMessageId(lastAssistantId);
                   void chat.stop();
                 }}
               >

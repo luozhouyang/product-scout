@@ -124,6 +124,41 @@ function openTransport() {
   return { transport, sendMessages, signals };
 }
 
+/**
+ * A transport that pauses on a tool approval: it streams the tool call and the
+ * approval request, then keeps the stream open exactly as a waiting run does.
+ */
+function approvalWaitTransport() {
+  const sendMessages = vi.fn(
+    async (
+      _options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0],
+    ): Promise<ReadableStream<UIMessageChunk>> =>
+      new ReadableStream<UIMessageChunk>({
+        start: (controller) => {
+          controller.enqueue({ type: 'start', messageId: 'approval-wait-assistant' });
+          controller.enqueue({
+            type: 'tool-input-available',
+            toolCallId: 'call-live',
+            toolName: 'open_listing',
+            input: { listingId: '123' },
+          });
+          controller.enqueue({
+            type: 'tool-approval-request',
+            approvalId: 'approval-live',
+            toolCallId: 'call-live',
+            reason: 'Opens an external page',
+          });
+          // Never closes: the run is waiting on the user's decision.
+        },
+      }),
+  );
+  const transport: ChatTransport<AgentUIMessage> = {
+    sendMessages,
+    reconnectToStream: async () => null,
+  };
+  return { transport, sendMessages };
+}
+
 describe('MessageParts', () => {
   it('renders text, a grouped tool call and plan data', async () => {
     const user = userEvent.setup();
@@ -871,6 +906,59 @@ describe('AgentChat', () => {
     ).toBeInTheDocument();
   });
 
+  it('hides Stop while a live run waits for approval', async () => {
+    const user = userEvent.setup();
+    const { transport } = approvalWaitTransport();
+
+    renderEn(<AgentChat sessionId="session-approval-live" transport={transport} resume={false} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    // The run streams the approval request and then waits; the stream stays
+    // open, so the chat is still busy while the answer is missing.
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Approve or deny the tool call above to continue.'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not keep a settled message researching after an interrupted run', () => {
+    const initialMessages: AgentUIMessage[] = [
+      {
+        id: 'interrupted-user',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Research mugs.' }],
+      },
+      {
+        id: 'interrupted-assistant',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'reasoning',
+            id: 'r-interrupted',
+            text: 'Checking demand.',
+            state: 'streaming',
+          },
+        ],
+      },
+    ];
+
+    renderEn(
+      <AgentChat
+        sessionId="session-interrupted"
+        initialMessages={initialMessages}
+        transport={emptyTransport()}
+        resume={false}
+      />,
+    );
+
+    // Nothing is streaming, so a part persisted mid-run must settle the group.
+    expect(screen.getByRole('button', { name: /Researched · 1 steps/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Researching/)).toBeNull();
+  });
+
   it('keeps the composer usable when an approval part is malformed', async () => {
     const user = userEvent.setup();
 
@@ -911,6 +999,7 @@ describe('AgentChat', () => {
 
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByText('No AI provider configured. Add one in settings.')).toBeInTheDocument();
   });
 
   it('sends the initial prompt again when the session changes', async () => {

@@ -133,4 +133,24 @@ describe('ApprovalCard', () => {
     const { container } = renderEn(<ApprovalCard part={part} onApprovalResponse={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('truncates an input above 8 KB behind Show all', async () => {
+    const user = userEvent.setup();
+    const blob = 'x'.repeat(9_000);
+    const part = {
+      ...pendingPart(),
+      input: { listingId: '123', blob },
+    } as unknown as AgentToolPart;
+
+    renderEn(<ApprovalCard part={part} onApprovalResponse={vi.fn()} />);
+
+    expect(screen.queryByText(new RegExp(blob))).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+
+    expect(screen.getByText(new RegExp(blob))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+  });
 });

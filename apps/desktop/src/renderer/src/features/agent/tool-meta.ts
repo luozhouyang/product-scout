@@ -9,6 +9,9 @@ export const TOOL_ARG_KEYS = ['query', 'url', 'path', 'keyword', 'asin', 'listin
 
 const MAX_ARG_LENGTH = 40;
 
+/** Raw JSON payloads longer than this are previewed and can be expanded. */
+export const MAX_PAYLOAD_LENGTH = 8_000;
+
 export type ToolCategory = 'search' | 'web' | 'database' | 'file' | 'mcp' | 'tool';
 
 export function humanizeToolName(name: string): string {
@@ -53,6 +56,20 @@ export function toolArgFields(input: unknown): Array<readonly [string, string]> 
     }
   }
   return fields;
+}
+
+/**
+ * Pretty-printed JSON for a tool payload, plus whether it exceeds
+ * `MAX_PAYLOAD_LENGTH`. Callers slice to that length when collapsed.
+ */
+export function previewJson(value: unknown): { text: string; truncated: boolean } {
+  let text: string;
+  try {
+    text = JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    text = String(value);
+  }
+  return { text, truncated: text.length > MAX_PAYLOAD_LENGTH };
 }
 
 export function toolCategory(name: string): ToolCategory {

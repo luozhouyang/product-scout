@@ -4,7 +4,8 @@ import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../i18n';
-import { ToolStep, humanizeToolName, toolArgSummary, toolCategory } from './tool-step';
+import { humanizeToolName, toolArgSummary, toolCategory } from './tool-meta';
+import { ToolStep } from './tool-step';
 import type { AgentToolPart } from './transcript-items';
 
 function renderEn(ui: ReactElement) {
@@ -81,7 +82,7 @@ describe('ToolStep', () => {
     expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
   });
 
-  it('renders the denied state without an error tint', () => {
+  it('renders the denied state as neutral (pending status, not error)', () => {
     const { container } = renderEn(
       <ToolStep
         part={donePart({

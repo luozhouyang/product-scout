@@ -1,11 +1,18 @@
 import { Button } from '@product-scout/ui/components/button';
 import { Textarea } from '@product-scout/ui/components/textarea';
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { useT } from '../../i18n/hooks';
 import type { AgentToolPart } from './transcript-items';
 import type { ToolApprovalHandler } from './tool-approval';
-import { humanizeToolName, toolArgFields, toolArgSummary } from './tool-meta';
+import {
+  MAX_PAYLOAD_LENGTH,
+  humanizeToolName,
+  previewJson,
+  toolArgFields,
+  toolArgSummary,
+} from './tool-meta';
 
 /**
  * The persisted approval envelope, read defensively: a malformed part may omit
@@ -26,14 +33,6 @@ function toolNameOf(part: AgentToolPart): string {
   return part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length);
 }
 
-function formatJson(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
 /**
  * Inline approval for one tool call. It renders below the tool's trace line,
  * outside the collapsible detail, so a collapsed group can never hide a
@@ -50,6 +49,7 @@ export function ApprovalCard({
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState('');
   const [responding, setResponding] = useState(false);
+  const [showFullInput, setShowFullInput] = useState(false);
 
   if (part.state === 'approval-requested') {
     const approval = approvalOf(part);
@@ -62,6 +62,7 @@ export function ApprovalCard({
     const input = 'input' in part ? part.input : undefined;
     const summary = toolArgSummary(input);
     const fields = toolArgFields(input);
+    const inputPreview = previewJson(input);
     const requestReason =
       typeof approval.requestReason === 'string' ? approval.requestReason : undefined;
 
@@ -123,8 +124,26 @@ export function ApprovalCard({
               {t('agent.tool.input')}
             </summary>
             <pre className="mt-1 max-h-60 overflow-auto rounded-md bg-muted/50 p-2 font-mono whitespace-pre-wrap break-words">
-              {formatJson(input)}
+              {inputPreview.truncated && !showFullInput
+                ? `${inputPreview.text.slice(0, MAX_PAYLOAD_LENGTH)}…`
+                : inputPreview.text}
             </pre>
+            {inputPreview.truncated ? (
+              <button
+                type="button"
+                className="mt-1 inline-flex w-fit items-center gap-1 underline underline-offset-4"
+                onClick={() => {
+                  setShowFullInput(!showFullInput);
+                }}
+              >
+                {showFullInput ? (
+                  <ChevronUpIcon aria-hidden="true" className="size-3" />
+                ) : (
+                  <ChevronDownIcon aria-hidden="true" className="size-3" />
+                )}
+                {showFullInput ? t('agent.tool.showLess') : t('agent.tool.showAll')}
+              </button>
+            ) : null}
           </details>
         )}
 

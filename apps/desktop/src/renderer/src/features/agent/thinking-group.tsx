@@ -27,7 +27,13 @@ function isPendingApproval(part: ThinkingPart): boolean {
   return part.type !== 'reasoning' && part.state === 'approval-requested';
 }
 
-function isRunning(part: ThinkingPart): boolean {
+function isRunning(part: ThinkingPart, streaming: boolean): boolean {
+  // A settled message cannot still be running anything: a part persisted while
+  // a run was interrupted keeps its `streaming`/`input-available` state, which
+  // would otherwise pin the group to "Researching" forever.
+  if (!streaming) {
+    return false;
+  }
   if (part.type === 'reasoning') {
     return part.state === 'streaming';
   }
@@ -69,18 +75,24 @@ function ReasoningStep({ part }: { part: Extract<ThinkingPart, { type: 'reasonin
  * Consecutive reasoning and tool parts as one collapsible "thinking" section.
  * It opens while work is in flight and collapses once the turn settles; a
  * manual toggle wins until the next approval arrives, which forces it open.
+ *
+ * `streaming` (default true) marks the owning message as still receiving
+ * chunks; pass `false` for settled history so an interrupted part cannot keep
+ * the group running.
  */
 export function ThinkingGroup({
   parts,
+  streaming = true,
   onApprovalResponse,
 }: {
   parts: ThinkingPart[];
+  streaming?: boolean;
   onApprovalResponse?: ToolApprovalHandler | undefined;
 }) {
   const t = useT();
   const [override, setOverride] = useState<boolean | undefined>(undefined);
 
-  const running = parts.some(isRunning);
+  const running = parts.some((part) => isRunning(part, streaming));
   const failed = parts.filter(isFailed).length;
   const approvalPending = parts.some(isPendingApproval);
   const open = approvalPending ? true : (override ?? running);

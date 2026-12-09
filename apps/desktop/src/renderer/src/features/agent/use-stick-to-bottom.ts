@@ -29,6 +29,18 @@ export function useStickToBottom(dependency: unknown) {
     };
   }, []);
 
+  // Start a mount pinned to the latest turn, so a restored conversation
+  // (history applied before mount) opens at its end instead of its beginning.
+  // This does not touch `stick`, so a user who scrolls up afterwards still
+  // unpins the view exactly as before.
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) {
+      return;
+    }
+    element.scrollTop = element.scrollHeight;
+  }, []);
+
   useEffect(() => {
     const element = ref.current;
     if (element !== null && stick.current) {

@@ -59,6 +59,36 @@ describe('ThinkingGroup', () => {
     expect(screen.getAllByText('considering options')[0]).toBeVisible();
   });
 
+  it('reports an in-flight message as researching and opens it', () => {
+    const streaming = {
+      type: 'reasoning',
+      id: 'r1',
+      text: 'considering options',
+      state: 'streaming',
+    } as ThinkingPart;
+
+    renderEn(<ThinkingGroup parts={[streaming]} streaming />);
+
+    expect(screen.getByText('Researching · 1 steps')).toBeInTheDocument();
+    expect(screen.getAllByText('considering options')[0]).toBeVisible();
+  });
+
+  it('reports a settled message as researched even when a part still claims streaming', () => {
+    const interrupted = {
+      type: 'reasoning',
+      id: 'r1',
+      text: 'considering options',
+      state: 'streaming',
+    } as ThinkingPart;
+
+    renderEn(<ThinkingGroup parts={[interrupted]} streaming={false} />);
+
+    // A run interrupted mid-reasoning must not pin the group to "Researching".
+    expect(screen.getByText('Researched · 1 steps')).toBeInTheDocument();
+    expect(screen.queryByText(/Researching/)).toBeNull();
+    expect(screen.queryByText('considering options')).toBeNull();
+  });
+
   it('reports failures in the summary', () => {
     renderEn(<ThinkingGroup parts={[reasoning('r1'), tool('c1', 'output-error')]} />);
 

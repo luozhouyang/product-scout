@@ -27,13 +27,13 @@ import {
 } from '@product-scout/ui/components/trace';
 import type { AgentToolPart } from './transcript-items';
 import type { ToolApprovalHandler } from './tool-approval';
-import { humanizeToolName, toolArgSummary, toolCategory } from './tool-meta';
-
-// Re-exported so existing callers/tests keep importing from this module.
-export { humanizeToolName, toolArgSummary, toolCategory } from './tool-meta';
-export type { ToolCategory } from './tool-meta';
-
-const MAX_PAYLOAD_LENGTH = 8_000;
+import {
+  MAX_PAYLOAD_LENGTH,
+  humanizeToolName,
+  previewJson,
+  toolArgSummary,
+  toolCategory,
+} from './tool-meta';
 
 /**
  * Localized verbs for the common tool families. Missing translations fall back
@@ -122,23 +122,11 @@ function StatusIcon({ state }: { state: AgentToolPart['state'] }) {
   }
 }
 
-function formatJson(value: unknown): string {
-  if (value === undefined) {
-    return '…';
-  }
-  try {
-    return JSON.stringify(value, null, 2) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
 function Payload({ label, value }: { label: string; value: unknown }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const full = formatJson(value);
-  const truncated = full.length > MAX_PAYLOAD_LENGTH;
-  const shown = truncated && !expanded ? `${full.slice(0, MAX_PAYLOAD_LENGTH)}…` : full;
+  const { text, truncated } = previewJson(value);
+  const shown = truncated && !expanded ? `${text.slice(0, MAX_PAYLOAD_LENGTH)}…` : text;
 
   return (
     <div className="flex flex-col gap-1">

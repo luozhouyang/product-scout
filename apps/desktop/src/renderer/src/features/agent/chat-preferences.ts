@@ -19,16 +19,20 @@ function storageKey(sessionId: string): string {
   return `${KEY_PREFIX}${sessionId}`;
 }
 
-/** Reads per-session chat preferences; malformed or missing data is ignored. */
+/**
+ * Reads per-session chat preferences; malformed or missing data is ignored.
+ * Every branch returns a copy of the defaults so a caller that mutates the
+ * result cannot corrupt the shared constant.
+ */
 export function loadChatPreferences(sessionId: string): ChatPreferences {
   try {
     const raw = window.localStorage.getItem(storageKey(sessionId));
     if (raw === null) {
-      return DEFAULT_CHAT_PREFERENCES;
+      return { ...DEFAULT_CHAT_PREFERENCES };
     }
     const parsed: unknown = JSON.parse(raw);
     if (parsed === null || typeof parsed !== 'object') {
-      return DEFAULT_CHAT_PREFERENCES;
+      return { ...DEFAULT_CHAT_PREFERENCES };
     }
     const record = parsed as Record<string, unknown>;
     const providerId =
@@ -41,7 +45,7 @@ export function loadChatPreferences(sessionId: string): ChatPreferences {
       reasoning: reasoning.success ? reasoning.data : DEFAULT_REASONING_EFFORT,
     };
   } catch {
-    return DEFAULT_CHAT_PREFERENCES;
+    return { ...DEFAULT_CHAT_PREFERENCES };
   }
 }
 

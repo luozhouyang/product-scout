@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import type { ToolApprovalHandler } from './tool-approval';
-import { buildTranscriptItems, type TranscriptItem } from './transcript-items';
+import { buildTranscriptItems, isRenderablePart, type TranscriptItem } from './transcript-items';
 import { EvidenceCitations } from './evidence-citations';
 import { PlanTimeline } from './plan-timeline';
 import { ThinkingGroup } from './thinking-group';
@@ -47,6 +47,10 @@ function SourceLink({ item }: { item: Extract<TranscriptItem, { type: 'part' }> 
 function PartView({ item }: { item: Extract<TranscriptItem, { type: 'part' }> }) {
   const part = item.part;
 
+  if (!isRenderablePart(part)) {
+    return null;
+  }
+
   if (part.type === 'text') {
     return <p className="text-sm leading-6 whitespace-pre-wrap break-words">{part.text}</p>;
   }
@@ -72,13 +76,19 @@ function PartView({ item }: { item: Extract<TranscriptItem, { type: 'part' }> })
  * Renders the parts of an agent message in order. Reasoning and tool parts are
  * grouped into a collapsible thinking section; everything else renders inline
  * where it appears.
+ *
+ * `streaming` says whether this message is still receiving chunks. A settled
+ * message must never keep showing a running thinking group just because a part
+ * was persisted mid-stream.
  */
 export function MessageParts({
   message,
   onApprovalResponse,
+  streaming = true,
 }: {
   message: AgentUIMessage;
   onApprovalResponse?: ToolApprovalHandler | undefined;
+  streaming?: boolean;
 }) {
   const items = useMemo(
     () => buildTranscriptItems(message.parts, message.id),
@@ -92,6 +102,7 @@ export function MessageParts({
           <ThinkingGroup
             key={item.key}
             parts={item.parts}
+            streaming={streaming}
             onApprovalResponse={onApprovalResponse}
           />
         ) : (
