@@ -380,4 +380,27 @@ describe('CollectionService', () => {
     expect(listing?.price).toBe(24);
     expect(listing?.currency).toBe('USD');
   });
+
+  it('upper-cases a lowercase nested price currency from the extension', async () => {
+    const task = await service.createTask({ goal: 'wall art', platforms: ['etsy'] });
+    await service.handleResult(
+      payload({
+        taskId: `${task.id}::etsy`,
+        records: [
+          {
+            platform: 'etsy',
+            externalId: '123',
+            title: 'Wall art',
+            url: 'https://www.etsy.com/listing/123',
+            price: { amount: 24, currency: 'usd' },
+            images: [],
+          },
+        ],
+      }),
+    );
+
+    const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123');
+    expect(listing?.price).toBe(24);
+    expect(listing?.currency).toBe('USD');
+  });
 });

@@ -177,6 +177,12 @@ function toAdapterListing(
   const seller = sellerRef(record.seller);
   const attributes = asRecord(record.attributes);
   const price = record.price;
+  const priceCurrency =
+    typeof price === 'object' &&
+    price !== null &&
+    typeof (price as { currency?: unknown }).currency === 'string'
+      ? (price as { currency: string }).currency.toUpperCase()
+      : undefined;
   const priceFields =
     typeof price === 'number' || typeof price === 'string'
       ? { price }
@@ -184,14 +190,9 @@ function toAdapterListing(
           price !== null &&
           typeof (price as { amount?: unknown }).amount === 'number' &&
           Number.isFinite((price as { amount: number }).amount) &&
-          typeof (price as { currency?: unknown }).currency === 'string' &&
-          /^[A-Z]{3}$/u.test((price as { currency: string }).currency)
-        ? {
-            price: {
-              amount: (price as { amount: number }).amount,
-              currency: (price as { currency: string }).currency,
-            },
-          }
+          priceCurrency !== undefined &&
+          /^[A-Z]{3}$/u.test(priceCurrency)
+        ? { price: { amount: (price as { amount: number }).amount, currency: priceCurrency } }
         : {};
 
   return {
