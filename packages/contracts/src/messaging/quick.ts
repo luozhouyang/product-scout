@@ -161,9 +161,9 @@ export const QuickRecordSchema = z
     description: z.string().max(20_000).optional(),
     price: z
       .union([
-        z.number().finite().nonnegative(),
+        z.number().nonnegative(),
         z.string().max(64),
-        z.object({ amount: z.number().finite().nonnegative(), currency: CurrencySchema }),
+        z.object({ amount: z.number().nonnegative(), currency: CurrencySchema }),
       ])
       .optional(),
     currency: CurrencySchema.optional(),
@@ -184,7 +184,6 @@ export const QuickRecordSchema = z
       })
       .optional(),
   })
-  .passthrough()
   .superRefine((value, ctx) => {
     if (value.attributes !== undefined) {
       if (!isSafeJsonValue(value.attributes)) {
@@ -246,6 +245,9 @@ export function validateQuickCollectConsistency(
   const recordTarget = parseMarketplaceListing(record.url);
   if (recordTarget === undefined || recordTarget.externalId !== target.externalId) {
     return fail('record URL does not canonicalize to the target listing');
+  }
+  if (recordTarget.platform !== payload.platform) {
+    return fail('record URL platform does not match the payload platform');
   }
   if (record.externalId !== target.externalId) {
     return fail('record external id does not match the target URL');

@@ -5,6 +5,7 @@ import { CollectMessageTypeSchema } from './collect.ts';
 import {
   QuickCollectAckPayloadSchema,
   QuickCollectPayloadSchema,
+  QuickRecordSchema,
   validateQuickCollectConsistency,
 } from './quick.ts';
 
@@ -70,11 +71,42 @@ describe('QuickCollectPayloadSchema', () => {
     ).toBe(false);
   });
 
+  it('rejects non-finite numeric prices', () => {
+    for (const price of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(
+        QuickCollectPayloadSchema.safeParse(payload({ records: [record({ price })] })).success,
+      ).toBe(false);
+    }
+    expect(
+      QuickCollectPayloadSchema.safeParse(
+        payload({
+          records: [record({ price: { amount: Number.POSITIVE_INFINITY, currency: 'USD' } })],
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
   it('rejects dangerous attribute keys at any depth', () => {
     const attributes = JSON.parse('{"nested":{"__proto__":{"polluted":true}}}');
     expect(
       QuickCollectPayloadSchema.safeParse(payload({ records: [record({ attributes })] })).success,
     ).toBe(false);
+  });
+
+  it('strips unknown top-level record keys and top-level __proto__', () => {
+    const parsed = QuickCollectPayloadSchema.parse(
+      payload({ records: [record({ injected: { polluted: true } })] }),
+    );
+    expect(parsed.records[0]).not.toHaveProperty('injected');
+
+    // JSON.parse keeps `__proto__` as an own enumerable key; stripping must not
+    // carry it (or any other unknown key) onto the parsed record.
+    const dangerous = JSON.parse('{"__proto__":{"polluted":true},"unknownField":1}');
+    const safe = QuickRecordSchema.parse(record(dangerous));
+    expect(Object.hasOwn(safe, '__proto__')).toBe(false);
+    expect(Object.hasOwn(safe, 'unknownField')).toBe(false);
+    expect(Object.getPrototypeOf(safe)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });
 
@@ -96,6 +128,19 @@ describe('validateQuickCollectConsistency', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.message.toLowerCase()).toContain(hint.toLowerCase());
+    }
+  });
+
+  it('rejects a record URL on a different platform even when the ids match', () => {
+    const parsed = QuickCollectPayloadSchema.parse(
+      payload({ records: [record({ url: 'https://www.temu.com/goods.html?goods_id=123' })] }),
+    );
+    const result = validateQuickCollectConsistency(parsed);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const message = result.message.toLowerCase();
+      expect(message).toContain('platform');
+      expect(message).not.toContain('external id');
     }
   });
 });
