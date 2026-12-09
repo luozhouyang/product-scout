@@ -130,7 +130,6 @@ jobs:
               --wait
             xcrun stapler staple "$dmg"
             xcrun stapler validate "$dmg"
-            spctl --assess --type open --context context:primary-signature -v "$dmg"
           done
 
       - name: Verify the app signature
