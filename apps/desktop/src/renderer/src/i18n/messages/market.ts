@@ -9,6 +9,40 @@ export const zh: Record<string, string> = {
   'warnings.dataQuality': '数据质量警告',
   'warnings.unavailable': '市场数据不可用',
 
+  // Backend market warnings are structured (code + params); these map the
+  // stable codes to localized copy. Unknown codes fall back to the English
+  // `message` supplied by the backend.
+  'warning.localCorpus': '刊登与卖家计数来自本地数据库中的已采集刊登，而非平台全量数据。',
+  'warning.overview.noListings': '{market}尚无已采集的{currency}刊登，市场概览不可用。',
+  'warning.overview.listingsWithoutPrice': '{count} 条刊登没有可用价格，已从平均价格中排除。',
+  'warning.overview.listingsWithoutSeller': '{count} 条刊登没有卖家 ID，已从卖家计数中排除。',
+  'warning.keywordsNotWired': '关键词存储尚未接入，关键词数为 0。',
+  'warning.keywordsMissing': '尚无已存储的关键词，关键词数为 0。',
+  'warning.keywordsUntagged':
+    '已存储 {total} 个关键词，但均未标记市场 {marketId}；关键词数只统计已标记该市场的关键词。',
+  'warning.keywordCountSemantics': '关键词数统计的是已标记该市场的已存储关键词，而非搜索量观测。',
+  'warning.overview.confidenceIsPriceCoverage':
+    '置信度是拥有可用价格的已采集刊登占比，而非市场层面的确定性估计。',
+  'warning.competition.noListings': '{market}尚无已采集的{currency}刊登，竞争分析不可用。',
+  'warning.competition.listingsWithoutSeller':
+    '{count} 条刊登没有卖家 ID，已从竞争对手数和卖家集中度中排除。',
+  'warning.competition.nicheNotStored': '刊登未存储细分市场 ID；该分析覆盖此市场的全部已采集刊登。',
+  'warning.competition.concentrationIsShare':
+    '卖家集中度是刊登份额 HHI（0–1），不是销量份额或收入份额。',
+  'warning.customer.reviewsNotWired': '评论存储尚未接入，基于评论的客户分析不可用。',
+  'warning.customer.noReviews': '尚无已存储的评论；客户细分、痛点和购买动机保持为空。',
+  'warning.customer.reviewsNotMarketScoped':
+    '评论未按市场区分；该分析覆盖全部已存储评论，而不仅是 {market}。',
+  'warning.customer.emptySample': '评论存储报告有数据但未返回任何评论；客户分析不可用。',
+  'warning.customer.sampleTruncated': '客户分析使用了 {total} 条已存储评论中最新的 {used} 条。',
+  'warning.customer.reviewsWithoutEvidence': '{count} 条评论没有证据 ID，无法支撑主题。',
+  'warning.customer.noThemes': '未找到重复且有证据支撑的评论主题；客户细分保持为空。',
+  'warning.customer.nicheNotStored': '评论未存储细分市场 ID；该分析覆盖此市场的全部已存储评论。',
+  'warning.analysis.country-signals-missing': '未提供有来源的国家信号，因此未推断目标国家。',
+  'warning.analysis.review-themes-missing': '未提供评论主题；兴趣、痛点和购买动机保持为空。',
+  'warning.analysis.review-themes-malformed': '计数无效或情感未知的评论主题已被忽略。',
+  'warning.analysis.review-themes-without-evidence': '未携带证据 ID 的评论主题已被忽略。',
+
   'metric.confidence': '置信度',
   'metric.averagePrice': '平均价格',
 
@@ -120,6 +154,55 @@ export const en: Record<string, string> = {
   'error.loadFailed': 'Could not load {subject}',
   'warnings.dataQuality': 'Data quality warnings',
   'warnings.unavailable': 'Market data unavailable',
+
+  'warning.localCorpus':
+    'Listing and seller counts come from listings persisted in the local database, not platform-wide totals.',
+  'warning.overview.noListings':
+    'No persisted {currency} listings for {market}; the overview is unavailable.',
+  'warning.overview.listingsWithoutPrice':
+    '{count} listing(s) have no usable price and are excluded from averagePrice.',
+  'warning.overview.listingsWithoutSeller':
+    '{count} listing(s) have no seller id and are excluded from sellerCount.',
+  'warning.keywordsNotWired': 'Keyword storage is not wired; keywordCount is 0.',
+  'warning.keywordsMissing': 'No keywords are persisted; keywordCount is 0.',
+  'warning.keywordsUntagged':
+    '{total} keyword(s) are persisted but none are tagged with market {marketId}; keywordCount counts only market-tagged keywords.',
+  'warning.keywordCountSemantics':
+    'keywordCount counts persisted keywords tagged with the market, not search-volume observations.',
+  'warning.overview.confidenceIsPriceCoverage':
+    'confidence is the share of persisted listings with a usable price, not a market-level certainty estimate.',
+  'warning.competition.noListings':
+    'No persisted {currency} listings for {market}; competition is unavailable.',
+  'warning.competition.listingsWithoutSeller':
+    '{count} listing(s) have no seller id and are excluded from competitorCount and sellerConcentration.',
+  'warning.competition.nicheNotStored':
+    'nicheId is not stored on listings; the analysis covers all persisted listings for the market.',
+  'warning.competition.concentrationIsShare':
+    'sellerConcentration is the listing-share HHI (0–1), not sales share or revenue share.',
+  'warning.customer.reviewsNotWired':
+    'Review storage is not wired; review-backed customer analysis is unavailable.',
+  'warning.customer.noReviews':
+    'No persisted reviews are available; customer segments, pain points and motivations stay empty.',
+  'warning.customer.reviewsNotMarketScoped':
+    'Reviews are not market-scoped; the analysis covers all persisted reviews, not only {market}.',
+  'warning.customer.emptySample':
+    'Review storage reported reviews but returned none; customer analysis is unavailable.',
+  'warning.customer.sampleTruncated':
+    'Customer analysis used the {used} newest of {total} persisted reviews.',
+  'warning.customer.reviewsWithoutEvidence':
+    '{count} review(s) carry no evidence id and cannot ground a theme.',
+  'warning.customer.noThemes':
+    'No repeated, evidence-backed review themes were found; customer segments stay empty.',
+  'warning.customer.nicheNotStored':
+    'nicheId is not stored on reviews; the analysis covers all persisted reviews for the market.',
+  'warning.analysis.country-signals-missing':
+    'No sourced country signals were provided; target countries were not inferred.',
+  'warning.analysis.review-themes-missing':
+    'No review themes were provided; interests, pain points and motivations stay empty.',
+  'warning.analysis.review-themes-malformed':
+    'Review themes with invalid counts or unknown sentiment were ignored.',
+  'warning.analysis.review-themes-without-evidence':
+    'Review themes carried no evidence ids and were ignored.',
 
   'metric.confidence': 'Confidence',
   'metric.averagePrice': 'Average price',

@@ -1,4 +1,4 @@
-import type { TrendObservation } from '@product-scout/contracts';
+import type { MarketWarning, TrendObservation } from '@product-scout/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
 import { Button } from '@product-scout/ui/components/button';
 import {
@@ -153,13 +153,19 @@ export function MarketSelector({ value, onChange }: MarketSelectorProps) {
 }
 
 export interface MarketWarningsProps {
-  warnings: readonly string[];
+  warnings: readonly MarketWarning[];
   /** Marks the warning block as blocking when the payload reports no data. */
   unavailable?: boolean;
   title?: string;
 }
 
-/** Data-quality warnings and source caveats, rendered verbatim. */
+/**
+ * Data-quality warnings and source caveats.
+ *
+ * The backend sends a locale-neutral `code` plus the English `message`. Known
+ * codes are translated with the `market.warning.*` catalog; an unknown code
+ * falls back to the English message rather than leaking a bare i18n key.
+ */
 export function MarketWarnings({ warnings, unavailable = false, title }: MarketWarningsProps) {
   const t = useT();
   if (warnings.length === 0) {
@@ -175,9 +181,11 @@ export function MarketWarnings({ warnings, unavailable = false, title }: MarketW
       </AlertTitle>
       <AlertDescription>
         <ul className="flex list-disc flex-col gap-1 pl-4">
-          {warnings.map((warning, index) => (
-            <li key={`${index}:${warning}`}>{warning}</li>
-          ))}
+          {warnings.map((warning) => {
+            const key = `market.warning.${warning.code}`;
+            const translated = t(key, warning.params);
+            return <li key={warning.code}>{translated === key ? warning.message : translated}</li>;
+          })}
         </ul>
       </AlertDescription>
     </Alert>

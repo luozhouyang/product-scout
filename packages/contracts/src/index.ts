@@ -17,10 +17,10 @@ export * from './domain/review.ts';
 export * from './domain/seller.ts';
 export * from './domain/supplier.ts';
 
+export * from './messaging/channel.ts';
 export * from './messaging/collect.ts';
 export * from './messaging/envelope.ts';
 export * from './messaging/events.ts';
-export * from './messaging/native-host.ts';
 
 export * from './ipc/api.ts';
 export * from './ipc/errors.ts';

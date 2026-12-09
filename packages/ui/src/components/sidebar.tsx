@@ -16,11 +16,7 @@ import {
   SheetTitle,
 } from '@product-scout/ui/components/sheet';
 import { Skeleton } from '@product-scout/ui/components/skeleton';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@product-scout/ui/components/tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@product-scout/ui/components/tooltip';
 import { PanelLeftIcon } from 'lucide-react';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';

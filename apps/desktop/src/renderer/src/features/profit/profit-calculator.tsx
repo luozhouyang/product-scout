@@ -71,6 +71,43 @@ const COST_FIELDS: readonly { key: CostFieldKey; labelKey: string }[] = [
   { key: 'otherCosts', labelKey: 'profit.form.cost.otherCosts' },
 ];
 
+/**
+ * Platforms with a built-in fee rule. The engine resolves ids
+ * case-insensitively, so the form stores the canonical lowercase ids.
+ */
+const PLATFORM_OPTIONS = [
+  { value: 'etsy', label: 'Etsy' },
+  { value: 'temu', label: 'Temu' },
+] as const;
+
+/** Markets covered by the built-in Etsy/Temu fee rules. */
+const MARKET_CODES = ['US', 'GB', 'DE', 'FR', 'CA', 'AU'] as const;
+
+const KNOWN_PLATFORMS = new Set<string>(PLATFORM_OPTIONS.map((option) => option.value));
+
+function normalizePlatform(value: string): string {
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  return KNOWN_PLATFORMS.has(lower) ? lower : trimmed;
+}
+
+/** `UK` is the UI alias; the fee engine keys the market as `GB`. */
+function normalizeMarket(value: string): string {
+  const upper = value.trim().toUpperCase();
+  return upper === 'UK' ? 'GB' : upper;
+}
+
+function withCurrentOption(
+  options: readonly { value: string; label: string }[],
+  current: string,
+): readonly { value: string; label: string }[] {
+  const value = current.trim();
+  if (value === '' || options.some((option) => option.value === value)) {
+    return options;
+  }
+  return [...options, { value, label: value }];
+}
+
 function todayDateInput(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -124,8 +161,8 @@ function formFromInput(input: ProfitCalculationInput): FormState {
     sellingPrice: String(input.sellingPrice),
     quantity: String(input.quantity),
     currency: costs.currency,
-    platform: feeRule.platform,
-    market: feeRule.market,
+    platform: normalizePlatform(feeRule.platform),
+    market: normalizeMarket(feeRule.market),
     effectiveFrom: dateInput(feeRule.effectiveFrom),
     effectiveTo: dateInput(feeRule.effectiveTo),
     transactionFeeRate: percentInput(feeRule.transactionFeeRate),
@@ -496,7 +533,12 @@ interface FieldProps {
   step?: string | undefined;
   min?: string | undefined;
   hint?: string | undefined;
+  /** When present, renders a dropdown instead of a text input. */
+  options?: readonly { value: string; label: string }[] | undefined;
 }
+
+const selectClassName =
+  'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30';
 
 function Field({
   id,
@@ -508,20 +550,41 @@ function Field({
   step,
   min,
   hint,
+  options,
 }: FieldProps) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-        {...(step === undefined ? {} : { step })}
-        {...(min === undefined ? {} : { min })}
-        {...(type === 'number' ? { inputMode: 'decimal' as const } : {})}
-      />
+      {options === undefined ? (
+        <Input
+          id={id}
+          type={type}
+          value={value}
+          placeholder={placeholder}
+          onChange={(event) => onChange(event.target.value)}
+          {...(step === undefined ? {} : { step })}
+          {...(min === undefined ? {} : { min })}
+          {...(type === 'number' ? { inputMode: 'decimal' as const } : {})}
+        />
+      ) : (
+        <select
+          id={id}
+          value={value}
+          className={selectClassName}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {value === '' ? (
+            <option value="" disabled>
+              {placeholder ?? ''}
+            </option>
+          ) : null}
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      )}
       {hint === undefined ? null : <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -767,6 +830,11 @@ export function ProfitCalculator() {
   };
 
   const metrics = resultMetrics(result, resultCurrency, t);
+  const platformOptions = withCurrentOption(PLATFORM_OPTIONS, form.platform);
+  const marketOptions = withCurrentOption(
+    MARKET_CODES.map((code) => ({ value: code, label: t(`profit.market.${code}`) })),
+    form.market,
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -841,6 +909,7 @@ export function ProfitCalculator() {
               label={t('profit.form.platform')}
               value={form.platform}
               placeholder={t('profit.placeholder.platform')}
+              options={platformOptions}
               onChange={(value) => setField('platform', value)}
             />
             <Field
@@ -848,6 +917,7 @@ export function ProfitCalculator() {
               label={t('profit.form.market')}
               value={form.market}
               placeholder={t('profit.placeholder.market')}
+              options={marketOptions}
               onChange={(value) => setField('market', value)}
             />
             <Field

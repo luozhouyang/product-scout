@@ -12,7 +12,12 @@ const ANALYSIS: CompetitionAnalysisData = {
   averagePrice: 22.5,
   priceRange: { minimum: 12, maximum: 48 },
   confidence: 0.7,
-  warnings: ['Competitor coverage is limited to collected storefronts.'],
+  warnings: [
+    {
+      code: 'test.unknownCompetitionWarning',
+      message: 'Competitor coverage is limited to collected storefronts.',
+    },
+  ],
 };
 
 function renderEn(ui: ReactElement) {

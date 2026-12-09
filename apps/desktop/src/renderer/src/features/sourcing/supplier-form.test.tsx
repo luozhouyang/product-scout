@@ -72,7 +72,7 @@ describe('SupplierForm', () => {
     renderForm(<SupplierForm onSave={onSave} />);
 
     await user.type(screen.getByLabelText('Name'), '  Shenzhen Example Co.  ');
-    await user.type(screen.getByLabelText('Platform'), 'Alibaba');
+    await user.selectOptions(screen.getByLabelText('Platform'), 'alibaba');
     await user.type(screen.getByLabelText('URL'), 'https://example.com/supplier');
     await user.type(screen.getByLabelText('Country'), 'CN');
     await user.type(screen.getByLabelText('Contact'), 'sales@example.com');
@@ -85,7 +85,7 @@ describe('SupplierForm', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave).toHaveBeenCalledWith({
       name: 'Shenzhen Example Co.',
-      platform: 'Alibaba',
+      platform: 'alibaba',
       url: 'https://example.com/supplier',
       country: 'CN',
       contact: 'sales@example.com',
@@ -103,6 +103,7 @@ describe('SupplierForm', () => {
 
     expect(screen.getByText('Edit Shenzhen Example Co.')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('Shenzhen Example Co.');
+    expect(screen.getByLabelText('Platform')).toHaveValue('alibaba');
     expect(screen.getByLabelText('URL')).toHaveValue('https://example.com/supplier-1');
     expect(screen.getByLabelText('Verification status')).toHaveValue('verified');
     expect(screen.getByLabelText('Metadata note')).toHaveValue('Existing note');

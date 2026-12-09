@@ -7,11 +7,7 @@ import type {
   ResearchTaskStep,
   SellerObservation,
 } from '@product-scout/contracts';
-import type {
-  ListingRecord,
-  OpportunityScoreRecord,
-  SellerRecord,
-} from '@product-scout/core';
+import type { ListingRecord, OpportunityScoreRecord, SellerRecord } from '@product-scout/core';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,

@@ -181,7 +181,7 @@ describe('SourcingPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Add supplier' }));
     await user.type(screen.getByLabelText('Name'), 'New Co.');
-    await user.type(screen.getByLabelText('Platform'), 'Alibaba');
+    await user.selectOptions(screen.getByLabelText('Platform'), 'alibaba');
     await user.type(screen.getByLabelText('MOQ'), '100');
     await user.click(screen.getByRole('button', { name: 'Save supplier' }));
 
@@ -190,7 +190,7 @@ describe('SourcingPage', () => {
         'sourcing.saveSupplier',
         expect.objectContaining({
           name: 'New Co.',
-          platform: 'Alibaba',
+          platform: 'alibaba',
           minimumOrderQuantity: 100,
           verificationStatus: 'unverified',
           metadata: {},

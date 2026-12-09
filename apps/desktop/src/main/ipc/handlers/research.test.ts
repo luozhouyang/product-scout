@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,6 +48,19 @@ function handlersFor(service: ReturnType<typeof fakeService>) {
   return createResearchIpcHandlers(service as unknown as ResearchService, { reportsDir });
 }
 
+type RemoveReportFiles = (filePaths: readonly string[]) => Promise<void>;
+
+/** A double that runs the handler's remover before "deleting" rows, like the real service. */
+function deletingService(reportFilePaths: string[], onDeleted?: () => void) {
+  return fakeService({
+    delete: vi.fn(async (_id: string, options?: { removeReportFiles?: RemoveReportFiles }) => {
+      await options?.removeReportFiles?.(reportFilePaths);
+      onDeleted?.();
+      return { deleted: true, reportFilePaths };
+    }),
+  });
+}
+
 describe('research IPC handlers', () => {
   it('exposes the crud channels alongside the lifecycle controls', () => {
     expect(RESEARCH_IPC_CHANNELS).toEqual([
@@ -89,15 +102,13 @@ describe('research IPC handlers', () => {
   it('deletes a task and removes only report files inside the reports root', async () => {
     const filePath = join(reportsDir, 'report-1.md');
     await writeFile(filePath, '# report', 'utf8');
-    const service = fakeService({
-      delete: vi.fn(async () => ({ deleted: true, reportFilePaths: [filePath] })),
-    });
+    const service = deletingService([filePath]);
     const handlers = handlersFor(service);
 
     await expect(handlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
       deleted: true,
     });
-    expect(service.delete).toHaveBeenCalledWith('task-1');
+    expect(service.delete).toHaveBeenCalledWith('task-1', expect.anything());
     await expect(readFile(filePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -105,9 +116,7 @@ describe('research IPC handlers', () => {
     const outside = await mkdtemp(join(tmpdir(), 'research-ipc-outside-'));
     const filePath = join(outside, 'secret.md');
     await writeFile(filePath, 'keep me', 'utf8');
-    const service = fakeService({
-      delete: vi.fn(async () => ({ deleted: true, reportFilePaths: [filePath] })),
-    });
+    const service = deletingService([filePath]);
     const handlers = handlersFor(service);
 
     try {
@@ -120,6 +129,22 @@ describe('research IPC handlers', () => {
     }
   });
 
+  it('keeps the task when a safe report file cannot be unlinked', async () => {
+    const filePath = join(reportsDir, 'report-as-directory');
+    await mkdir(filePath, { recursive: true });
+    let rowsDeleted = false;
+    const service = deletingService([filePath], () => {
+      rowsDeleted = true;
+    });
+    const handlers = handlersFor(service);
+
+    await expect(handlers['research.delete']({ id: 'task-1' })).rejects.toMatchObject({
+      code: 'INTERNAL_ERROR',
+      context: { reason: 'unlink_failed', taskId: 'task-1' },
+    });
+    expect(rowsDeleted).toBe(false);
+  });
+
   it('deletes a task idempotently through the service', async () => {
     const service = fakeService();
     const handlers = handlersFor(service);
@@ -127,7 +152,7 @@ describe('research IPC handlers', () => {
     await expect(handlers['research.delete']({ id: 'task-1' })).resolves.toEqual({
       deleted: true,
     });
-    expect(service.delete).toHaveBeenCalledWith('task-1');
+    expect(service.delete).toHaveBeenCalledWith('task-1', expect.anything());
 
     const missing = fakeService({
       delete: vi.fn(async () => ({ deleted: false, reportFilePaths: [] })),

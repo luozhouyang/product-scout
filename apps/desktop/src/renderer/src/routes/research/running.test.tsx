@@ -326,6 +326,26 @@ describe('RunningResearchPage', () => {
     expect(screen.queryByTestId('task-diagnostics')).not.toBeInTheDocument();
   });
 
+  it('reports an already-deleted task without showing the removed state', async () => {
+    const user = userEvent.setup();
+    window.location.hash = '#/research/running?taskId=t1';
+    const { detailRefetch } = mockQueries({ detail: { data: TASK } });
+    invokeIpcMock.mockResolvedValue({ deleted: false });
+
+    renderEn(<RunningResearchPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Wall art sweep' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    expect(
+      await screen.findByText(
+        'This research task was already deleted; the list has been refreshed.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Task deleted')).not.toBeInTheDocument();
+    expect(detailRefetch).toHaveBeenCalled();
+  });
+
   it('surfaces a rename failure instead of claiming the task changed', async () => {
     const user = userEvent.setup();
     window.location.hash = '#/research/running?taskId=t1';

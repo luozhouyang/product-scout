@@ -24,7 +24,6 @@ export const allowedWorkspaceEdges: Record<string, readonly string[]> = {
   '@product-scout/mcp-client': ['contracts', 'shared'],
   '@product-scout/mcp-server': ['contracts', 'shared', 'core'],
   '@product-scout/agent-runtime': ['contracts', 'shared', 'core', 'mcp-server'],
-  '@product-scout/native-host': ['contracts', 'shared'],
   '@product-scout/ui': [],
   '@product-scout/desktop': [
     'contracts',

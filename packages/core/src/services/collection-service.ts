@@ -8,10 +8,7 @@ import type {
   ResearchTaskStep,
   TaskStatus,
 } from '@product-scout/contracts';
-import {
-  CollectResultPayloadSchema,
-  ResearchTaskInputSchema,
-} from '@product-scout/contracts';
+import { CollectResultPayloadSchema, ResearchTaskInputSchema } from '@product-scout/contracts';
 import {
   runDataPipeline,
   type AdapterListing,
@@ -335,7 +332,7 @@ export class CollectionService {
     if (this.transport === undefined) {
       throw new AppError(
         'NOT_IMPLEMENTED',
-        'Collection transport is not configured; connect the native messaging gateway',
+        'Collection transport is not configured; connect the browser extension channel',
       );
     }
 
@@ -356,7 +353,7 @@ export class CollectionService {
   }
 
   /**
-   * Re-dispatches tasks parked in `waiting_for_browser` after the native host
+   * Re-dispatches tasks parked in `waiting_for_browser` after the browser extension
    * reconnects. Extension task ids are stable, so re-sending is idempotent on
    * the extension side.
    */
@@ -456,7 +453,7 @@ export class CollectionService {
     if (this.transport === undefined) {
       throw new AppError(
         'NOT_IMPLEMENTED',
-        'Collection transport is not configured; connect the native messaging gateway',
+        'Collection transport is not configured; connect the browser extension channel',
       );
     }
 
@@ -816,7 +813,7 @@ export class CollectionService {
   /**
    * Best-effort propagation of a lifecycle control to the extension.
    *
-   * The local intent is already persisted, so a disconnected native host must
+   * The local intent is already persisted, so a disconnected extension client must
    * not turn a successful pause/cancel into an error. Failures surface as a
    * progress warning and are reconciled by the next task dispatch.
    */

@@ -10,7 +10,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@product-scout/ui/components/card';
-import { Separator } from '@product-scout/ui/components/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@product-scout/ui/components/tabs';
 
 import { adapterRegistry } from '../../adapters/base/registry';
@@ -20,12 +19,6 @@ import {
   sendInternalRequest,
   type ExtensionState,
 } from '../../messaging/internal';
-
-const HOST_INSTALL_STEPS = [
-  'Open the Product Intelligence desktop app.',
-  'Go to Settings → Integrations and choose “Install browser host”.',
-  'Restart the browser, then open this page and confirm the status reads Connected.',
-];
 
 export function App() {
   const [state, setState] = useState<ExtensionState | null>(null);
@@ -60,7 +53,7 @@ export function App() {
   async function reconnect(): Promise<void> {
     const response = await sendInternalRequest({
       type: INTERNAL_MESSAGE_TYPE,
-      action: 'native.reconnect',
+      action: 'channel.reconnect',
     });
     if (response.ok) {
       setState(response.state);
@@ -72,21 +65,11 @@ export function App() {
     }
   }
 
-  async function copy(text: string, label: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice(`${label} copied.`);
-      setError(null);
-    } catch {
-      setError(`Could not copy ${label}.`);
-    }
-  }
-
   return (
     <main className="mx-auto max-w-2xl bg-background p-6 text-foreground">
       <header className="mb-6">
         <h1 className="text-xl font-semibold">Product Intelligence</h1>
-        <p className="text-sm text-muted-foreground">Extension settings and native host setup</p>
+        <p className="text-sm text-muted-foreground">Extension settings</p>
       </header>
 
       <Tabs defaultValue="connection">
@@ -100,7 +83,7 @@ export function App() {
           <Card size="sm">
             <CardHeader>
               <CardTitle className="flex items-center justify-between gap-2">
-                <span>Native host</span>
+                <span>Desktop app</span>
                 {state === null ? (
                   <Badge variant="secondary">Unknown</Badge>
                 ) : (
@@ -108,13 +91,14 @@ export function App() {
                 )}
               </CardTitle>
               <CardDescription>
-                The extension talks to the desktop app through a native messaging host.
+                The extension connects to the Product Intelligence desktop app over a local
+                WebSocket.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                Authentication happens between the native host and the desktop app. No token needs
-                to be configured in the extension.
+                The extension pairs with the desktop app automatically. No token needs to be
+                configured by hand.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => void reconnect()}>
@@ -124,34 +108,6 @@ export function App() {
               {state?.connectionError === null || state === null ? null : (
                 <p className="text-xs text-destructive">{state.connectionError}</p>
               )}
-            </CardContent>
-          </Card>
-
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Installing the native host</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ol className="list-decimal space-y-1.5 pl-4 text-sm text-muted-foreground">
-                {HOST_INSTALL_STEPS.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-              <Separator className="my-4" />
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-xs text-muted-foreground">Extension ID</p>
-                  <p className="truncate font-mono text-sm">{state?.extensionId ?? '…'}</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={state === null}
-                  onClick={() => void copy(state?.extensionId ?? '', 'Extension ID')}
-                >
-                  Copy
-                </Button>
-              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -177,8 +133,8 @@ export function App() {
               ))}
               <p className="pt-2 text-xs text-muted-foreground">
                 Page detection is available now; extraction arrives with the platform adapter work
-                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage, alarms and native messaging.
-                Page access is limited to Etsy and Temu host permissions.
+                (Tasks 2.1/2.2). Permissions: tabs, scripting, storage and alarms. Page access is
+                limited to Etsy and Temu host permissions.
               </p>
             </CardContent>
           </Card>
@@ -203,8 +159,8 @@ export function App() {
                 <span className="font-mono">MV3</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Native host</span>
-                <span className="font-mono">com.product_intelligence.host</span>
+                <span>Transport</span>
+                <span className="font-mono">Local WebSocket</span>
               </div>
             </CardContent>
           </Card>
@@ -225,12 +181,20 @@ export function App() {
   );
 }
 
+const CONNECTION_LABELS: Record<ExtensionState['connection'], string> = {
+  connected: 'Connected',
+  connecting: 'Connecting…',
+  pairing: 'Waiting for desktop approval',
+  'desktop-offline': 'Desktop app not running',
+  unauthorized: 'Authorization required',
+  disconnected: 'Disconnected',
+};
+
 function StatusBadge({ state }: { state: ExtensionState }) {
+  const label = CONNECTION_LABELS[state.connection];
   if (state.connection === 'connected') {
-    return <Badge>Connected</Badge>;
+    return <Badge>{label}</Badge>;
   }
-  if (state.connection === 'host-missing') {
-    return <Badge variant="destructive">Host not installed</Badge>;
-  }
-  return <Badge variant="secondary">Disconnected</Badge>;
+  const destructive = state.connection === 'desktop-offline' || state.connection === 'unauthorized';
+  return <Badge variant={destructive ? 'destructive' : 'secondary'}>{label}</Badge>;
 }

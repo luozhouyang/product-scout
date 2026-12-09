@@ -6,35 +6,23 @@ import {
   type CoreContainer,
 } from '@product-scout/core/container';
 import { createExtensionCollectionGateway } from '@product-scout/connectors';
-import type {
-  CollectResultPayload,
-  MessageEnvelope,
-  NativeHostConfig,
-} from '@product-scout/contracts';
+import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import type { Logger } from 'pino';
 
 import { createAppPaths, type AppPaths } from '../app-paths';
-import { ExtensionGateway } from '../native-messaging/gateway';
-import {
-  installNativeHostFromResources,
-  type NativeHostInstallation,
-} from '../native-messaging/host-installer';
-import { startNativeMessagingServer, type NativeMessagingServer } from '../native-messaging/server';
-import type { ExecFn, NativeHostBrowser } from '../native-messaging/wire';
-import {
-  createNativeHostConfig,
-  readNativeHostConfig,
-  writeNativeHostConfig,
-} from '../native-messaging/wire';
+import { ExtensionGateway } from '../channel/gateway.ts';
+import { PairingManager } from '../channel/pairing.ts';
+import { startChannelServer, type ChannelServer } from '../channel/server.ts';
+import { ChannelStateStore } from '../channel/state-store.ts';
 
 /**
  * Desktop composition root.
  *
  * Owns the resources whose lifetime is the application process: the SQLite
- * handle (through the core container), the native messaging socket server and
- * the extension gateway. The IPC router is intentionally not imported here;
- * Task 1.2 registers handlers against this container.
+ * handle (through the core container), the browser channel WebSocket server
+ * and the extension gateway. The IPC router is intentionally not imported
+ * here; Task 1.2 registers handlers against this container.
  */
 
 export interface DesktopContainerOptions {
@@ -45,32 +33,21 @@ export interface DesktopContainerOptions {
   /** Packaged builds pass `<resources>/drizzle`. */
   migrationsFolder?: string;
   runMigrations?: boolean;
-  /** Folder containing `native-host/native-host-<platform>-<arch>`. */
-  resourcesPath?: string;
   logger?: Logger;
   now?: () => Date;
+  /** Fixed production port; tests pass 0 for an ephemeral port. */
+  channelPort?: number;
+  appVersion?: string;
+  /** Injected in tests; otherwise created from `<userData>/channel/state.json`. */
+  pairing?: PairingManager;
+  /** Notifies the main process so it can forward `extension.statusChanged`. */
+  onStatusChanged?: () => void;
   /**
    * Internal bridge used by `createDesktopContainer`: the gateway is created
    * before the server so the core transport can reference it. Not part of the
    * public shutdown contract.
    */
-  onServerChanged?: (server: NativeMessagingServer | undefined) => void;
-}
-
-export interface InstallNativeHostOptions {
-  /** Extension ids allowed to talk to the native host (required). */
-  extensionIds: readonly string[];
-  /** Explicit binary path; otherwise resolved from `resourcesPath`. */
-  hostPath?: string;
-  resourcesPath?: string;
-  browsers?: readonly NativeHostBrowser[];
-  exec?: ExecFn;
-}
-
-export interface ExtensionConnectionStatus {
-  connected: boolean;
-  connectionCount: number;
-  socketPath?: string;
+  onServerChanged?: (server: ChannelServer | undefined) => void;
 }
 
 export class DesktopContainer {
@@ -78,16 +55,15 @@ export class DesktopContainer {
   readonly core: CoreContainer;
   readonly gateway: ExtensionGateway;
   readonly databasePath: string;
+  readonly pairing: PairingManager;
 
   private readonly logger: Logger | undefined;
-  private readonly resourcesPath: string | undefined;
-  private readonly onServerChanged:
-    | ((server: NativeMessagingServer | undefined) => void)
-    | undefined;
+  private readonly onServerChanged: ((server: ChannelServer | undefined) => void) | undefined;
+  private readonly channelPort: number;
+  private readonly appVersion: string;
+  private readonly onStatusChanged: (() => void) | undefined;
   private readonly unsubscribeGateway: () => void;
-  private server: NativeMessagingServer | undefined;
-  /** Survives config-file removal so a reinstall keeps the running server token. */
-  private nativeHostConfig: NativeHostConfig | undefined;
+  private server: ChannelServer | undefined;
   private startPromise: Promise<void> | undefined;
   private stopPromise: Promise<void> | undefined;
   /** True until the first authenticated envelope of a (re)connection. */
@@ -104,8 +80,15 @@ export class DesktopContainer {
     this.gateway = gateway;
     this.databasePath = options.databasePath ?? defaultDatabasePath(appPaths);
     this.logger = options.logger;
-    this.resourcesPath = options.resourcesPath;
     this.onServerChanged = options.onServerChanged;
+    this.channelPort = options.channelPort ?? 47831;
+    this.appVersion = options.appVersion ?? '0.0.0';
+    this.onStatusChanged = options.onStatusChanged;
+    this.pairing =
+      options.pairing ??
+      new PairingManager({
+        store: new ChannelStateStore(join(appPaths.userData, 'channel', 'state.json')),
+      });
     this.unsubscribeGateway = gateway.onEvent((event) => {
       if (event.type === 'task.completed') {
         this.core.collectionService.handleCompleted(event.taskId);
@@ -119,28 +102,37 @@ export class DesktopContainer {
     return this.core.events;
   }
 
-  get socketPath(): string | undefined {
-    return this.server?.socketPath;
+  get channelStatus() {
+    return (
+      this.server?.getStatus() ?? {
+        connected: false,
+        pending: this.pairing.pendingRequest !== undefined,
+        port: this.channelPort,
+      }
+    );
   }
 
-  get extensionStatus(): ExtensionConnectionStatus {
-    const count = this.server?.connectionCount ?? 0;
-    return {
-      connected: count > 0,
-      connectionCount: count,
-      ...(this.server === undefined ? {} : { socketPath: this.server.socketPath }),
-    };
+  /** Closes the authenticated socket, if any. Returns whether one was open. */
+  disconnectChannel(code = 4004, reason = 'Revoked'): boolean {
+    return this.server?.disconnectActive(code, reason) ?? false;
   }
 
   /**
-   * Live native-host token/socket config. Installs reuse this token so a
-   * manifest written while the app is open cannot invalidate the bridge.
+   * Revokes the current pairing and immediately terminates the live
+   * authenticated socket, so a revoked extension cannot keep exchanging
+   * envelopes until the transport drops on its own.
    */
-  getNativeHostConfig(): Promise<NativeHostConfig> {
-    return this.loadOrCreateNativeHostConfig();
+  async revokePairing(): Promise<boolean> {
+    // Clear the pairing first so a reconnect racing the close cannot
+    // re-authenticate with the just-revoked token, then terminate the socket.
+    const revoked = await this.pairing.revoke();
+    this.disconnectChannel(4004, 'Revoked');
+    return revoked;
   }
 
-  /** Starts the native messaging socket server. Idempotent. */
+  /**
+   * Starts the browser channel server. Idempotent.
+   */
   start(): Promise<void> {
     if (this.startPromise === undefined) {
       this.startPromise = this.startServer().catch((error: unknown) => {
@@ -156,23 +148,27 @@ export class DesktopContainer {
       return;
     }
 
-    const config = await this.loadOrCreateNativeHostConfig();
-    const server = await startNativeMessagingServer({
-      socketPath: config.socketPath,
-      token: config.token,
+    await this.pairing.load();
+    const server = await startChannelServer({
+      pairing: this.pairing,
+      port: this.channelPort,
+      appVersion: this.appVersion,
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
         this.awaitingReconnect = true;
         this.gateway.handleDisconnect();
       },
+      onStatusChanged: () => {
+        this.onStatusChanged?.();
+      },
       onError: (error) => {
-        this.logger?.error({ err: error }, 'native messaging server error');
+        this.logger?.error({ err: error }, 'browser channel error');
       },
     });
 
     this.server = server;
     this.onServerChanged?.(server);
-    this.logger?.info({ socketPath: config.socketPath }, 'native messaging server listening');
+    this.logger?.info({ port: server.port }, 'browser channel listening');
 
     const recovered = this.core.collectionService.recoverInterruptedTasks();
     if (recovered.length > 0) {
@@ -225,7 +221,7 @@ export class DesktopContainer {
     } catch (error) {
       this.logger?.error(
         { err: error, type: envelope.type },
-        'failed to handle native messaging envelope',
+        'failed to handle extension envelope',
       );
     }
   }
@@ -258,33 +254,6 @@ export class DesktopContainer {
     });
   }
 
-  /**
-   * Installs the native host manifest(s) for one or more extension ids.
-   *
-   * The running server's token is reused so an install performed while the app
-   * is open does not invalidate the already-authenticated transport.
-   */
-  async installNativeHost(options: InstallNativeHostOptions): Promise<NativeHostInstallation> {
-    if (options.extensionIds.length === 0) {
-      throw new AppError('INVALID_INPUT', 'installNativeHost requires at least one extension id');
-    }
-
-    const config = await this.loadOrCreateNativeHostConfig();
-    const resourcesPath = options.resourcesPath ?? this.resourcesPath;
-
-    return installNativeHostFromResources({
-      extensionIds: options.extensionIds,
-      userDataDir: this.appPaths.userData,
-      ...(resourcesPath === undefined ? {} : { resourcesPath }),
-      ...(options.hostPath === undefined ? {} : { hostPath: options.hostPath }),
-      ...(options.browsers === undefined ? {} : { browsers: options.browsers }),
-      ...(options.exec === undefined ? {} : { exec: options.exec }),
-      // Always reuse the live token: a new token would invalidate the running
-      // transport until the app restarts.
-      token: config.token,
-    });
-  }
-
   /** Closes the socket server, rejects in-flight tasks and the database. */
   stop(): Promise<void> {
     if (this.stopPromise === undefined) {
@@ -303,7 +272,7 @@ export class DesktopContainer {
       try {
         await server.close();
       } catch (error) {
-        this.logger?.warn({ err: error }, 'failed to close native messaging server');
+        this.logger?.warn({ err: error }, 'failed to close browser channel');
       }
     }
 
@@ -314,37 +283,29 @@ export class DesktopContainer {
     this.core.events.clear();
     this.core.close();
   }
-
-  private async loadOrCreateNativeHostConfig(): Promise<NativeHostConfig> {
-    if (this.nativeHostConfig !== undefined) {
-      return this.nativeHostConfig;
-    }
-
-    const configPath = this.appPaths.nativeHostConfig;
-    try {
-      const config = (await readNativeHostConfig({ configPath })).config;
-      this.nativeHostConfig = config;
-      return config;
-    } catch (error) {
-      if (!isMissingFile(error)) {
-        throw error;
-      }
-
-      const config = createNativeHostConfig({ userDataDir: this.appPaths.userData });
-      await writeNativeHostConfig(config, { configPath });
-      this.nativeHostConfig = config;
-      return config;
-    }
-  }
 }
 
 function defaultDatabasePath(appPaths: AppPaths): string {
   return join(appPaths.database, 'product-intelligence.sqlite');
 }
 
-function isMissingFile(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown } } | undefined)?.cause;
-  return cause !== undefined && cause.code === 'ENOENT';
+/**
+ * Writes one envelope to the channel server, failing fast when no authenticated
+ * extension socket can accept it. `ChannelServer.send` reports `0` for that
+ * case; turning it into a retryable `BROWSER_DISCONNECTED` lets the gateway
+ * settle the dispatch immediately instead of waiting out the accept timeout.
+ */
+export function sendToChannel(server: ChannelServer | undefined, envelope: MessageEnvelope): void {
+  if (server === undefined) {
+    throw new AppError('BROWSER_DISCONNECTED', 'Browser channel server is not running', {
+      retryable: true,
+    });
+  }
+  if (server.send(envelope) === 0) {
+    throw new AppError('BROWSER_DISCONNECTED', 'Browser extension is not connected', {
+      retryable: true,
+    });
+  }
 }
 
 function readTaskId(envelope: MessageEnvelope): string | undefined {
@@ -372,17 +333,10 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
   // The gateway is created before the server because the core transport and the
   // gateway's own send path must exist during container construction. The
   // holder lets the server be attached later without exposing mutable state.
-  const holder: { server: NativeMessagingServer | undefined } = { server: undefined };
+  const holder: { server: ChannelServer | undefined } = { server: undefined };
 
   const gateway = new ExtensionGateway({
-    send: (envelope) => {
-      if (holder.server === undefined) {
-        throw new AppError('BROWSER_DISCONNECTED', 'Native messaging server is not running', {
-          retryable: true,
-        });
-      }
-      holder.server.send(envelope);
-    },
+    send: (envelope) => sendToChannel(holder.server, envelope),
   });
 
   const transport: CollectionTransport = {

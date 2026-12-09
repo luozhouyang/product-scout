@@ -2,17 +2,18 @@ import { newId } from '@product-scout/shared';
 import type { MessageEnvelope } from '@product-scout/contracts';
 
 import type { ResultRecord, TaskRecord } from '../storage/db';
-import type { NativeClient } from './native-client';
+import type { ChannelClient } from './channel-client';
 
 /**
  * Builds and sends extension → desktop envelopes after state is persisted.
  *
- * `NativeClient.send` queues while the port is closed, so callers never need to
- * care about connection state; ordering is preserved by the client's outbox.
+ * `ChannelClient.send` queues while the channel is closed, so callers never
+ * need to care about connection state; ordering is preserved by the client's
+ * outbox.
  */
 export class OutboundMessenger {
   constructor(
-    private readonly client: NativeClient,
+    private readonly client: ChannelClient,
     private readonly now: () => string = () => new Date().toISOString(),
   ) {}
 

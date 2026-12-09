@@ -1,9 +1,5 @@
 import { createLanguageModel, type AiModelConfig } from '@product-scout/agent-runtime';
-import type {
-  AiProvider,
-  AiProviderKind,
-  AiTestProviderResult,
-} from '@product-scout/contracts';
+import type { AiProvider, AiProviderKind, AiTestProviderResult } from '@product-scout/contracts';
 import { AppError, REDACTED } from '@product-scout/shared';
 import type { LanguageModel } from 'ai';
 import { generateText } from 'ai';

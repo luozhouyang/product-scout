@@ -1,8 +1,4 @@
-import type {
-  CollectAction,
-  CollectPlatform,
-  MessageEnvelope,
-} from '@product-scout/contracts';
+import type { CollectAction, CollectPlatform, MessageEnvelope } from '@product-scout/contracts';
 import { AppError, newId } from '@product-scout/shared';
 
 import type { CheckpointStore } from '../storage/checkpoint-store';

@@ -1,13 +1,12 @@
-import { rm } from 'node:fs/promises';
-
 import type { CoreContainer } from '@product-scout/core/container';
 import { EventBus } from '@product-scout/core';
 import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExtensionGateway } from '../native-messaging/gateway';
+import { ExtensionGateway } from '../channel/gateway';
+import type { ChannelServer } from '../channel/server.ts';
 import type { AppPaths } from '../app-paths';
-import { DesktopContainer } from './container';
+import { DesktopContainer, sendToChannel } from './container';
 
 // `app-paths` imports Electron; the container itself is Electron-free.
 vi.mock('electron', () => ({
@@ -27,7 +26,6 @@ const APP_PATHS: AppPaths = {
   logs: '/tmp/pi-container-test/logs',
   cache: '/tmp/pi-container-test/cache',
   skills: '/tmp/pi-container-test/skills',
-  nativeHostConfig: '/tmp/pi-container-test/native-host/config.json',
 };
 
 interface CollectionStub {
@@ -46,7 +44,7 @@ interface Harness {
   order: string[];
 }
 
-function createHarness(): Harness {
+function createHarness(options: { channelPort?: number; appVersion?: string } = {}): Harness {
   const order: string[] = [];
   const events = new EventBus();
   const collection: CollectionStub = {
@@ -75,7 +73,7 @@ function createHarness(): Harness {
     acceptTimeoutMs: 1_000,
     now: () => new Date(NOW),
   });
-  const container = new DesktopContainer(APP_PATHS, core, gateway);
+  const container = new DesktopContainer(APP_PATHS, core, gateway, options);
   return { container, gateway, collection, order };
 }
 
@@ -221,12 +219,43 @@ describe('DesktopContainer', () => {
     expect(harness.order).toEqual(['idle', 'close']);
   });
 
-  it('caches the native host token even if the config file is removed', async () => {
-    const first = await harness.container.getNativeHostConfig();
-    await rm(harness.container.appPaths.nativeHostConfig, { force: true });
-    const second = await harness.container.getNativeHostConfig();
+  it('starts the channel server on an ephemeral port and reports unpaired status', async () => {
+    const local = createHarness({ channelPort: 0, appVersion: '0.1.0' });
+    await local.container.start();
+    try {
+      const response = await fetch(`http://127.0.0.1:${local.container.channelStatus.port}/health`);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        service: 'product-intelligence',
+        auth: 'unpaired',
+      });
+      expect(local.container.channelStatus).toMatchObject({ connected: false });
+      expect(local.container.pairing.status()).toMatchObject({ auth: 'unpaired' });
+    } finally {
+      await local.container.stop();
+    }
+  });
 
-    expect(second.token).toBe(first.token);
-    expect(second.socketPath).toBe(first.socketPath);
+  it('treats a send with no connected socket as a retryable BROWSER_DISCONNECTED', () => {
+    expect(() => sendToChannel(undefined, envelope('collect.task', {}))).toThrow(
+      expect.objectContaining({ code: 'BROWSER_DISCONNECTED', retryable: true }),
+    );
+
+    const disconnectedServer = { send: () => 0 } as unknown as ChannelServer;
+    expect(() => sendToChannel(disconnectedServer, envelope('collect.task', {}))).toThrow(
+      expect.objectContaining({ code: 'BROWSER_DISCONNECTED', retryable: true }),
+    );
+  });
+
+  it('revokes the pairing and disconnects the live socket', async () => {
+    const local = createHarness({ channelPort: 0, appVersion: '0.1.0' });
+    await local.container.start();
+    try {
+      const revokeSpy = vi.spyOn(local.container, 'disconnectChannel');
+      await expect(local.container.revokePairing()).resolves.toBe(false);
+      expect(revokeSpy).toHaveBeenCalledWith(4004, 'Revoked');
+    } finally {
+      await local.container.stop();
+    }
   });
 });

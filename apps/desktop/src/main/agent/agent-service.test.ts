@@ -513,9 +513,13 @@ describe('AgentService streaming', () => {
     expect(running).toMatchObject({ id: 'call-1', tool: 'lookup', input: { query: 'widget' } });
     expect(running?.startedAt).toBe(NOW);
     expect(repository.toolCalls[0]?.completedAt).toBe(NOW);
-    expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
-      'done',
-    );
+    // The assistant message is persisted when the second model step ends,
+    // which can trail the tool-call write under load.
+    await vi.waitFor(() => {
+      expect(repository.messages.find((message) => message.role === 'assistant')?.content).toBe(
+        'done',
+      );
+    });
   });
 
   it('persists the MCP server and original name for an external tool call', async () => {
@@ -1563,9 +1567,9 @@ describe('AgentService deleting an active session', () => {
   it('stops the active run and ignores its late writes', async () => {
     const repository = createRepository();
     const streams = new AgentStreamRegistry();
-    // `releaseRun` disposes the buffer once from `deleteSession` and once from
-    // the run's own `finally`, so two calls means the aborted run fully
-    // unwound before the assertions.
+    // `releaseRun` disposes the buffer once from `deleteSession`, once from the
+    // run's own `finally`, and once from the settle handler, so two calls mean
+    // the aborted run fully unwound before the assertions.
     const dispose = vi.spyOn(streams, 'dispose');
     const model = stalledToolModel();
     const service = createService(repository, {
@@ -1586,6 +1590,9 @@ describe('AgentService deleting an active session', () => {
     const toolHistoryAtDelete = repository.toolCallHistory.length;
 
     expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    expect(
+      sender.payloads.some((payload) => (payload['chunk'] as { type?: string }).type === 'abort'),
+    ).toBe(true);
 
     await vi.waitFor(() => {
       expect(dispose.mock.calls.length).toBeGreaterThanOrEqual(2);
@@ -1624,5 +1631,72 @@ describe('AgentService deleting an active session', () => {
     expect(repository.sessions.has('s1')).toBe(false);
     expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: false });
     expect(service.deleteSession({ sessionId: 'missing' })).toEqual({ deleted: false });
+  });
+});
+
+describe('AgentService session tombstones', () => {
+  it('clears the tombstone once an aborted run settles', async () => {
+    const repository = createRepository();
+    const streams = new AgentStreamRegistry();
+    const dispose = vi.spyOn(streams, 'dispose');
+    const models = [stalledToolModel(), streamModel(textChunks('fresh answer'))];
+    let next = 0;
+    const service = createService(repository, {
+      createModel: () => models[next++] ?? streamModel(textChunks('fresh answer')),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4, lookupTool),
+      streams,
+    });
+    const sender = recordingSender();
+
+    await service.startChat(startInput(), sender);
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]?.status).toBe('running');
+    });
+
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+    // The settle handler runs after the aborted run's own `finally`; a third
+    // dispose means the tombstone has been cleared.
+    await vi.waitFor(() => {
+      expect(dispose.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+
+    // A tombstone left behind would suppress this run's assistant message.
+    await service.startChat(startInput(), sender);
+    await vi.waitFor(() => {
+      expect(
+        repository.messages.some(
+          (message) => message.sessionId === 's1' && message.role === 'assistant',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('does not tombstone a session deleted while idle', async () => {
+    const repository = createRepository();
+    repository.sessions.set('s1', {
+      id: 's1',
+      goal: 'Find niches',
+      status: 'completed',
+      createdAt: NOW,
+      metadata: {},
+    });
+    const service = createService(repository, {
+      createModel: () => streamModel(textChunks('fresh answer')),
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+    const sender = recordingSender();
+
+    expect(service.deleteSession({ sessionId: 's1' })).toEqual({ deleted: true });
+
+    // No run was active, so nothing can write late; a tombstone would only
+    // survive and suppress this new run's persistence.
+    await service.startChat(startInput(), sender);
+    await vi.waitFor(() => {
+      expect(
+        repository.messages.some(
+          (message) => message.sessionId === 's1' && message.role === 'assistant',
+        ),
+      ).toBe(true);
+    });
   });
 });

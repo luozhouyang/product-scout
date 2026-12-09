@@ -347,8 +347,12 @@ function ResearchTaskActions({ task, refetch, onRenamed, onDeleted }: ResearchTa
     setNotice(undefined);
     void (async () => {
       try {
-        await invokeIpc('research.delete', { id: task.id });
-        onDeleted();
+        const result = await invokeIpc('research.delete', { id: task.id });
+        if (result.deleted) {
+          onDeleted();
+        } else {
+          setNotice('research.running.delete.alreadyDeleted');
+        }
         await refetch();
       } catch (caught) {
         setActionError(toActionError(caught, t('research.running.actionError.fallback')));

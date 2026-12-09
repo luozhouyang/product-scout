@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import { app } from 'electron';
 
@@ -14,7 +14,6 @@ export interface AppPaths {
   logs: string;
   cache: string;
   skills: string;
-  nativeHostConfig: string;
 }
 
 /**
@@ -35,7 +34,6 @@ export function createAppPaths(userData: string = app.getPath('userData')): AppP
     logs: join(userData, 'logs'),
     cache: join(userData, 'cache'),
     skills: join(userData, 'skills'),
-    nativeHostConfig: join(userData, 'native-host', 'config.json'),
   };
 
   for (const directory of [
@@ -52,7 +50,6 @@ export function createAppPaths(userData: string = app.getPath('userData')): AppP
   ]) {
     mkdirSync(directory, { recursive: true });
   }
-  mkdirSync(dirname(paths.nativeHostConfig), { recursive: true });
 
   return paths;
 }

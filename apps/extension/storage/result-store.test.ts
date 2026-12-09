@@ -2,7 +2,7 @@ import type { MessageEnvelope } from '@product-scout/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { OutboundMessenger } from '../messaging/outbound';
-import type { NativeClient } from '../messaging/native-client';
+import type { ChannelClient } from '../messaging/channel-client';
 import { ResultStore, deriveResultId } from './result-store';
 import { TaskStore } from './task-store';
 
@@ -109,7 +109,7 @@ describe('ResultStore.ingest', () => {
       send: (envelope: MessageEnvelope) => {
         sent.push(envelope);
       },
-    } as unknown as NativeClient;
+    } as unknown as ChannelClient;
     const messenger = new OutboundMessenger(client, () => EXTRACTED_AT);
 
     const outcome = await results.ingest(

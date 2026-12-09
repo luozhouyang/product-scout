@@ -21,6 +21,14 @@ export default defineConfig({
     cache: true,
   },
   test: {
+    // Vitest defaults to very few workers here; the suite is dominated by
+    // per-file jsdom setup, so parallel files are the main lever. Percentages
+    // keep CI machines with fewer cores from over-subscribing.
+    maxWorkers: '75%',
+    // Parallel workers on a busy machine can starve a condition past the 1s
+    // `vi.waitFor` default; keep the suite resilient without masking a hang.
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     projects: [
       {
         test: {

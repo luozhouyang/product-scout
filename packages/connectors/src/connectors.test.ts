@@ -406,7 +406,7 @@ describe('collection gateway failure mapping', () => {
   it('maps a disconnected browser to unavailable and keeps the original code', async () => {
     const connector = new EtsyConnector({
       gateway: failingGateway(
-        new CollectionGatewayError('BROWSER_DISCONNECTED', 'Native host disconnected', {
+        new CollectionGatewayError('BROWSER_DISCONNECTED', 'Extension client disconnected', {
           retryable: true,
         }),
       ),

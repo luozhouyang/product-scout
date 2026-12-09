@@ -11,9 +11,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "test": "vp test",
-    "package:native-host": "pnpm --filter @product-scout/native-host build",
-    "package": "pnpm run package:native-host && node build/assert-native-host.mjs && electron-vite build && electron-builder",
-    "package:dir": "pnpm run package:native-host && node build/assert-native-host.mjs && electron-vite build && electron-builder --dir"
+    "package": "electron-vite build && electron-builder",
+    "package:dir": "electron-vite build && node scripts/package-dir.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.115",
@@ -38,7 +37,8 @@
     "pino": "^10.4.0",
     "pino-roll": "^4.0.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
@@ -48,6 +48,7 @@
     "@types/node": "catalog:",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@types/ws": "catalog:",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "45.6.1",
     "electron-builder": "^26.18.0",

@@ -47,7 +47,6 @@
 │   ├── mcp-server/     # MCP 工具、资源、进程内客户端、stdio Server
 │   └── ui/             # shadcn/Base UI + Tailwind 组件
 ├── skills/             # 六大研究 Skill + 平台 Skill
-├── resources/native-host/ # Native Messaging Host（pkg 单文件）
 ├── tools/              # 边界检查等仓库工具
 ├── tests/              # 集成、fixture、Playwright E2E
 └── docs/               # 本地设计/验收文档（gitignored）
@@ -55,18 +54,18 @@
 
 ## 常用命令
 
-| 命令                                                | 作用                                              |
-| --------------------------------------------------- | ------------------------------------------------- |
-| `pnpm install`                                      | 安装依赖                                          |
-| `pnpm dev`                                          | 启动桌面开发环境                                  |
-| `pnpm check`                                        | 格式检查 + lint + 类型检查                        |
-| `pnpm check:fix`                                    | 自动格式化并修复可修复的 lint 问题                |
-| `pnpm check:boundaries`                             | 校验 workspace 依赖边界                           |
-| `pnpm test`                                         | 运行全部单元/集成测试                             |
-| `pnpm build`                                        | 构建全部 workspace（native-host 使用本机 target） |
-| `pnpm ready`                                        | check + boundaries + test + build                 |
-| `pnpm --filter @product-scout/desktop build` | 只构建桌面应用                                    |
-| `pnpm exec playwright test`                         | 运行 E2E（不可用时自动跳过）                      |
+| 命令                                         | 作用                               |
+| -------------------------------------------- | ---------------------------------- |
+| `pnpm install`                               | 安装依赖                           |
+| `pnpm dev`                                   | 启动桌面开发环境                   |
+| `pnpm check`                                 | 格式检查 + lint + 类型检查         |
+| `pnpm check:fix`                             | 自动格式化并修复可修复的 lint 问题 |
+| `pnpm check:boundaries`                      | 校验 workspace 依赖边界            |
+| `pnpm test`                                  | 运行全部单元/集成测试              |
+| `pnpm build`                                 | 构建全部 workspace                 |
+| `pnpm ready`                                 | check + boundaries + test + build  |
+| `pnpm --filter @product-scout/desktop build` | 只构建桌面应用                     |
+| `pnpm exec playwright test`                  | 运行 E2E（不可用时自动跳过）       |
 
 ## 开发与验证
 
@@ -78,19 +77,16 @@ pnpm test
 pnpm build
 ```
 
-测试不访问外网。E2E 需要先构建桌面应用并安装 Electron；缺失时 `test.skip` 而不是伪造通过。Native Host 发布构建使用 `pnpm --filter @product-scout/native-host build:release`（多平台 target）；本机 `build` 只打包 host target，避免跨架构 base binary 在本地失败。
+测试不访问外网。E2E 需要先构建桌面应用并安装 Electron；缺失时 `test.skip` 而不是伪造通过。
 
 ## 扩展加载
 
 1. 构建扩展：`pnpm --filter @product-scout/extension build`。
 2. Chrome/Edge 打开 `chrome://extensions`，启用开发者模式。
 3. “加载已解压的扩展程序”，选择 `apps/extension/.output/chrome-mv3`。
-4. 开发模式还需构建本机 Native Host：`pnpm --filter @product-scout/native-host build`。
-5. 在桌面设置 → Extension 中填写扩展 ID 并 **Save ID**，再点 **Install for Chrome**。
+4. 启动桌面应用；扩展会自动连接本机通道，首次连接时在桌面弹窗中批准配对。
 
-扩展 ID 由加载目录的绝对路径决定。重新构建后请覆盖同一目录再点“重新加载”，不要换目录加载，否则 ID 会变化，需要重新保存 ID 并安装 Native Host。
-
-桌面与扩展通过本地 Socket + Native Messaging 通信；采集失败、验证码、403/429 会显式停止并提示，不实现绕过。
+桌面与扩展通过本机 WebSocket 通道通信（默认端口 `47831`）；采集失败、验证码、403/429 会显式停止并提示，不实现绕过。
 
 ## 安全与数据
 

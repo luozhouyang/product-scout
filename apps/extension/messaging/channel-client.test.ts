@@ -1,0 +1,259 @@
+import type { MessageEnvelope } from '@product-scout/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ChannelClient, type ChannelSocketLike, type ChannelTokenStore } from './channel-client.ts';
+
+const TIMESTAMP = '2026-12-08T00:00:00.000Z';
+
+class FakeSocket implements ChannelSocketLike {
+  readonly sent: string[] = [];
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  readyState = 0;
+  closeCode: number | undefined;
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(code?: number): void {
+    this.closeCode = code;
+    this.readyState = 3;
+    this.onclose?.({ code: code ?? 1000, reason: '' } as CloseEvent);
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.(new Event('open'));
+  }
+
+  receive(payload: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+  }
+
+  serverClose(code: number): void {
+    this.readyState = 3;
+    this.onclose?.({ code, reason: '' } as CloseEvent);
+  }
+}
+
+class MemoryTokenStore implements ChannelTokenStore {
+  token: string | undefined;
+  async read(): Promise<string | undefined> {
+    return this.token;
+  }
+  async write(token: string): Promise<void> {
+    this.token = token;
+  }
+  async clear(): Promise<void> {
+    this.token = undefined;
+  }
+}
+
+function envelope(): MessageEnvelope {
+  return {
+    id: 'message-1',
+    version: '1',
+    timestamp: TIMESTAMP,
+    type: 'task.progress',
+    source: 'extension',
+    target: 'desktop',
+    payload: { taskId: 'task-1', progress: 0.5 },
+  };
+}
+
+let sockets: FakeSocket[];
+let store: MemoryTokenStore;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sockets = [];
+  store = new MemoryTokenStore();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function createClient(): ChannelClient {
+  return new ChannelClient({
+    baseReconnectDelayMs: 10,
+    maxReconnectDelayMs: 1_000,
+    tokenStore: store,
+    fetchHealth: async () => ({
+      service: 'product-intelligence',
+      protocolVersion: 1,
+      appVersion: '0.1.0',
+      auth: 'unpaired',
+    }),
+    createSocket: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    },
+  });
+}
+
+describe('ChannelClient', () => {
+  it('opens the socket and sends hello without a token on first use', async () => {
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+
+    expect(JSON.parse(sockets[0]?.sent[0] ?? '{}')).toMatchObject({
+      type: 'channel.hello',
+      protocolVersion: 1,
+    });
+    expect(JSON.parse(sockets[0]?.sent[0] ?? '{}').token).toBeUndefined();
+    client.disconnect();
+  });
+
+  it('stores the token from channel.paired and flushes the outbox after ready', async () => {
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    client.send(envelope());
+
+    expect(sockets[0]?.sent).toHaveLength(1);
+    sockets[0]?.receive({ type: 'channel.paired', protocolVersion: 1, token: 'a'.repeat(64) });
+
+    await vi.waitFor(() => {
+      expect(store.token).toBe('a'.repeat(64));
+      expect(client.isReady).toBe(true);
+      expect(sockets[0]?.sent).toHaveLength(2);
+    });
+    expect(JSON.parse(sockets[0]?.sent[1] ?? '{}')).toMatchObject({ type: 'task.progress' });
+    client.disconnect();
+  });
+
+  it('sends the stored token on later connections', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+
+    expect(JSON.parse(sockets[0]?.sent[0] ?? '{}')).toMatchObject({ token: 'b'.repeat(64) });
+    client.disconnect();
+  });
+
+  it('reports desktop-offline when health fails and retries with backoff', async () => {
+    const client = new ChannelClient({
+      baseReconnectDelayMs: 10,
+      maxReconnectDelayMs: 1_000,
+      tokenStore: store,
+      fetchHealth: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+
+    await client.connect();
+    expect(client.status.status).toBe('desktop-offline');
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sockets).toHaveLength(0);
+    client.disconnect();
+  });
+
+  it('reports unauthorized on AUTH_FAILED and clears the stored token', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({
+      type: 'channel.error',
+      code: 'AUTH_FAILED',
+      message: 'Token rejected',
+    });
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+    client.disconnect();
+  });
+
+  it('reports unauthorized on a REVOKED error and does not reconnect', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({
+      type: 'channel.error',
+      code: 'REVOKED',
+      message: 'Authorization was revoked',
+    });
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+    // A terminal revoke must not schedule a reconnect.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('treats a 4004 close as a terminal revoke without reconnecting', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.serverClose(4004);
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('does not flush queued envelopes during the pairing window', async () => {
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    client.send(envelope());
+
+    expect(sockets[0]?.sent).toHaveLength(1);
+    sockets[0]?.receive({ type: 'channel.pairing', protocolVersion: 1, requestId: 'req-1' });
+
+    expect(client.status.status).toBe('pairing');
+    expect(client.isReady).toBe(false);
+    expect(sockets[0]?.sent).toHaveLength(1);
+    client.disconnect();
+  });
+
+  it('reconnects after AUTH_FAILED and sends hello without the cleared token', async () => {
+    store.token = 'b'.repeat(64);
+    const client = createClient();
+    await client.connect();
+    sockets[0]?.open();
+    sockets[0]?.receive({
+      type: 'channel.error',
+      code: 'AUTH_FAILED',
+      message: 'Token rejected',
+    });
+
+    await vi.waitFor(() => {
+      expect(client.status.status).toBe('unauthorized');
+      expect(store.token).toBeUndefined();
+    });
+
+    client.send(envelope());
+    await client.connect();
+    expect(sockets).toHaveLength(2);
+
+    sockets[1]?.open();
+    expect(JSON.parse(sockets[1]?.sent[0] ?? '{}')).toMatchObject({ type: 'channel.hello' });
+    expect(JSON.parse(sockets[1]?.sent[0] ?? '{}').token).toBeUndefined();
+    client.disconnect();
+  });
+});

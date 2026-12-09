@@ -23,6 +23,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.productIntelligence = {
+    on: vi.fn(() => vi.fn()),
+    invoke: vi.fn(),
+  } as unknown as Window['productIntelligence'];
 });
 
 describe('RootLayout', () => {

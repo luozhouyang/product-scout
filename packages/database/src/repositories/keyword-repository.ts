@@ -1,10 +1,6 @@
 import { asc, count, desc, eq, inArray, type SQL } from 'drizzle-orm';
 
-import type {
-  Keyword,
-  KeywordObservation,
-  TrendObservation,
-} from '@product-scout/contracts';
+import type { Keyword, KeywordObservation, TrendObservation } from '@product-scout/contracts';
 
 import type { DatabaseClient } from '../client.ts';
 import { keywordObservations, keywords, trendObservations } from '../schema/index.ts';

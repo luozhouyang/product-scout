@@ -14,7 +14,7 @@ import type {
  * Injectable port between the desktop connectors and the browser extension.
  *
  * The production implementation (`createExtensionCollectionGateway`) sends one
- * `collect.task` through the native-messaging `ExtensionGateway.sendTask` and
+ * `collect.task` through the browser-channel `ExtensionGateway.sendTask` and
  * resolves with the aggregated result chunks. Tests supply a deterministic
  * fake; connectors never synthesise marketplace records themselves.
  */
@@ -97,7 +97,7 @@ function isFailureStatus(value: unknown): value is CollectionGatewayFailureStatu
 
 /**
  * Reads the stable error code from either the in-process `code` field or the
- * native-messaging `errorCode` field. The extension emits `errorCode`, while
+ * channel `errorCode` field. The extension emits `errorCode`, while
  * desktop `AppError` uses `code`. The desktop bridge also preserves the
  * extension code as `context.extensionErrorCode` when normalizing anti-bot
  * failures, so that nested field is read defensively too.

@@ -237,10 +237,11 @@ export class AgentService {
   /** sessionId → the single run allowed to be active for that session. */
   private readonly activeRunBySession = new Map<string, string>();
   /**
-   * Session ids deleted during this process's lifetime. A run that was active
-   * when its session was deleted may still unwind and try to write its final
-   * status, assistant message, usage or tool rows; every such write is skipped
-   * so a deleted session can never be resurrected with `DEFAULT_GOAL`.
+   * Session ids whose run was still active when the session was deleted. Such
+   * a run may unwind and try to write its final status, assistant message,
+   * usage or tool rows; every such write is skipped so a deleted session can
+   * never be resurrected with `DEFAULT_GOAL`. The id is removed once the run
+   * settles, so the set is bounded by in-flight runs, not by deletes.
    */
   private readonly deletedSessions = new Set<string>();
 
@@ -314,19 +315,26 @@ export class AgentService {
     // owns its own failure handling; this catch is a last-resort guard so a
     // bug cannot swallow the error.
     queueMicrotask(() => {
-      void this.runChat(runId, input, controller.signal).catch((error: unknown) => {
-        try {
-          this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
-          this.saveSessionStatus(
-            input.sessionId,
-            controller.signal.aborted ? 'cancelled' : 'failed',
-          );
-        } catch {
-          // A persistence failure here must not become an unhandled rejection.
-        } finally {
+      void this.runChat(runId, input, controller.signal)
+        .catch((error: unknown) => {
+          try {
+            this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
+            this.saveSessionStatus(
+              input.sessionId,
+              controller.signal.aborted ? 'cancelled' : 'failed',
+            );
+          } catch {
+            // A persistence failure here must not become an unhandled rejection.
+          }
+        })
+        .finally(() => {
           this.releaseRun(runId, input.sessionId);
-        }
-      });
+          // The run and its last-resort error path have fully settled, so a
+          // tombstone from deleting it can no longer suppress a real write.
+          // Clearing it here keeps `deletedSessions` bounded by in-flight runs
+          // instead of growing for the whole process lifetime.
+          this.deletedSessions.delete(input.sessionId);
+        });
     });
 
     return { runId };
@@ -394,8 +402,15 @@ export class AgentService {
     const { sessionId } = input;
     const activeRunId = this.activeRunBySession.get(sessionId);
 
-    this.deletedSessions.add(sessionId);
     if (activeRunId !== undefined) {
+      // Tombstone before the abort so the run cannot write a late status,
+      // message, usage or tool row while it unwinds. The run's settle handler
+      // clears it once that unwind is complete; an idle session needs no
+      // tombstone because nothing can write for it.
+      this.deletedSessions.add(sessionId);
+      // Give a renderer still showing this run a terminal chunk before the
+      // replay buffer is released.
+      this.streams.push(activeRunId, { type: 'abort' });
       this.controllers.get(activeRunId)?.abort();
       this.releaseRun(activeRunId, sessionId);
     }

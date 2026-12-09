@@ -237,7 +237,7 @@ describe('CollectionService', () => {
       sendTask: vi.fn(async () => {
         attempts += 1;
         if (attempts === 1) {
-          throw new AppError('BROWSER_DISCONNECTED', 'native host disconnected', {
+          throw new AppError('BROWSER_DISCONNECTED', 'extension client disconnected', {
             retryable: true,
           });
         }

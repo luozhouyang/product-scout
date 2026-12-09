@@ -2,7 +2,7 @@ import type { ResearchService } from '@product-scout/core';
 import type { IpcInput, IpcOutput } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 
-import { deleteReportFile } from '../../services/report-file.ts';
+import { deleteReportFileDetailed } from '../../services/report-file.ts';
 import { RESEARCH_CONTROL_CHANNELS, createResearchControlIpcHandlers } from './research-controls';
 
 /**
@@ -66,23 +66,31 @@ export function createResearchIpcHandlers(
       return updated;
     },
     'research.delete': async (input) => {
+      const reportsDir = dependencies.reportsDir;
+      // Remove report files before the service deletes the rows, so a failed
+      // unlink keeps the task retryable instead of leaving an unreachable
+      // file behind. Unsafe/absent paths are skipped by the helper.
+      const result = (await research.delete(
+        input.id,
+        reportsDir === undefined
+          ? {}
+          : {
+              removeReportFiles: async (filePaths) => {
+                const statuses = await Promise.all(
+                  filePaths.map((filePath) => deleteReportFileDetailed(reportsDir, filePath)),
+                );
+                if (statuses.includes('failed')) {
+                  throw new AppError('INTERNAL_ERROR', 'Report files could not be removed', {
+                    context: { reason: 'unlink_failed', taskId: input.id },
+                  });
+                }
+              },
+            },
+      )) as boolean | { deleted: boolean; reportFilePaths: string[] };
+
       // The typed service returns a result object; the boolean branch keeps
       // narrow injected services (router tests) working without file cleanup.
-      const result = (await research.delete(input.id)) as
-        | boolean
-        | { deleted: boolean; reportFilePaths: string[] };
-      const deleted = typeof result === 'boolean' ? result : result.deleted;
-      const reportFilePaths = typeof result === 'boolean' ? [] : result.reportFilePaths;
-
-      // The service captured every report path before deleting the rows. Files
-      // outside the reports root (or symlinks) are ignored by the helper.
-      if (dependencies.reportsDir !== undefined) {
-        const reportsDir = dependencies.reportsDir;
-        await Promise.all(
-          reportFilePaths.map((filePath) => deleteReportFile(reportsDir, filePath)),
-        );
-      }
-      return { deleted };
+      return { deleted: typeof result === 'boolean' ? result : result.deleted };
     },
     'research.start': async (input) => research.start(input.id),
     ...createResearchControlIpcHandlers(research),

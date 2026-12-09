@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 
 import { AppSidebar, findNavItem } from '../components/app-sidebar';
 import { LanguageToggle } from '../components/language-toggle';
+import { PairingApprovalDialog } from '../features/extension/pairing-approval-dialog';
 import { useT } from '../i18n';
 import { applyTheme, cycleTheme, resolveTheme, useTheme } from '../stores/ui-store';
 
@@ -72,6 +73,7 @@ export function RootLayout({ path, children }: RootLayoutProps) {
 
   return (
     <TooltipProvider>
+      <PairingApprovalDialog />
       <SidebarProvider>
         <AppSidebar path={path} />
         <SidebarInset>

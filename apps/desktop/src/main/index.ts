@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import {
@@ -11,6 +11,8 @@ import {
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-scout/agent-runtime';
+import type { IpcEventChannel } from '@product-scout/contracts';
+import { AgentRepository } from '@product-scout/database';
 import {
   McpConnectionManager,
   RateLimiter,
@@ -19,12 +21,15 @@ import {
   createAiSdkMcpClient,
   secretKeyFor,
 } from '@product-scout/mcp-client';
-import { AgentRepository } from '@product-scout/database';
 import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
 import { createAppPaths } from './app-paths';
+import { cleanupLegacyNativeMessaging } from './channel/legacy-cleanup.ts';
+import { createDesktopChannelService, type ChannelService } from './channel/service';
+import { ChannelStateStore } from './channel/state-store.ts';
+import { createStatusForwarder } from './channel/status-forwarder';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
@@ -44,10 +49,7 @@ import { buildContentSecurityPolicy, installCsp } from './security/csp';
 import { resolveDevServerUrl } from './security/dev-mode';
 import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
-import {
-  createDesktopExtensionService,
-  resolveDevelopmentNativeHostPath,
-} from './native-messaging/host-installer';
+import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
@@ -59,6 +61,24 @@ import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
 
 const APP_NAME = 'Product Intelligence';
+
+/**
+ * Loopback channel port. E2E specs run in parallel and each needs its own
+ * port; the Playwright config sets `PI_CHANNEL_PORT=0` so the OS assigns a
+ * free one. Unset (or invalid) keeps the documented production default.
+ */
+function readChannelPort(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    return undefined;
+  }
+  return port;
+}
+
+const channelPortOverride = readChannelPort(process.env.PI_CHANNEL_PORT);
 
 app.setName(APP_NAME);
 // Enforced before the app is ready so every renderer is sandboxed, including
@@ -77,6 +97,18 @@ let appLogger: Logger | undefined;
 let shuttingDown = false;
 /** Set once MCP resources exist so the quit hook can release them. */
 let shutdownMcp: () => void = () => undefined;
+
+// Assigned inside `bootstrap` once the main window exists. A second launch
+// focuses this window instead of running a second copy against the same port.
+let focusExistingWindow: (() => void) | undefined;
+
+// Only one instance may own the loopback channel port. A second launch quits
+// immediately (rather than binding a dead channel) and instead surfaces the
+// already-running window.
+const hasSingleInstanceLock = acquireSingleInstanceLock({
+  app,
+  focusExistingWindow: () => focusExistingWindow?.(),
+});
 
 app.on('before-quit', (event) => {
   if (shuttingDown || desktopContainer === undefined) {
@@ -102,6 +134,26 @@ async function bootstrap(): Promise<void> {
   appLogger = logger;
   logger.info({ userData: appPaths.userData }, 'product intelligence starting');
 
+  // One-time removal of the native messaging configuration written by the
+  // pre-WebSocket transport. Idempotent: the version marker is only recorded
+  // after a fully successful pass, and any failure (including an unreadable
+  // state file) is logged without blocking startup so the next launch retries.
+  try {
+    const startupStateStore = new ChannelStateStore(
+      path.join(appPaths.userData, 'channel', 'state.json'),
+    );
+    if ((await startupStateStore.read()).legacyCleanupVersion < 1) {
+      const result = await cleanupLegacyNativeMessaging({ userDataDir: appPaths.userData });
+      if (result.ok) {
+        await startupStateStore.update({ legacyCleanupVersion: 1 });
+      } else {
+        logger.warn({ failures: result.failures }, 'legacy native messaging cleanup incomplete');
+      }
+    }
+  } catch (error) {
+    logger.warn({ err: error }, 'legacy native messaging cleanup failed');
+  }
+
   const defaultSession = session.defaultSession;
   installCsp(defaultSession, buildContentSecurityPolicy({ devServerUrl }));
   installPermissionHandlers(defaultSession);
@@ -115,13 +167,35 @@ async function bootstrap(): Promise<void> {
     appPath: app.getAppPath(),
   });
 
+  // Forwards a validated IPC event to every renderer window. Defined before the
+  // container so the container's `onStatusChanged` callback can use it.
+  const sendToRenderers = (channelName: IpcEventChannel, payload: unknown): void => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(channelName, payload);
+      }
+    }
+  };
+
+  // The channel service is built from the container below, so it is declared
+  // up front and read lazily: connection transitions fire only once the server
+  // starts, by which point the channel service exists.
+  let channel: ChannelService | undefined;
+
+  const forwardChannelStatus = createStatusForwarder({
+    channel: () => channel,
+    send: sendToRenderers,
+  });
+
   let container: DesktopContainer;
   try {
     container = createDesktopContainer({
       appPaths,
       logger,
       migrationsFolder,
-      ...(app.isPackaged ? { resourcesPath: process.resourcesPath } : {}),
+      appVersion: app.getVersion(),
+      onStatusChanged: forwardChannelStatus,
+      ...(channelPortOverride === undefined ? {} : { channelPort: channelPortOverride }),
     });
   } catch (error) {
     // A migration/schema failure must stop startup instead of continuing with
@@ -146,14 +220,6 @@ async function bootstrap(): Promise<void> {
       }
     }
   });
-
-  try {
-    await container.start();
-  } catch (error) {
-    // A busy/stale socket must not make the whole application unusable; the
-    // settings screen can retry the connection later.
-    logger.error({ err: error }, 'native messaging server failed to start');
-  }
 
   // AI provider metadata and encrypted API keys live beside the database under
   // the app's user-data directory. Provider settings are non-secret JSON; keys
@@ -339,6 +405,16 @@ async function bootstrap(): Promise<void> {
     resolveSecrets: () => aiProviderService.listConfiguredSecrets(),
   });
 
+  // The browser channel service exposes pairing status and revocation to the
+  // renderer over the extension.* IPC channels. Its `status` reads the live
+  // container each call, so the port and pending state stay current. Revocation
+  // goes through the container so the authenticated socket is closed too.
+  channel = createDesktopChannelService({
+    pairing: container.pairing,
+    status: () => container.channelStatus,
+    revoke: () => container.revokePairing(),
+  });
+
   // Channels without a service yet resolve to a structured NOT_IMPLEMENTED
   // error, so the renderer never hits Electron's opaque missing-handler fault.
   registerIpcHandlers(
@@ -353,6 +429,7 @@ async function bootstrap(): Promise<void> {
           userDataPath: appPaths.userData,
         }),
       },
+      channel,
       research: createResearchIpcHandlers(container.core.researchService, {
         reportsDir: appPaths.reports,
       }),
@@ -385,18 +462,6 @@ async function bootstrap(): Promise<void> {
         handle: container.core.database,
         databasePath: container.databasePath,
         backupsDir: join(appPaths.database, 'backups'),
-      }),
-      extension: createDesktopExtensionService({
-        userDataDir: appPaths.userData,
-        ...(app.isPackaged
-          ? { resourcesPath: process.resourcesPath }
-          : { hostPath: resolveDevelopmentNativeHostPath({ appPath: app.getAppPath() }) }),
-        connectionStatus: () => container.extensionStatus,
-        // Reuse the live token/socket; an install must not invalidate the
-        // already-authenticated native-messaging connection.
-        nativeHostConfig: () => container.getNativeHostConfig(),
-        // The extension id is persisted through the settings UI; the service
-        // falls back to PI_EXTENSION_ID/PI_EXTENSION_IDS for development/CI.
       }),
       platforms: {
         list: () => container.core.repositories.platforms.list(),
@@ -436,14 +501,60 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const mainWindow = createMainWindow();
+  // The main window must exist before a pairing request can be surfaced, so it
+  // is created (and recreated/focused on demand) before the channel starts.
+  let mainWindow = createMainWindow();
   await loadMainWindow(mainWindow, devServerUrl);
+
+  function revealMainWindow(): void {
+    if (mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+      void loadMainWindow(mainWindow, devServerUrl);
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  }
+
+  // Expose the window-reveal helper to the `second-instance` handler registered
+  // before the app was ready.
+  focusExistingWindow = revealMainWindow;
+
+  // Pairing events are forwarded directly (not via container.events) because
+  // they also reveal/focus the window and re-read the channel status.
+  container.pairing.on('pairingRequest', (request) => {
+    revealMainWindow();
+    sendToRenderers('extension.pairingRequest', request);
+  });
+
+  // Pairing transitions (approve/deny/revoke) re-read the combined status. The
+  // container's `onStatusChanged` (wired above) covers connection transitions,
+  // so the renderer's "Connected" badge also updates after the socket goes
+  // active/disconnected, not only when pairing state changes.
+  container.pairing.on('statusChanged', () => {
+    forwardChannelStatus();
+  });
+
+  try {
+    await container.start();
+  } catch (error) {
+    // A busy/stale socket must not make the whole application unusable; the
+    // settings screen can retry the connection later. The contract has no
+    // error field for the extension status, so log it and report the channel
+    // as disconnected rather than crashing.
+    logger.error({ err: error }, 'browser channel server failed to start');
+    forwardChannelStatus();
+  }
 }
 
-app
-  .whenReady()
-  .then(bootstrap)
-  .catch((error: unknown) => {
-    console.error('Failed to start Product Intelligence', error);
-    app.quit();
-  });
+if (hasSingleInstanceLock) {
+  app
+    .whenReady()
+    .then(bootstrap)
+    .catch((error: unknown) => {
+      console.error('Failed to start Product Intelligence', error);
+      app.quit();
+    });
+}

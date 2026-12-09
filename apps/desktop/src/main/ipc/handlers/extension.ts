@@ -1,67 +1,44 @@
 import type {
   ExtensionStatus,
-  InstallNativeHostInput,
-  InstallNativeHostResult,
-  SetExtensionIdInput,
-  SetExtensionIdResult,
-  UninstallNativeHostInput,
-  UninstallNativeHostResult,
+  RespondPairingInput,
+  RespondPairingResult,
+  RevokePairingResult,
 } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 
-/**
- * Browser extension status and native-host lifecycle.
- *
- * Status must reflect the live native-messaging server/gateway. Installation
- * must go through the existing native-host installer; IPC never executes a
- * shell command itself.
- */
-export interface ExtensionService {
-  getStatus(): ExtensionStatus | Promise<ExtensionStatus>;
-  installNativeHost(
-    input: InstallNativeHostInput,
-  ): InstallNativeHostResult | Promise<InstallNativeHostResult>;
-  uninstallNativeHost(
-    input: UninstallNativeHostInput,
-  ): UninstallNativeHostResult | Promise<UninstallNativeHostResult>;
-  setExtensionId(input: SetExtensionIdInput): SetExtensionIdResult | Promise<SetExtensionIdResult>;
-}
+import type { ChannelService } from '../../channel/service.ts';
 
-export async function getExtensionStatus(
-  service: ExtensionService | undefined,
+/**
+ * Browser extension status and pairing lifecycle.
+ *
+ * Status must reflect the live browser channel; pairing decisions are made by
+ * the user through the renderer and forwarded to the channel service.
+ */
+
+export async function getChannelStatus(
+  service: ChannelService | undefined,
 ): Promise<ExtensionStatus> {
   if (service === undefined) {
-    throw new AppError('NOT_IMPLEMENTED', 'Extension status is not available yet');
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
   }
   return service.getStatus();
 }
 
-export async function installNativeHost(
-  service: ExtensionService | undefined,
-  input: InstallNativeHostInput,
-): Promise<InstallNativeHostResult> {
+export async function revokePairing(
+  service: ChannelService | undefined,
+): Promise<RevokePairingResult> {
   if (service === undefined) {
-    throw new AppError('NOT_IMPLEMENTED', 'Native host installation is not available yet');
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
   }
-  return service.installNativeHost(input);
+  return service.revokePairing();
 }
 
-export async function uninstallNativeHost(
-  service: ExtensionService | undefined,
-  input: UninstallNativeHostInput,
-): Promise<UninstallNativeHostResult> {
+export async function respondToPairing(
+  service: ChannelService | undefined,
+  input: RespondPairingInput,
+): Promise<RespondPairingResult> {
   if (service === undefined) {
-    throw new AppError('NOT_IMPLEMENTED', 'Native host uninstall is not available yet');
+    throw new AppError('NOT_IMPLEMENTED', 'Browser channel is not available');
   }
-  return service.uninstallNativeHost(input);
-}
-
-export async function setExtensionId(
-  service: ExtensionService | undefined,
-  input: SetExtensionIdInput,
-): Promise<SetExtensionIdResult> {
-  if (service === undefined) {
-    throw new AppError('NOT_IMPLEMENTED', 'Extension ID configuration is not available yet');
-  }
-  return service.setExtensionId(input);
+  return service.respondToPairing(input);
 }
