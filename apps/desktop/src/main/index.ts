@@ -348,9 +348,16 @@ async function bootstrap(): Promise<void> {
   // metadata. Both the tool set and the approval policy come from the same MCP
   // definitions, so mutating tools cannot run without user approval.
   const agentService = new AgentService({
-    resolveModel: async (sessionId) => {
-      const config = await aiProviderService.resolveDefault(sessionId);
-      return { model: createLanguageModel(config), modelId: config.model };
+    resolveModel: async (sessionId, selection) => {
+      const config =
+        selection?.providerId === undefined
+          ? await aiProviderService.resolveDefault(sessionId)
+          : await aiProviderService.resolveProvider(selection.providerId, sessionId);
+      return {
+        model: createLanguageModel(config),
+        modelId: config.model,
+        ...(selection?.reasoning === undefined ? {} : { reasoning: selection.reasoning }),
+      };
     },
     createAgent: async (model, context) => {
       const servers = (await mcpSettings.list()).filter((server) => server.enabled);
@@ -420,6 +427,7 @@ async function bootstrap(): Promise<void> {
         },
         instructions,
         toolApproval: { ...toolApproval, ...external.approval },
+        ...(context.reasoning === undefined ? {} : { reasoning: context.reasoning }),
       });
     },
     repository: new AgentRepository(container.core.database.db),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { AgentMessageSchema, AgentPlanSchema, AgentSessionSchema } from '../domain/agent.ts';
+import { ReasoningEffortSchema } from '../domain/ai.ts';
 import { EvidenceSchema } from '../domain/evidence.ts';
 import { MarketSchema, TrendObservationSchema } from '../domain/market.ts';
 import {
@@ -515,6 +516,10 @@ export const AgentChatStartInputSchema = z.object({
   skillNames: z.array(z.string().min(1)).optional(),
   /** Force-disable these skills for this run (by name). */
   disabledSkillNames: z.array(z.string().min(1)).optional(),
+  /** Enabled provider to run this turn with; defaults to the first one. */
+  providerId: IdSchema.optional(),
+  /** Portable AI SDK reasoning level; omitted means provider default. */
+  reasoning: ReasoningEffortSchema.optional(),
 });
 
 export type AgentChatStartInput = z.infer<typeof AgentChatStartInputSchema>;

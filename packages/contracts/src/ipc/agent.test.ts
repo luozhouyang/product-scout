@@ -75,6 +75,30 @@ describe('agent chat contracts', () => {
     ).toHaveLength(1);
   });
 
+  it('accepts an optional provider and reasoning level on chat start', () => {
+    const parsed = AgentChatStartInputSchema.parse({
+      sessionId: 's1',
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      trigger: 'submit-message',
+      providerId: 'p1',
+      reasoning: 'high',
+    });
+
+    expect(parsed.providerId).toBe('p1');
+    expect(parsed.reasoning).toBe('high');
+  });
+
+  it('rejects an unknown reasoning level', () => {
+    expect(() =>
+      AgentChatStartInputSchema.parse({
+        sessionId: 's1',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+        trigger: 'submit-message',
+        reasoning: 'turbo',
+      }),
+    ).toThrow();
+  });
+
   it('no longer exposes the legacy agent.* channels', () => {
     expect('agent.createSession' in IpcMap).toBe(false);
     expect('agent.plan' in IpcMap).toBe(false);

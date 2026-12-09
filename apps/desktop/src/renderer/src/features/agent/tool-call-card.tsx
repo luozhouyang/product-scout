@@ -10,16 +10,10 @@ import {
 import { useState } from 'react';
 
 import { useT, type TranslateFunction } from '../../i18n/hooks';
+import type { ToolApprovalHandler } from './tool-approval';
 import type { AgentUIMessage } from './types';
 
-/** Callback the chat hands to a pending tool card. */
-export interface ToolApprovalResponse {
-  id: string;
-  approved: boolean;
-  reason?: string;
-}
-
-export type ToolApprovalHandler = (response: ToolApprovalResponse) => void | Promise<void>;
+export type { ToolApprovalHandler, ToolApprovalResponse } from './tool-approval';
 
 /** Every static or dynamic tool part in an agent message. */
 export type AgentToolPart =
