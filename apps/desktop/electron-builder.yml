@@ -1,5 +1,9 @@
 appId: com.productintelligence.desktop
 productName: Product Intelligence
+protocols:
+  - name: Product Intelligence
+    schemes:
+      - product-intelligence
 directories:
   output: release
   buildResources: build
@@ -26,6 +30,11 @@ mac:
   entitlements: build/entitlements.mac.plist
   # Child processes inherit the same sandbox/JIT exceptions.
   entitlementsInherit: build/entitlements.mac.plist
+  # Electron ships hundreds of binary-looking locale `.pak` resources. They
+  # are sealed by the app bundle signature and need no timestamped signature of
+  # their own; signing them one by one dominates the mac build time.
+  signIgnore:
+    - '\.pak$'
   # Notarization is intentionally left to the release environment:
   # set APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID and run
   # `electron-builder --mac --publish never` from a networked release job.
