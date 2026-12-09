@@ -82,15 +82,17 @@ jobs:
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
         run: |
           set -euo pipefail
-          missing=()
-          [[ -n "${CSC_LINK:-}" ]] || missing+=("APPLE_CERTIFICATE")
-          [[ -n "${CSC_KEY_PASSWORD:-}" ]] || missing+=("APPLE_CERTIFICATE_PASSWORD")
-          [[ -n "${CSC_NAME:-}" ]] || missing+=("APPLE_SIGNING_IDENTITY")
-          [[ -n "${APPLE_API_KEY_CONTENT:-}" ]] || missing+=("APPLE_API_KEY")
-          [[ -n "${APPLE_API_KEY_ID:-}" ]] || missing+=("APPLE_API_KEY_ID")
-          [[ -n "${APPLE_API_ISSUER:-}" ]] || missing+=("APPLE_API_ISSUER")
-          if (( ${#missing[@]} > 0 )); then
-            echo "Missing required signing secrets: ${missing[*]}" >&2
+          # macOS runners still ship bash 3.2, where `set -u` rejects an empty
+          # array, so accumulate the missing names in a string instead.
+          missing=""
+          [ -n "${CSC_LINK:-}" ] || missing="$missing APPLE_CERTIFICATE"
+          [ -n "${CSC_KEY_PASSWORD:-}" ] || missing="$missing APPLE_CERTIFICATE_PASSWORD"
+          [ -n "${CSC_NAME:-}" ] || missing="$missing APPLE_SIGNING_IDENTITY"
+          [ -n "${APPLE_API_KEY_CONTENT:-}" ] || missing="$missing APPLE_API_KEY"
+          [ -n "${APPLE_API_KEY_ID:-}" ] || missing="$missing APPLE_API_KEY_ID"
+          [ -n "${APPLE_API_ISSUER:-}" ] || missing="$missing APPLE_API_ISSUER"
+          if [ -n "$missing" ]; then
+            echo "Missing required signing secrets:$missing" >&2
             echo "A tagged release must never ship an unsigned macOS build." >&2
             exit 1
           fi
@@ -114,13 +116,13 @@ jobs:
       - name: Notarize and staple the dmg
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          dmgs=(apps/desktop/release/*.dmg)
-          if (( ${#dmgs[@]} == 0 )); then
+          dmgs="$(find apps/desktop/release -maxdepth 1 -name '*.dmg' -print)"
+          if [ -z "$dmgs" ]; then
             echo "no dmg was produced" >&2
             exit 1
           fi
-          for dmg in "${dmgs[@]}"; do
+          printf '%s\n' "$dmgs" | while IFS= read -r dmg; do
+            [ -n "$dmg" ] || continue
             xcrun notarytool submit "$dmg" \
               --key "$APPLE_API_KEY" \
               --key-id "$APPLE_API_KEY_ID" \
