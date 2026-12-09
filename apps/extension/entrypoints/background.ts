@@ -355,7 +355,7 @@ class ExtensionRuntime {
     }
 
     for (const task of await this.store.list()) {
-      if (task.status === 'cancelled') {
+      if (task.kind === 'quick' || task.status === 'cancelled') {
         continue;
       }
       for (const result of await this.results.listByTask(task.taskId)) {
