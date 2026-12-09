@@ -1,10 +1,21 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import type { CoreContainer } from '@product-scout/core/container';
 import { EventBus } from '@product-scout/core';
-import type { CollectResultPayload, MessageEnvelope } from '@product-scout/contracts';
+import {
+  QUICK_COLLECT_ENVELOPE_TYPE,
+  type CollectResultPayload,
+  type MessageEnvelope,
+} from '@product-scout/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 
 import { ExtensionGateway } from '../channel/gateway';
+import { PairingManager } from '../channel/pairing.ts';
 import type { ChannelServer } from '../channel/server.ts';
+import { ChannelStateStore } from '../channel/state-store.ts';
 import type { AppPaths } from '../app-paths';
 import { DesktopContainer, sendToChannel } from './container';
 
@@ -14,6 +25,7 @@ vi.mock('electron', () => ({
 }));
 
 const NOW = '2026-12-07T00:00:00.000Z';
+const QUICK_ID = 'quick:9f4c1a2b-3d4e-4f50-8a9b-0c1d2e3f4a5b';
 
 const APP_PATHS: AppPaths = {
   userData: '/tmp/pi-container-test',
@@ -32,6 +44,7 @@ interface CollectionStub {
   handleResult: ReturnType<typeof vi.fn>;
   handleCompleted: ReturnType<typeof vi.fn>;
   handleFailed: ReturnType<typeof vi.fn>;
+  ingestQuickCollect: ReturnType<typeof vi.fn>;
   whenAllIdle: ReturnType<typeof vi.fn>;
   retryWaitingTasks: ReturnType<typeof vi.fn>;
   recoverInterruptedTasks: ReturnType<typeof vi.fn>;
@@ -44,7 +57,9 @@ interface Harness {
   order: string[];
 }
 
-function createHarness(options: { channelPort?: number; appVersion?: string } = {}): Harness {
+function createHarness(
+  options: { channelPort?: number; appVersion?: string; pairing?: PairingManager } = {},
+): Harness {
   const order: string[] = [];
   const events = new EventBus();
   const collection: CollectionStub = {
@@ -53,6 +68,7 @@ function createHarness(options: { channelPort?: number; appVersion?: string } = 
     }),
     handleCompleted: vi.fn(),
     handleFailed: vi.fn(),
+    ingestQuickCollect: vi.fn(async () => ({ status: 'accepted', taskId: QUICK_ID })),
     whenAllIdle: vi.fn(async () => {
       order.push('idle');
     }),
@@ -101,6 +117,50 @@ function resultPayload(taskId: string): CollectResultPayload {
     totalChunks: 1,
     warnings: [],
   };
+}
+
+function quickEnvelope(overrides: Record<string, unknown> = {}): MessageEnvelope {
+  return envelope(QUICK_COLLECT_ENVELOPE_TYPE, {
+    quickId: QUICK_ID,
+    platform: 'etsy',
+    action: 'listing_detail',
+    targetKind: 'listing',
+    url: 'https://www.etsy.com/listing/123',
+    pageUrl: 'https://www.etsy.com/listing/123',
+    records: [
+      {
+        platform: 'etsy',
+        externalId: '123',
+        title: 'Wall art',
+        url: 'https://www.etsy.com/listing/123',
+        images: [],
+      },
+    ],
+    extractedAt: NOW,
+    warnings: [],
+    completeness: 0.9,
+    ...overrides,
+  });
+}
+
+function openSocket(port: number): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+      origin: `chrome-extension://${'a'.repeat(32)}`,
+    });
+    socket.once('open', () => resolve(socket));
+    socket.once('error', reject);
+  });
+}
+
+function nextMessage(socket: WebSocket): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    socket.once('message', (data) => {
+      const text =
+        data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data.toString('utf8');
+      resolve(JSON.parse(text) as Record<string, unknown>);
+    });
+  });
 }
 
 let harness: Harness;
@@ -257,5 +317,76 @@ describe('DesktopContainer', () => {
     } finally {
       await local.container.stop();
     }
+  });
+
+  describe('quick add', () => {
+    it('routes quick add envelopes to the quick ingestion path', async () => {
+      await harness.container.handleEnvelope(quickEnvelope());
+
+      expect(harness.collection.ingestQuickCollect).toHaveBeenCalledTimes(1);
+      expect(harness.collection.ingestQuickCollect).toHaveBeenCalledWith(
+        expect.objectContaining({ quickId: QUICK_ID, platform: 'etsy' }),
+      );
+      expect(harness.collection.handleResult).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid quick add without ingesting', async () => {
+      await harness.container.handleEnvelope(quickEnvelope({ platform: 'amazon' }));
+
+      expect(harness.collection.ingestQuickCollect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the quota window across envelopes', async () => {
+      for (let index = 0; index < 60; index += 1) {
+        await harness.container.handleEnvelope(quickEnvelope());
+      }
+      expect(harness.collection.ingestQuickCollect).toHaveBeenCalledTimes(60);
+
+      await harness.container.handleEnvelope(quickEnvelope());
+      expect(harness.collection.ingestQuickCollect).toHaveBeenCalledTimes(60);
+    });
+
+    it('sends a collect.quick.ack to the paired extension', async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'pi-container-quick-'));
+      const pairing = new PairingManager({
+        store: new ChannelStateStore(path.join(root, 'channel', 'state.json')),
+        createToken: () => 'q'.repeat(64),
+      });
+      await pairing.load();
+      const local = createHarness({ channelPort: 0, pairing });
+      await local.container.start();
+      const socket = await openSocket(local.container.channelStatus.port);
+      try {
+        const pairingFrame = nextMessage(socket);
+        socket.send(
+          JSON.stringify({
+            type: 'channel.hello',
+            protocolVersion: 1,
+            extensionVersion: '0.1.0',
+          }),
+        );
+        await expect(pairingFrame).resolves.toMatchObject({ type: 'channel.pairing' });
+
+        const pending = pairing.pendingRequest;
+        expect(pending).toBeDefined();
+        await pairing.respondToPairing(pending!.requestId, true);
+        await expect(nextMessage(socket)).resolves.toMatchObject({ type: 'channel.paired' });
+
+        const ack = nextMessage(socket);
+        socket.send(JSON.stringify(quickEnvelope()));
+        await expect(ack).resolves.toMatchObject({
+          type: 'collect.quick.ack',
+          source: 'desktop',
+          target: 'extension',
+          correlationId: QUICK_ID,
+          payload: { quickId: QUICK_ID, status: 'accepted', retryable: false },
+        });
+        expect(local.collection.ingestQuickCollect).toHaveBeenCalledTimes(1);
+      } finally {
+        socket.close();
+        await local.container.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    });
   });
 });
