@@ -1,11 +1,20 @@
-import { DESKTOP_LAUNCH_URL, type CollectAction } from '@product-scout/contracts';
+import {
+  DESKTOP_LAUNCH_URL,
+  parseMarketplaceListing,
+  type CollectAction,
+} from '@product-scout/contracts';
 import { canonicalizeUrl } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 
 import { adapterRegistry } from '../adapters/base/registry';
-import { runExtraction, type ExtractionOutcome } from '../extractors/extraction-runtime';
+import {
+  runExtraction,
+  type ExtractionFailure,
+  type ExtractionOutcome,
+  type ExtractionSuccess,
+} from '../extractors/extraction-runtime';
 import { NavigationWatcher } from '../extractors/navigation';
 import {
   actionForPageType,
@@ -15,6 +24,12 @@ import {
 } from '../extractors/page-detector';
 import { PageObserver } from '../extractors/page-observer';
 import { INTERNAL_MESSAGE_TYPE, sendInternalRequest } from '../messaging/internal';
+import {
+  QUICK_TARGET_MESSAGE,
+  QUICK_TOAST_MESSAGE,
+  readQuickExtractMessage,
+} from '../quick-add/messages';
+import { selectCardRecord } from '../quick-add/payload';
 import { describeResponseError } from '../src/errors';
 import { initActiveLocale, t } from '../src/i18n';
 import { applyStoredTheme } from '../src/theme';
@@ -49,7 +64,39 @@ interface CollectRequest {
   url?: string;
 }
 
-type ContentMessageResponse = ContentPingResponse | ExtractionOutcome | undefined;
+interface CachedContextTarget {
+  url: string;
+  capturedAt: number;
+}
+
+interface QuickTargetResponse {
+  target: CachedContextTarget | null;
+}
+
+type QuickExtractResponse = Omit<ExtractionSuccess, 'adapter'> | ExtractionFailure;
+
+type ContentMessageResponse =
+  | ContentPingResponse
+  | ExtractionOutcome
+  | QuickTargetResponse
+  | QuickExtractResponse
+  | undefined;
+
+let contextTarget: CachedContextTarget | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function captureContextTarget(event: MouseEvent): void {
+  const element = event.target instanceof Element ? event.target : null;
+  const anchor = element?.closest<HTMLAnchorElement>(
+    'a[href*="/listing/"], a[href*="goods_id="], a[href*="goodsId="], a[href*="product_id="]',
+  );
+  const parsed =
+    anchor === null || anchor === undefined ? undefined : parseMarketplaceListing(anchor.href);
+  // Every context menu overwrites the cache, including one opened on empty
+  // space: a stale target must never be offered for the wrong element.
+  contextTarget =
+    parsed === undefined ? null : { url: parsed.canonicalUrl, capturedAt: Date.now() };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -335,6 +382,102 @@ export default defineContentScript({
         return undefined;
       }
 
+      if (message['type'] === QUICK_TARGET_MESSAGE) {
+        const fresh =
+          contextTarget !== null && Date.now() - contextTarget.capturedAt <= 60_000
+            ? contextTarget
+            : null;
+        return { target: fresh };
+      }
+
+      const quickExtract = readQuickExtractMessage(message);
+      if (quickExtract !== undefined) {
+        // Quick add is independent of the task engine: it must never touch
+        // `activeController`/`activeTaskId` or call `collect()`.
+        const current = detectPage(adapterRegistry, window.location.href, document);
+        if (current === undefined) {
+          return {
+            ok: false,
+            errorCode: 'EXTRACTION_FAILED',
+            message: '当前页面不是支持的 Etsy/Temu 页面',
+            retryable: false,
+            pageUrl: window.location.href,
+            result: {
+              data: [],
+              records: [],
+              warnings: [],
+              sourceUrl: window.location.href,
+              extractedAt: new Date().toISOString(),
+              completeness: 0,
+            },
+          };
+        }
+
+        const action = quickExtract.targetKind === 'card' ? 'search' : 'listing_detail';
+        const outcome = await runExtraction({
+          registry: adapterRegistry,
+          document,
+          url: window.location.href,
+          detection: current,
+          action,
+        });
+
+        if (!outcome.ok) return outcome;
+
+        let records = outcome.result.data;
+        if (quickExtract.targetKind === 'card') {
+          const parsedTarget = parseMarketplaceListing(quickExtract.targetUrl);
+          const selected =
+            parsedTarget === undefined
+              ? undefined
+              : selectCardRecord(outcome.result.data, parsedTarget.externalId);
+          records = selected === undefined ? [] : [selected];
+        }
+
+        if (records.length !== 1) {
+          return {
+            ok: false,
+            errorCode: 'EXTRACTION_FAILED',
+            message: '未找到该商品卡片，请打开详情页再添加',
+            retryable: false,
+            pageUrl: outcome.pageUrl,
+            result: {
+              data: [],
+              records: [],
+              warnings: [],
+              sourceUrl: outcome.pageUrl,
+              extractedAt: new Date().toISOString(),
+              completeness: 0,
+            },
+          };
+        }
+
+        return {
+          ok: true,
+          page: outcome.page,
+          action,
+          pageUrl: outcome.pageUrl,
+          durationMs: outcome.durationMs,
+          result: { ...outcome.result, data: records },
+        };
+      }
+
+      if (message['type'] === QUICK_TOAST_MESSAGE) {
+        const text = typeof message['message'] === 'string' ? message['message'].slice(0, 200) : '';
+        if (text.length > 0) {
+          setOverlay({ status: 'completed', message: text });
+          if (toastTimer !== null) clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => {
+            toastTimer = null;
+            // A running task owns the overlay; the toast must not clear it.
+            if (activeController === null) {
+              setOverlay({ status: 'idle', message: t('overlay.idle') });
+            }
+          }, 2_500);
+        }
+        return undefined;
+      }
+
       const request = parseCollectRequest(message);
       if (request !== undefined) {
         return collect(request);
@@ -344,6 +487,7 @@ export default defineContentScript({
     };
 
     browser.runtime.onMessage.addListener(listener);
+    document.addEventListener('contextmenu', captureContextTarget, true);
 
     const watcher = new NavigationWatcher();
     watcher.onChange((url) => {
@@ -383,6 +527,12 @@ export default defineContentScript({
 
     ctx.onInvalidated(() => {
       browser.runtime.onMessage.removeListener(listener);
+      document.removeEventListener('contextmenu', captureContextTarget, true);
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      contextTarget = null;
       watcher.stop();
       pageObserver.stop();
       activeController?.abort();
