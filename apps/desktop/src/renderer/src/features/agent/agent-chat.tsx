@@ -1,4 +1,6 @@
 import { useChat } from '@ai-sdk/react';
+import type { AiProvider, ReasoningEffort } from '@product-scout/contracts';
+import { resolveReasoningEffort } from '@product-scout/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
 import { Button } from '@product-scout/ui/components/button';
 import { Textarea } from '@product-scout/ui/components/textarea';
@@ -11,9 +13,12 @@ import type { FormEvent } from 'react';
 import { useT, type TranslateFunction } from '../../i18n/hooks';
 import { IpcChatTransport } from '../../lib/chat-transport';
 import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
+import { loadChatPreferences, saveChatPreferences } from './chat-preferences';
 import { MessageParts } from './message-parts';
-import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-call-card';
+import { ModelSelector } from './model-selector';
+import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-approval';
 import type { AgentUIMessage } from './types';
+import { useStickToBottom } from './use-stick-to-bottom';
 
 function statusHint(status: string, approvalPending: boolean, t: TranslateFunction): string {
   if (approvalPending) {
@@ -44,9 +49,11 @@ function roleLabel(role: AgentUIMessage['role'], t: TranslateFunction): string {
 function AgentMessage({
   message,
   onApprovalResponse,
+  stopped,
 }: {
   message: AgentUIMessage;
   onApprovalResponse: ToolApprovalHandler;
+  stopped: boolean;
 }) {
   const t = useT();
 
@@ -56,6 +63,11 @@ function AgentMessage({
         {roleLabel(message.role, t)}
       </p>
       <MessageParts message={message} onApprovalResponse={onApprovalResponse} />
+      {stopped ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t('agent.chat.stopped')}
+        </p>
+      ) : null}
     </article>
   );
 }
@@ -76,6 +88,11 @@ export interface AgentChatProps {
    * submit the same prompt twice.
    */
   initialPrompt?: string;
+  /**
+   * Enabled providers to offer in the composer footer. Omit to hide the
+   * selector entirely (tests, legacy callers) and to skip provider gating.
+   */
+  providers?: AiProvider[] | undefined;
   /**
    * Optional transport override. Routes use the IPC transport; tests and
    * Storybook-style harnesses can pass a local fake without touching the
@@ -99,12 +116,15 @@ export function AgentChat({
   sessionId,
   initialMessages,
   initialPrompt,
+  providers,
   transport,
   resume = true,
 }: AgentChatProps) {
   const t = useT();
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [preferences, setPreferences] = useState(() => loadChatPreferences(sessionId));
+  const [stoppedMessageId, setStoppedMessageId] = useState<string | undefined>(undefined);
   // Synchronous guard: `status`/`sending` only update after a render, so two
   // submits fired in the same tick need a ref to be rejected.
   const sendingRef = useRef(false);
@@ -144,6 +164,7 @@ export function AgentChat({
   });
 
   const { messages, status, setMessages, sendMessage, addToolApprovalResponse } = chat;
+  const { ref: transcriptRef, atBottom, scrollToBottom } = useStickToBottom(messages);
 
   // A route can reuse this component for a different session without
   // remounting it. The once-only guards and the composer belong to the old
@@ -162,7 +183,33 @@ export function AgentChat({
     sendFailedRef.current = false;
     setInput('');
     setSending(false);
+    setPreferences(loadChatPreferences(sessionId));
+    setStoppedMessageId(undefined);
   }, [sessionId]);
+
+  // The provider/model picker persists per session; an unknown or disabled
+  // selection falls back to the first enabled provider.
+  const enabledProviders = useMemo(
+    () => (providers ?? []).filter((provider) => provider.enabled),
+    [providers],
+  );
+  const selectedProvider =
+    enabledProviders.find((provider) => provider.id === preferences.providerId) ??
+    enabledProviders[0];
+  const effectiveReasoning =
+    selectedProvider === undefined
+      ? undefined
+      : resolveReasoningEffort(selectedProvider.kind, preferences.reasoning);
+
+  // The body every request (submit, initial prompt, approval resume) carries so
+  // the main process runs on the provider the user picked.
+  const selection = useMemo(
+    () => ({
+      ...(selectedProvider === undefined ? {} : { providerId: selectedProvider.id }),
+      ...(effectiveReasoning === undefined ? {} : { reasoning: effectiveReasoning }),
+    }),
+    [selectedProvider, effectiveReasoning],
+  );
 
   // `useChat` memoizes its `Chat` on `id` and only reads `messages` at
   // construction. History that arrives after mount on the same id would be
@@ -199,16 +246,24 @@ export function AgentChat({
 
     initialPromptSentRef.current = true;
     sendFailedRef.current = false;
-    void sendMessage({ text }).catch(() => {
+    void sendMessage({ text }, { body: selection }).catch(() => {
       // The hook surfaces transport failures through `error`; nothing to do.
     });
-  }, [initialPrompt, messages.length, sendMessage, status]);
+  }, [initialPrompt, messages.length, selection, sendMessage, status]);
 
   const handleApprovalResponse = (response: ToolApprovalResponse): Promise<void> =>
     // The hook updates the message part and, with `sendAutomaticallyWhen`,
-    // issues the follow-up request itself. Handing the promise back lets the
-    // tool card keep its buttons disabled until the update has landed.
-    Promise.resolve(addToolApprovalResponse(response)).catch(() => {
+    // issues the follow-up request itself. The request options carry the same
+    // provider/reasoning selection so the resumed run does not fall back to the
+    // default provider.
+    Promise.resolve(
+      addToolApprovalResponse({
+        id: response.id,
+        approved: response.approved,
+        ...(response.reason === undefined ? {} : { reason: response.reason }),
+        options: { body: selection },
+      }),
+    ).catch(() => {
       // Errors surface through the chat's `error` state.
     });
 
@@ -218,22 +273,26 @@ export function AgentChat({
   const approvalPending = messages.some((message) =>
     message.parts.some((part) => isToolUIPart(part) && part.state === 'approval-requested'),
   );
+  // `providers` is optional: undefined means "selection not offered", while an
+  // empty list means the user has no enabled provider to run.
+  const noProvider = providers !== undefined && enabledProviders.length === 0;
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const text = input.trim();
-    if (text === '' || busy || approvalPending || sendingRef.current) {
+    if (text === '' || busy || approvalPending || noProvider || sendingRef.current) {
       return;
     }
 
     sendingRef.current = true;
     setSending(true);
+    setStoppedMessageId(undefined);
     sendFailedRef.current = false;
 
     // Keep the composer text while the request is in flight; it is cleared
     // only once the exchange succeeds and restored/kept when it fails.
     void chat
-      .sendMessage({ text })
+      .sendMessage({ text }, { body: selection })
       .then(() => {
         if (sendFailedRef.current) {
           setInput((current) => (current === '' ? text : current));
@@ -252,7 +311,12 @@ export function AgentChat({
 
   return (
     <section className="flex flex-col gap-4" aria-label={t('agent.chat.aria.conversation')}>
-      <div className="flex flex-col gap-3" role="log" aria-label={t('agent.chat.aria.transcript')}>
+      <div
+        ref={transcriptRef}
+        className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto pe-1"
+        role="log"
+        aria-label={t('agent.chat.aria.transcript')}
+      >
         {messages.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('agent.chat.empty')}</p>
         ) : (
@@ -261,10 +325,23 @@ export function AgentChat({
               key={message.id}
               message={message}
               onApprovalResponse={handleApprovalResponse}
+              stopped={stoppedMessageId === message.id}
             />
           ))
         )}
       </div>
+
+      {atBottom ? null : (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="self-end"
+          onClick={scrollToBottom}
+        >
+          {t('agent.chat.jumpToLatest')}
+        </Button>
+      )}
 
       {chat.error === undefined ? null : (
         <Alert variant="destructive">
@@ -294,8 +371,34 @@ export function AgentChat({
             {statusHint(status, approvalPending, t)}
           </p>
           <div className="flex items-center gap-2">
+            {providers === undefined ? null : (
+              <ModelSelector
+                providers={providers}
+                providerId={selectedProvider?.id}
+                reasoning={preferences.reasoning}
+                onProviderChange={(next) => {
+                  const nextPreferences = { ...preferences, providerId: next };
+                  setPreferences(nextPreferences);
+                  saveChatPreferences(sessionId, nextPreferences);
+                }}
+                onReasoningChange={(next: ReasoningEffort) => {
+                  const nextPreferences = { ...preferences, reasoning: next };
+                  setPreferences(nextPreferences);
+                  saveChatPreferences(sessionId, nextPreferences);
+                }}
+              />
+            )}
             {busy ? (
-              <Button type="button" variant="outline" size="sm" onClick={() => chat.stop()}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={noProvider}
+                onClick={() => {
+                  setStoppedMessageId(messages.at(-1)?.id);
+                  void chat.stop();
+                }}
+              >
                 <Square aria-hidden="true" />
                 {t('agent.chat.stop')}
               </Button>
@@ -303,7 +406,7 @@ export function AgentChat({
             <Button
               type="submit"
               size="sm"
-              disabled={busy || sending || approvalPending || input.trim() === ''}
+              disabled={busy || sending || approvalPending || noProvider || input.trim() === ''}
             >
               {t('agent.chat.send')}
             </Button>

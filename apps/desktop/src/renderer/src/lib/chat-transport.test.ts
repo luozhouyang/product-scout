@@ -267,6 +267,29 @@ describe('IpcChatTransport', () => {
     });
   });
 
+  it('forwards provider and reasoning from the request body', async () => {
+    const calls: InvokeCall[] = [];
+    const invoke = createFakeInvoke({ calls });
+    const transport = new IpcChatTransport({
+      invoke,
+      subscribe: () => () => {},
+      sessionId: 's1',
+    });
+
+    await transport.sendMessages({
+      chatId: 's1',
+      messages: [USER_MESSAGE],
+      trigger: 'submit-message',
+      abortSignal: new AbortController().signal,
+      body: { providerId: 'p1', reasoning: 'high' },
+    } as Parameters<typeof transport.sendMessages>[0]);
+
+    expect(calls[0]).toMatchObject({
+      channel: 'agent.chat.start',
+      input: { providerId: 'p1', reasoning: 'high' },
+    });
+  });
+
   it('unsubscribes and rethrows when agent.chat.start rejects', async () => {
     const { transport, subscribe } = createHarness({ startError: new Error('start failed') });
 
