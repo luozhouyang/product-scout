@@ -4,7 +4,7 @@ import {
   type CollectAction,
 } from '@product-scout/contracts';
 import { canonicalizeUrl } from '@product-scout/shared';
-import { browser } from 'wxt/browser';
+import { browser, type Browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 
@@ -30,6 +30,7 @@ import {
   readQuickExtractMessage,
 } from '../quick-add/messages';
 import { selectCardRecord } from '../quick-add/payload';
+import { planQuickToast, type QuickToastSnapshot } from '../quick-add/toast';
 import { describeResponseError } from '../src/errors';
 import { initActiveLocale, t } from '../src/i18n';
 import { applyStoredTheme } from '../src/theme';
@@ -135,11 +136,26 @@ export default defineContentScript({
     let detection: PageDetection | undefined;
     let unsupportedUrl: string | undefined;
     let status: OverlayStatus = 'idle';
+    let overlaySnapshot: QuickToastSnapshot = {
+      status: 'idle',
+      collectedCount: 0,
+      warningCount: 0,
+    };
 
     const setOverlay = (patch: Partial<OverlayState>): void => {
       if (patch.status !== undefined) {
         status = patch.status;
       }
+      // Mirror the fields a quick toast must restore. `in` checks keep an
+      // explicit `undefined` meaningful so a patch can clear stale values.
+      overlaySnapshot = {
+        status: patch.status ?? overlaySnapshot.status,
+        message: 'message' in patch ? patch.message : overlaySnapshot.message,
+        progress: 'progress' in patch ? patch.progress : overlaySnapshot.progress,
+        collectedCount: patch.collectedCount ?? overlaySnapshot.collectedCount,
+        warningCount: patch.warningCount ?? overlaySnapshot.warningCount,
+        errorCode: 'errorCode' in patch ? patch.errorCode : overlaySnapshot.errorCode,
+      };
       overlay?.update(patch);
     };
 
@@ -174,7 +190,7 @@ export default defineContentScript({
     ui.mount();
 
     overlay = ui.mounted;
-    overlay?.update({ message: t('overlay.idle') });
+    setOverlay({ message: t('overlay.idle') });
     const disposeTheme = await applyStoredTheme(ui.uiContainer);
     const disposeLocale = await initActiveLocale();
 
@@ -362,7 +378,10 @@ export default defineContentScript({
       return outcome;
     }
 
-    const listener = async (message: unknown): Promise<ContentMessageResponse> => {
+    const listener = async (
+      message: unknown,
+      sender: Browser.runtime.MessageSender,
+    ): Promise<ContentMessageResponse> => {
       if (!isRecord(message)) {
         return undefined;
       }
@@ -383,6 +402,7 @@ export default defineContentScript({
       }
 
       if (message['type'] === QUICK_TARGET_MESSAGE) {
+        if (sender.id !== browser.runtime.id) return undefined;
         const fresh =
           contextTarget !== null && Date.now() - contextTarget.capturedAt <= 60_000
             ? contextTarget
@@ -392,6 +412,7 @@ export default defineContentScript({
 
       const quickExtract = readQuickExtractMessage(message);
       if (quickExtract !== undefined) {
+        if (sender.id !== browser.runtime.id) return undefined;
         // Quick add is independent of the task engine: it must never touch
         // `activeController`/`activeTaskId` or call `collect()`.
         const current = detectPage(adapterRegistry, window.location.href, document);
@@ -438,7 +459,10 @@ export default defineContentScript({
           return {
             ok: false,
             errorCode: 'EXTRACTION_FAILED',
-            message: '未找到该商品卡片，请打开详情页再添加',
+            message:
+              quickExtract.targetKind === 'card'
+                ? '未找到该商品卡片，请打开详情页再添加'
+                : '未找到该商品详情，请刷新后重试',
             retryable: false,
             pageUrl: outcome.pageUrl,
             result: {
@@ -463,18 +487,27 @@ export default defineContentScript({
       }
 
       if (message['type'] === QUICK_TOAST_MESSAGE) {
-        const text = typeof message['message'] === 'string' ? message['message'].slice(0, 200) : '';
-        if (text.length > 0) {
-          setOverlay({ status: 'completed', message: text });
-          if (toastTimer !== null) clearTimeout(toastTimer);
-          toastTimer = setTimeout(() => {
-            toastTimer = null;
-            // A running task owns the overlay; the toast must not clear it.
-            if (activeController === null) {
-              setOverlay({ status: 'idle', message: t('overlay.idle') });
-            }
-          }, 2_500);
+        if (sender.id !== browser.runtime.id) return undefined;
+        const plan = planQuickToast({
+          text: typeof message['message'] === 'string' ? message['message'] : '',
+          collectionActive: activeController !== null,
+          snapshot: overlaySnapshot,
+        });
+        if (!plan.show) {
+          console.debug(`[product-scout] quick toast skipped: ${plan.reason}`);
+          return undefined;
         }
+
+        const { restore } = plan;
+        setOverlay(plan.patch);
+        if (toastTimer !== null) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastTimer = null;
+          // A collection started during the toast keeps ownership of the overlay.
+          if (activeController === null) {
+            setOverlay(restore);
+          }
+        }, 2_500);
         return undefined;
       }
 
