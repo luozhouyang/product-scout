@@ -50,6 +50,19 @@ function errorCodeOf(error: unknown): string {
   return 'ERR_UPDATER_UNKNOWN';
 }
 
+const NETWORK_MESSAGE_PATTERN =
+  /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONN|socket hang up|getaddrinfo|HTTP_ERROR|status code 5\d\d/iu;
+
+function errorMessageOf(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string') {
+      return message;
+    }
+  }
+  return '';
+}
+
 function errorKind(code: string): UpdateError['kind'] {
   if (/SIGNATURE|CHECKSUM|SHA512|INTEGRITY/u.test(code)) {
     return 'integrity';
@@ -196,10 +209,14 @@ export class UpdateService {
     if (
       this.#disposed ||
       this.#status.state === 'disabled' ||
-      this.#status.state === 'downloaded' ||
-      this.#status.state === 'checking' ||
-      this.#status.state === 'downloading'
+      this.#status.state === 'downloaded'
     ) {
+      return this.#status;
+    }
+    if (this.#status.state === 'checking' || this.#status.state === 'downloading') {
+      // A periodic timer can fire mid-check/mid-download. Reschedule here so the
+      // early return does not silently end the automatic check loop.
+      this.#scheduleNext();
       return this.#status;
     }
     if (this.#checking) {
@@ -214,6 +231,7 @@ export class UpdateService {
       progress: undefined,
       releaseNotes: undefined,
       availableVersion: undefined,
+      releaseUrl: undefined,
     });
 
     try {
@@ -391,10 +409,18 @@ export class UpdateService {
 
   #fail(error: unknown): void {
     const code = errorCodeOf(error);
+    const latestVersionNotFound = code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND';
+    // electron-updater's GitHubProvider wraps request failures in
+    // ERR_UPDATER_LATEST_VERSION_NOT_FOUND, so the code alone cannot mean
+    // "up to date": only a plain message may. Network-shaped messages are real
+    // failures and stay retryable instead of reporting a false "up to date".
+    const wrappedNetworkFailure =
+      latestVersionNotFound && NETWORK_MESSAGE_PATTERN.test(errorMessageOf(error));
     if (
-      code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' ||
-      code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' ||
-      code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND'
+      !wrappedNetworkFailure &&
+      (code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' ||
+        code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' ||
+        latestVersionNotFound)
     ) {
       this.#replace({
         state: 'up-to-date',
@@ -405,7 +431,7 @@ export class UpdateService {
       });
       return;
     }
-    const kind = errorKind(code);
+    const kind: UpdateError['kind'] = wrappedNetworkFailure ? 'network' : errorKind(code);
     this.#replace({
       state: 'error',
       checkedAt: this.#isoNow(),

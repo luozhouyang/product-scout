@@ -41,7 +41,7 @@ afterEach(() => {
 function createService(overrides: Partial<UpdateServiceOptions> = {}) {
   const updater = new FakeUpdater();
   const statuses: UpdateStatus[] = [];
-  const beforeInstall = vi.fn(async () => undefined);
+  const beforeInstall = vi.fn(async (): Promise<void> => undefined);
   const service = new UpdateService({
     updater,
     currentVersion: '0.1.0',
@@ -232,6 +232,7 @@ describe('update lifecycle', () => {
     expect(checking?.progress).toBeUndefined();
     expect(checking?.releaseNotes).toBeUndefined();
     expect(checking?.availableVersion).toBeUndefined();
+    expect(checking?.releaseUrl).toBeUndefined();
   });
 
   it('deduplicates concurrent checks', async () => {
@@ -308,10 +309,111 @@ describe('update lifecycle', () => {
     },
   );
 
+  it('treats a plain latest-version-not-found as up-to-date', () => {
+    const { updater, service } = createService();
+
+    updater.emit(
+      'error',
+      Object.assign(new Error('No published versions on GitHub'), {
+        code: 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND',
+      }),
+    );
+
+    expect(service.getStatus()).toMatchObject({ state: 'up-to-date' });
+    expect(service.getStatus().error).toBeUndefined();
+  });
+
+  it('maps a network-wrapped latest-version-not-found to a retryable network error', () => {
+    const { updater, service } = createService();
+
+    updater.emit(
+      'error',
+      Object.assign(
+        new Error('ERR_UPDATER_LATEST_VERSION_NOT_FOUND: getaddrinfo ENOTFOUND github.com'),
+        { code: 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND' },
+      ),
+    );
+
+    expect(service.getStatus()).toMatchObject({
+      state: 'error',
+      error: {
+        kind: 'network',
+        code: 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND',
+        retryable: true,
+      },
+    });
+  });
+
   it('does not install unless downloaded', async () => {
     const { updater, service } = createService();
     await expect(service.install()).resolves.toEqual({ ok: false });
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+});
+
+describe('install teardown', () => {
+  function markDownloaded(updater: FakeUpdater): void {
+    updater.emit('update-available', { version: '0.2.0' });
+    updater.emit('update-downloaded', { version: '0.2.0' });
+  }
+
+  it('reports a failed install when beforeInstall rejects and never quits', async () => {
+    const { updater, beforeInstall, service } = createService();
+    markDownloaded(updater);
+    beforeInstall.mockRejectedValueOnce(
+      Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }),
+    );
+
+    await expect(service.install()).resolves.toEqual({ ok: false });
+
+    expect(beforeInstall).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    const status = service.getStatus();
+    expect(status.state).toBe('error');
+    expect(status.installable).toBe(false);
+    expect(status.error).toBeDefined();
+    expect(status.error?.code.length ?? 0).toBeGreaterThan(0);
+    expect(status.error?.code).toBe('EACCES');
+  });
+
+  it('fails the install with an unknown code when the rejection carries none', async () => {
+    const { updater, beforeInstall, service } = createService();
+    markDownloaded(updater);
+    beforeInstall.mockRejectedValueOnce(new Error('teardown exploded'));
+
+    await expect(service.install()).resolves.toEqual({ ok: false });
+
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    const status = service.getStatus();
+    expect(status.state).toBe('error');
+    expect(status.error?.code).toBe('ERR_UPDATER_UNKNOWN');
+  });
+
+  it('invokes beforeInstall and quitAndInstall once for concurrent installs', async () => {
+    const { updater, beforeInstall, service } = createService();
+    markDownloaded(updater);
+    let release: (() => void) | undefined;
+    beforeInstall.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const first = service.install();
+    const second = service.install();
+
+    expect(beforeInstall).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+
+    release?.();
+    const results = await Promise.all([first, second]);
+
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(beforeInstall).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(service.getStatus().state).toBe('downloaded');
   });
 });
 
@@ -336,6 +438,27 @@ describe('scheduling and disposal', () => {
     updater.emit('update-not-available');
 
     await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1_000);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps scheduling when a periodic timer fires mid-download', async () => {
+    const { updater, service } = createService();
+    service.start();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+
+    updater.emit('update-available', { version: '0.2.0' });
+    expect(service.getStatus().state).toBe('downloading');
+
+    // The periodic tick lands while the download is still in flight.
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1_000 + 1);
+    expect(service.getStatus().state).toBe('downloading');
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // The rescheduled timer survives and triggers the next check.
+    updater.emit('update-not-available');
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1_000 + 1);
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
