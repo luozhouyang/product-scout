@@ -105,7 +105,11 @@ const MAX_SKILL_BYTES = 128 * 1024;
  * Parses a `SKILL.md` document.
  *
  * @throws Error when the frontmatter is missing, malformed, or lacks one of the
- * required fields (`name`, `description`, `version`, `tools`).
+ * required fields (`name`, `description`).
+ *
+ * `version` and `tools` are optional: the Agent Skills spec requires only
+ * `name` and `description`. An absent `version` defaults to `'1'`; tools come
+ * from `tools`, then from the spec's space-separated `allowed-tools`, else `[]`.
  */
 export function parseSkill(source: string, options: ParseSkillOptions = {}): Skill {
   if (typeof source !== 'string') {
@@ -135,8 +139,9 @@ export function parseSkill(source: string, options: ParseSkillOptions = {}): Ski
 
   const name = requireString(fields, 'name', 'skill name');
   const description = requireString(fields, 'description', 'skill description');
-  const version = requireString(fields, 'version', 'skill version');
-  const tools = requireStringList(fields, 'tools');
+  const version = optionalString(fields, 'version') ?? '1';
+  const tools =
+    optionalStringList(fields, 'tools') ?? optionalStringList(fields, 'allowed-tools') ?? [];
 
   const knownTools = new Set(options.knownTools ?? DEFAULT_KNOWN_TOOLS);
   const warnings = tools
@@ -251,12 +256,39 @@ function requireString(
   return value.trim();
 }
 
-function requireStringList(fields: ReadonlyMap<string, FrontmatterValue>, key: string): string[] {
+/** A trimmed scalar, or `undefined` when the field is absent or empty. */
+function optionalString(
+  fields: ReadonlyMap<string, FrontmatterValue>,
+  key: string,
+): string | undefined {
   const value = fields.get(key);
-  if (!Array.isArray(value)) {
-    throw new Error(`skill "${key}" must be a list of tool names`);
+  if (typeof value !== 'string') {
+    return undefined;
   }
-  return value.map((entry) => entry.trim()).filter((entry) => entry !== '');
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
+ * A list of names, or `undefined` when the field is absent or empty.
+ *
+ * A scalar is split on whitespace, which is the Agent Skills `allowed-tools`
+ * form; an array contributes its trimmed, non-empty entries.
+ */
+function optionalStringList(
+  fields: ReadonlyMap<string, FrontmatterValue>,
+  key: string,
+): string[] | undefined {
+  const value = fields.get(key);
+  if (Array.isArray(value)) {
+    const entries = value.map((entry) => entry.trim()).filter((entry) => entry !== '');
+    return entries.length === 0 ? undefined : entries;
+  }
+  if (typeof value === 'string') {
+    const entries = value.split(/\s+/).filter((entry) => entry !== '');
+    return entries.length === 0 ? undefined : entries;
+  }
+  return undefined;
 }
 
 /**

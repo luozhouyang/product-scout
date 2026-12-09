@@ -4,6 +4,7 @@ export * from './domain/agent.ts';
 export * from './domain/customer.ts';
 export * from './domain/evidence.ts';
 export * from './domain/market.ts';
+export * from './domain/mcp.ts';
 export * from './domain/niche.ts';
 export * from './domain/observation.ts';
 export * from './domain/opportunity.ts';

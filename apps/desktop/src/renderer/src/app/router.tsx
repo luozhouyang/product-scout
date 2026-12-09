@@ -20,6 +20,7 @@ import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
 import { DatabaseSettingsPage } from '../routes/settings/database';
 import { DataSourcesSettingsPage } from '../routes/settings/data-sources';
 import { ExtensionSettingsPage } from '../routes/settings/extension';
+import { McpServersSettingsPage } from '../routes/settings/mcp-servers';
 import { PlatformsSettingsPage } from '../routes/settings/platforms';
 import { SkillsSettingsPage } from '../routes/settings/skills';
 import { SourcingPage } from '../routes/sourcing';
@@ -45,6 +46,7 @@ const ROUTES: Readonly<Record<string, ComponentType>> = {
   '/settings/data-sources': DataSourcesSettingsPage,
   '/settings/extension': ExtensionSettingsPage,
   '/settings/ai-providers': AiProvidersSettingsPage,
+  '/settings/mcp-servers': McpServersSettingsPage,
   '/settings/skills': SkillsSettingsPage,
   '/settings/database': DatabaseSettingsPage,
 };

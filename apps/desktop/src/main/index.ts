@@ -3,15 +3,25 @@ import path, { join } from 'node:path';
 import type { Logger } from 'pino';
 
 import {
+  buildSkillCatalogPrompt,
   createLanguageModel,
+  createLoadSkillTool,
   createResearchAgent,
   createToolApprovalPolicy,
   guardToolSet,
   RESEARCH_AGENT_SYSTEM_PROMPT,
 } from '@product-scout/agent-runtime';
-import { AgentRepository } from '@product-scout/database';
-import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
 import type { IpcEventChannel } from '@product-scout/contracts';
+import { AgentRepository } from '@product-scout/database';
+import {
+  McpConnectionManager,
+  RateLimiter,
+  buildExternalTools,
+  closeSharedGuardedFetch,
+  createAiSdkMcpClient,
+  secretKeyFor,
+} from '@product-scout/mcp-client';
+import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
@@ -23,6 +33,8 @@ import { createStatusForwarder } from './channel/status-forwarder';
 import { createAgentChatIpcHandlers } from './ipc/handlers/agent-chat';
 import { createAiProvidersIpcHandlers } from './ipc/handlers/ai-providers';
 import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
+import { createMcpServersIpcHandlers } from './ipc/handlers/mcp-servers';
+import { createSkillsIpcHandlers } from './ipc/handlers/skills';
 import { createEvidenceIpcHandlers } from './ipc/handlers/evidence';
 import { createMarketIpcHandlers } from './ipc/handlers/market';
 import { createOpportunitiesIpcHandlers } from './ipc/handlers/opportunities';
@@ -41,6 +53,9 @@ import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
+import { McpSettingsStore } from './services/mcp-settings-store';
+import { SkillCatalog } from './services/skill-catalog';
+import { SkillSettingsStore } from './services/skill-settings-store';
 import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
 import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
@@ -80,6 +95,9 @@ let desktopContainer: DesktopContainer | undefined;
 let unsubscribeEvents: (() => void) | undefined;
 let appLogger: Logger | undefined;
 let shuttingDown = false;
+/** Set once MCP resources exist so the quit hook can release them. */
+let shutdownMcp: () => void = () => undefined;
+
 // Assigned inside `bootstrap` once the main window exists. A second launch
 // focuses this window instead of running a second copy against the same port.
 let focusExistingWindow: (() => void) | undefined;
@@ -101,6 +119,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   shuttingDown = true;
   unsubscribeEvents?.();
+  shutdownMcp();
   void desktopContainer.stop().finally(() => {
     appLogger?.flush();
     app.quit();
@@ -250,6 +269,55 @@ async function bootstrap(): Promise<void> {
     ),
   );
 
+  // External MCP servers and global skills. Server metadata is non-secret JSON;
+  // credentials live in the existing encrypted SecretStore under
+  // `mcp.<serverId>.<header>`. Skills are scanned read-only from the user's
+  // global directories and only toggled here.
+  const mcpSettings = new McpSettingsStore({
+    filePath: join(appPaths.userData, 'mcp-servers.json'),
+  });
+  const skillSettings = new SkillSettingsStore({
+    filePath: join(appPaths.userData, 'skill-settings.json'),
+  });
+  const skillCatalog = new SkillCatalog({ settings: skillSettings });
+  const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
+  /** `serverId\u0000requestsPerMinute` -> limiter, shared across runs. */
+  const externalRateLimiters = new Map<string, RateLimiter>();
+  shutdownMcp = () => {
+    void mcpManager.closeAll().catch(() => undefined);
+    void closeSharedGuardedFetch().catch(() => undefined);
+  };
+
+  const readSecretsFor = async (server: {
+    id: string;
+    secretHeaders: readonly string[];
+  }): Promise<Record<string, string>> => {
+    const resolved: Record<string, string> = {};
+    for (const header of server.secretHeaders) {
+      const value = await secretStore.get(secretKeyFor(server.id, header));
+      if (value !== undefined) resolved[header] = value;
+    }
+    return resolved;
+  };
+
+  const readAllMcpSecrets = async (): Promise<Record<string, Record<string, string>>> => {
+    const servers = await mcpSettings.list();
+    const resolved: Record<string, Record<string, string>> = {};
+    for (const server of servers) {
+      resolved[server.id] = await readSecretsFor(server);
+    }
+    return resolved;
+  };
+
+  // Background preload so the first chat turn does not pay handshake latency.
+  // Best-effort: a failure here is retried lazily inside `createAgent`.
+  void (async () => {
+    await mcpManager.connectAll(await mcpSettings.list(), await readAllMcpSecrets());
+    await skillCatalog.scan();
+  })().catch((error: unknown) => {
+    logger.warn({ err: error }, 'mcp/skills preload failed');
+  });
+
   // The direct research chat. `resolveDefault` reads the enabled provider and
   // decrypts its key in this process; the model id travels back for usage
   // metadata. Both the tool set and the approval policy come from the same MCP
@@ -259,13 +327,76 @@ async function bootstrap(): Promise<void> {
       const config = await aiProviderService.resolveDefault();
       return { model: createLanguageModel(config), modelId: config.model };
     },
-    createAgent: (model) =>
-      createResearchAgent({
+    createAgent: async (model, context) => {
+      const servers = (await mcpSettings.list()).filter((server) => server.enabled);
+
+      // Cheap when everything is healthy; connects a newly added or
+      // invalidated server, bounded by its own connectTimeoutMs.
+      await mcpManager.connectAll(servers, await readAllMcpSecrets());
+
+      // One bucket per (server, rate) that outlives a single run: the limiter
+      // only bounds a run if its tokens are shared, and `requestsPerMinute` is
+      // a wall-clock rate, not a per-run quota. A changed rate gets a new
+      // bucket on the next run without a restart.
+      const external = await buildExternalTools({
+        servers,
+        manager: mcpManager,
+        rateLimiterFor: (server) => {
+          const key = `${server.id}\u0000${server.requestsPerMinute}`;
+          let limiter = externalRateLimiters.get(key);
+          if (limiter === undefined) {
+            limiter = new RateLimiter({ requestsPerMinute: server.requestsPerMinute });
+            externalRateLimiters.set(key, limiter);
+          }
+          return limiter;
+        },
+      });
+
+      // The startup preload races the first chat turn. Scanning is cheap and
+      // idempotent, so guarantee a populated catalog before building the prompt.
+      if (skillCatalog.list().length === 0) {
+        await skillCatalog.scan();
+      }
+      const skills = skillCatalog.candidates(context.skillOverrides);
+      const skillPrompt = buildSkillCatalogPrompt(skills);
+
+      const unavailable = servers
+        .filter((server) => mcpManager.getStatus(server.id) === 'error')
+        .map((server) => `- ${server.name}: unavailable`)
+        .join('\n');
+
+      const instructions = [
+        RESEARCH_AGENT_SYSTEM_PROMPT,
+        skillPrompt,
+        unavailable.length === 0
+          ? ''
+          : `## Unavailable data sources\n\n${unavailable}\n\nSay so instead of guessing.`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+
+      // Record external-tool provenance for the persisted tool-call rows.
+      for (const [name, origin] of external.mapping) {
+        context.toolOrigins.set(name, {
+          serverId: origin.serverId,
+          originalName: origin.originalName,
+        });
+      }
+
+      return createResearchAgent({
         model,
-        tools: researchTools,
-        instructions: RESEARCH_AGENT_SYSTEM_PROMPT,
-        toolApproval,
-      }),
+        // `researchTools` are already fenced by `guardToolSet`; fence only the
+        // added tools, or their output would be JSON-escaped twice. Skill bodies
+        // are user-installed (§6.5), so `load_skill` is not untrusted output.
+        tools: {
+          ...researchTools,
+          ...guardToolSet(external.tools),
+          load_skill: createLoadSkillTool({ skills }),
+        },
+        instructions,
+        toolApproval: { ...toolApproval, ...external.approval },
+      });
+    },
     repository: new AgentRepository(container.core.database.db),
     streams: new AgentStreamRegistry(),
     // Decrypted fresh per run so keys saved after startup are covered. One
@@ -348,6 +479,13 @@ async function bootstrap(): Promise<void> {
       agentChat: createAgentChatIpcHandlers(agentService),
       ai: aiHandlers,
       dataSources: dataSourceHandlers,
+      mcpServers: createMcpServersIpcHandlers({
+        store: mcpSettings,
+        secretStore,
+        connection: mcpManager,
+        resolveSecrets: (server) => readSecretsFor(server),
+      }),
+      skills: createSkillsIpcHandlers({ settings: skillSettings, catalog: skillCatalog }),
     },
     {
       allowedOrigins: devServerUrl === undefined ? [] : [new URL(devServerUrl).origin],

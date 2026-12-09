@@ -45,6 +45,8 @@ function toToolCall(row: AgentToolCallRow): AgentToolCall {
     id: row.id,
     sessionId: row.sessionId,
     tool: row.tool,
+    ...(row.serverId === null ? {} : { serverId: row.serverId }),
+    ...(row.originalTool === null ? {} : { originalTool: row.originalTool }),
     input: parseJson<unknown>(row.inputJson, {}),
     ...(row.outputJson === null ? {} : { output: parseJson<unknown>(row.outputJson, null) }),
     status: row.status as AgentToolCall['status'],
@@ -159,6 +161,8 @@ export class AgentRepository {
         id: call.id,
         sessionId: call.sessionId,
         tool: call.tool,
+        serverId: call.serverId ?? null,
+        originalTool: call.originalTool ?? null,
         inputJson: stringifyJson(call.input),
         outputJson: call.output === undefined ? null : stringifyJson(call.output),
         status: call.status,
@@ -176,6 +180,8 @@ export class AgentRepository {
           completedAt: call.completedAt ?? null,
           error: call.error ?? null,
           evidenceIdsJson: stringifyJson(call.evidenceIds),
+          serverId: call.serverId ?? null,
+          originalTool: call.originalTool ?? null,
         },
       })
       .run();

@@ -522,6 +522,37 @@ describe('AgentService streaming', () => {
     });
   });
 
+  it('persists the MCP server and original name for an external tool call', async () => {
+    const repository = createRepository();
+    const model = sequenceModel([toolCallChunks(), textChunks('done')]);
+    const service = createService(repository, {
+      createModel: () => model,
+      createAgent: (value, context) => {
+        context.toolOrigins.set('lookup', {
+          serverId: 'sellersprite',
+          originalName: 'get_listing',
+        });
+        return agentFor(value as MockLanguageModelV4, lookupTool);
+      },
+    });
+
+    await service.startChat(startInput(), recordingSender());
+
+    await vi.waitFor(() => {
+      expect(repository.toolCalls[0]).toMatchObject({
+        tool: 'lookup',
+        serverId: 'sellersprite',
+        originalTool: 'get_listing',
+        status: 'succeeded',
+      });
+    });
+    // Provenance must survive the earlier `running` write, not only the final one.
+    expect(repository.toolCallHistory[0]).toMatchObject({
+      serverId: 'sellersprite',
+      originalTool: 'get_listing',
+    });
+  });
+
   it('persists a failed tool call and redacts its error text', async () => {
     const repository = createRepository();
     const model = sequenceModel([toolCallChunks(), textChunks('done')]);
@@ -969,6 +1000,34 @@ describe('AgentService streaming', () => {
       totalTokens: 2,
       model: 'mock-model-v1',
       createdAt: expect.any(Number),
+    });
+  });
+
+  it('passes skill overrides into the per-run agent context and persists them', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const createAgent = vi.fn((value: unknown) => agentFor(value as MockLanguageModelV4));
+    const service = createService(repository, {
+      resolveModel: async () => ({ model, modelId: 'mock-model-v1' }),
+      createAgent: createAgent as unknown as AgentServiceOptions['createAgent'],
+    });
+
+    await service.startChat(
+      startInput({ skillNames: ['pdf'], disabledSkillNames: ['product-discovery'] }),
+      recordingSender(),
+    );
+
+    await vi.waitFor(() => {
+      expect(createAgent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          sessionId: 's1',
+          skillOverrides: { include: ['pdf'], exclude: ['product-discovery'] },
+        }),
+      );
+      expect(repository.sessions.get('s1')?.metadata).toMatchObject({
+        skillOverrides: { include: ['pdf'], exclude: ['product-discovery'] },
+      });
     });
   });
 

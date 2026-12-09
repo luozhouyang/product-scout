@@ -119,3 +119,9 @@ export {
   sleepWithSignal,
   type AbortScope,
 } from './utils/abort.ts';
+export { buildSkillCatalogPrompt, type SkillCandidate, type SkillSource } from './skills/prompt.ts';
+export {
+  createLoadSkillTool,
+  MAX_SKILL_BODY_BYTES,
+  type LoadSkillResult,
+} from './skills/load-tool.ts';
