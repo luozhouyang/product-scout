@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import path, { join } from 'node:path';
 import type { Logger } from 'pino';
 
@@ -56,6 +57,7 @@ import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
 import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
+import { UpdateService } from './updater/update-service';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
 import { McpSettingsStore } from './services/mcp-settings-store';
@@ -119,6 +121,7 @@ let desktopContainer: DesktopContainer | undefined;
 let unsubscribeEvents: (() => void) | undefined;
 let appLogger: Logger | undefined;
 let shuttingDown = false;
+let updateService: UpdateService | undefined;
 /** Set once MCP resources exist so the quit hook can release them. */
 let shutdownMcp: () => void = () => undefined;
 
@@ -142,6 +145,7 @@ app.on('before-quit', (event) => {
 
   event.preventDefault();
   shuttingDown = true;
+  updateService?.dispose();
   unsubscribeEvents?.();
   shutdownMcp();
   void desktopContainer.stop().finally(() => {
@@ -235,6 +239,35 @@ async function bootstrap(): Promise<void> {
     return;
   }
   desktopContainer = container;
+
+  const updateController = new UpdateService({
+    updater: autoUpdater,
+    currentVersion: app.getVersion(),
+    platform: process.platform as 'darwin' | 'win32' | 'linux',
+    isPackaged: app.isPackaged,
+    env: process.env,
+    onStatus: (status) => sendToRenderers('update.statusChanged', status),
+    // Stop owned resources before the installer runs. `shuttingDown` also tells
+    // `before-quit` not to preventDefault, so the installer can take over.
+    beforeInstall: async () => {
+      shuttingDown = true;
+      unsubscribeEvents?.();
+      shutdownMcp();
+      await container.stop();
+      appLogger?.flush();
+    },
+    openExternal: (url) => shell.openExternal(url),
+  });
+  updateService = updateController;
+
+  // Route electron-updater's logger into the existing pino instance. Values are
+  // wrapped, never interpolated, so URLs and paths stay structured.
+  autoUpdater.logger = {
+    info: (...args: unknown[]) => logger.info({ updater: args }, 'updater'),
+    warn: (...args: unknown[]) => logger.warn({ updater: args }, 'updater'),
+    error: (...args: unknown[]) => logger.error({ updater: args }, 'updater'),
+    debug: (...args: unknown[]) => logger.debug({ updater: args }, 'updater'),
+  } as unknown as typeof autoUpdater.logger;
 
   // Forward core events to every renderer. IPC event channels are part of the
   // contracts package, so the renderer validates the same shapes.
@@ -465,6 +498,7 @@ async function bootstrap(): Promise<void> {
         }),
       },
       channel,
+      update: updateController,
       research: createResearchIpcHandlers(container.core.researchService, {
         reportsDir: appPaths.reports,
       }),
@@ -582,6 +616,8 @@ async function bootstrap(): Promise<void> {
     logger.error({ err: error }, 'browser channel server failed to start');
     forwardChannelStatus();
   }
+
+  updateController.start();
 }
 
 if (hasSingleInstanceLock) {
