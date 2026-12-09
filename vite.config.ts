@@ -35,6 +35,11 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           setupFiles: ['./tests/setup/node.ts'],
+          // Renderer tests need jsdom (`window`, DOM events); the desktop
+          // package config routes them to its `renderer` project. Keep the
+          // root convenience projects consistent so a plain `.test.ts` under
+          // `src/renderer` is not run in the node environment.
+          exclude: ['**/node_modules/**', 'apps/desktop/src/renderer/**'],
           include: [
             'tests/**/*.test.ts',
             'packages/**/*.test.ts',
@@ -49,7 +54,10 @@ export default defineConfig({
           name: 'dom',
           environment: 'jsdom',
           setupFiles: ['./tests/setup/dom.ts'],
-          include: ['packages/ui/**/*.test.tsx', 'apps/desktop/src/renderer/**/*.test.tsx'],
+          include: [
+            'packages/ui/**/*.test.{ts,tsx}',
+            'apps/desktop/src/renderer/**/*.test.{ts,tsx}',
+          ],
         },
       },
       {
