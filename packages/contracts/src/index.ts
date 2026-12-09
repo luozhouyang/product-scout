@@ -22,6 +22,7 @@ export * from './messaging/channel.ts';
 export * from './messaging/collect.ts';
 export * from './messaging/envelope.ts';
 export * from './messaging/events.ts';
+export * from './messaging/extension-compat.ts';
 export * from './messaging/quick.ts';
 
 export * from './ipc/api.ts';

@@ -7,6 +7,7 @@ import {
   CustomerSegmentSchema,
   DataSourceSchema,
   EvidenceSchema,
+  ExtensionStatusSchema,
   IpcMap,
   MessageEnvelopeSchema,
   OpportunityScoreSchema,
@@ -436,5 +437,18 @@ describe('contracts', () => {
     expect(IpcMap['sourcing.deleteQuote'].output.parse({ deleted: true })).toEqual({
       deleted: true,
     });
+  });
+
+  it('accepts extension version hints', () => {
+    expect(
+      ExtensionStatusSchema.parse({
+        installed: true,
+        connected: true,
+        extensionVersion: '0.1.0',
+        recommendedVersion: '0.2.0',
+        storeUrl: 'https://chromewebstore.google.com/detail/jjkbnihikjamjkgajhhjnjjkhaonaide',
+        updateRecommended: true,
+      }),
+    ).toMatchObject({ updateRecommended: true });
   });
 });

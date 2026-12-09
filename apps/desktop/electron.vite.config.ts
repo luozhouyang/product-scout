@@ -46,6 +46,7 @@ const AI_RUNTIME_PACKAGES = [
   '@ai-sdk/openai-compatible',
   '@modelcontextprotocol/sdk',
   'ai',
+  'electron-updater',
   'guarded-fetch',
   'load-skills',
   'ollama-ai-provider-v2',
@@ -55,11 +56,11 @@ const AI_RUNTIME_PACKAGES = [
 const BUNDLED_RUNTIME_PACKAGES = [...WORKSPACE_RUNTIME_PACKAGES, ...AI_RUNTIME_PACKAGES];
 
 /**
- * Matches an ESM `from`/side-effect import, a dynamic `import(...)`, or a CJS
- * `require(...)` of a workspace runtime package.
+ * `electron-updater` must be bundled too: the packaged `files` list only ships
+ * `out/**`, so an external import would resolve to a missing node_modules entry.
  */
-const WORKSPACE_RUNTIME_IMPORT =
-  /(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)["'](@product-scout\/[^"']+)/g;
+const EXTERNAL_RUNTIME_PACKAGES =
+  /(?:from\s*|import\s*\(\s*|import\s+|require\s*\(\s*)["'](?:@product-scout\/[^"']+|electron-updater)["']/g;
 
 /**
  * Every emitted main bundle, not just the entry: a split chunk can leak a
@@ -92,8 +93,8 @@ function assertNoWorkspaceRuntimeImports(): Plugin {
       const leaks = new Set<string>();
       for (const bundle of mainBundleFiles()) {
         const source = readFileSync(bundle, 'utf8');
-        for (const match of source.matchAll(WORKSPACE_RUNTIME_IMPORT)) {
-          leaks.add(`${basename(bundle)}: ${match[1]}`);
+        for (const match of source.matchAll(EXTERNAL_RUNTIME_PACKAGES)) {
+          leaks.add(`${basename(bundle)}: ${match[1] ?? match[0]}`);
         }
       }
       if (leaks.size > 0) {

@@ -82,6 +82,9 @@ export const ExtensionStatusSchema = z.object({
   port: z.number().int().positive().optional(),
   /** Pairing/authorization state of the browser channel. */
   auth: z.enum(['unpaired', 'paired', 'pending']).optional(),
+  recommendedVersion: z.string().optional(),
+  storeUrl: UrlSchema.optional(),
+  updateRecommended: z.boolean().optional(),
 });
 
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;

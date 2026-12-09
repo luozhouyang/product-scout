@@ -5,6 +5,7 @@ export const CHANNEL_PATH = '/ws';
 export const CHANNEL_HEALTH_PATH = '/health';
 export const CHANNEL_SERVICE_NAME = 'product-intelligence';
 export const CHANNEL_PROTOCOL_VERSION = 1;
+export const CHANNEL_PROTOCOL_MIN_VERSION = 1;
 
 export const ChannelTokenSchema = z.string().regex(/^[0-9a-f]{64}$/u, 'Invalid channel token');
 
@@ -26,6 +27,7 @@ export const ChannelPairingSchema = z.object({
 export const ChannelPairedSchema = z.object({
   type: z.literal('channel.paired'),
   protocolVersion: z.number().int().positive(),
+  minProtocolVersion: z.number().int().positive().optional(),
   token: ChannelTokenSchema,
   features: FeaturesSchema,
 });
@@ -33,6 +35,7 @@ export const ChannelPairedSchema = z.object({
 export const ChannelReadySchema = z.object({
   type: z.literal('channel.ready'),
   protocolVersion: z.number().int().positive(),
+  minProtocolVersion: z.number().int().positive().optional(),
   features: FeaturesSchema,
 });
 
@@ -62,6 +65,7 @@ export const ChannelControlSchema = z.discriminatedUnion('type', [
 export const ChannelHealthSchema = z.object({
   service: z.literal(CHANNEL_SERVICE_NAME),
   protocolVersion: z.number().int().positive(),
+  minProtocolVersion: z.number().int().positive().optional(),
   appVersion: z.string().min(1),
   auth: z.enum(['paired', 'unpaired']),
 });

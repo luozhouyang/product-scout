@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CHANNEL_PORT,
+  CHANNEL_PROTOCOL_MIN_VERSION,
   CHANNEL_PROTOCOL_VERSION,
   ChannelControlSchema,
   ChannelHealthSchema,
   ChannelHelloSchema,
+  ChannelReadySchema,
 } from './channel.ts';
 
 describe('channel protocol', () => {
@@ -96,5 +98,39 @@ describe('channel protocol', () => {
         auth: 'unpaired',
       }),
     ).toMatchObject({ auth: 'unpaired' });
+  });
+});
+
+describe('protocol range', () => {
+  it('keeps a single current version and a minimum', () => {
+    expect(CHANNEL_PROTOCOL_VERSION).toBe(1);
+    expect(CHANNEL_PROTOCOL_MIN_VERSION).toBe(1);
+  });
+
+  it('accepts health and ready frames without the optional minimum (old peers)', () => {
+    expect(
+      ChannelHealthSchema.parse({
+        service: 'product-intelligence',
+        protocolVersion: 1,
+        appVersion: '0.1.0',
+        auth: 'unpaired',
+      }),
+    ).not.toHaveProperty('minProtocolVersion');
+    expect(ChannelReadySchema.parse({ type: 'channel.ready', protocolVersion: 1 })).toEqual({
+      type: 'channel.ready',
+      protocolVersion: 1,
+    });
+  });
+
+  it('carries the supported minimum when present', () => {
+    expect(
+      ChannelHealthSchema.parse({
+        service: 'product-intelligence',
+        protocolVersion: 2,
+        minProtocolVersion: 1,
+        appVersion: '0.1.0',
+        auth: 'paired',
+      }),
+    ).toMatchObject({ protocolVersion: 2, minProtocolVersion: 1 });
   });
 });
