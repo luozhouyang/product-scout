@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AiProvider, AiProviderUpsert } from '@product-scout/contracts';
 import type { ReactElement } from 'react';
@@ -86,6 +86,18 @@ describe('AiProviderForm', () => {
 
     expect(screen.getByText(/Leave blank to use the provider default/)).toBeInTheDocument();
     expect(screen.queryByText(/cannot be cleared from this form/)).not.toBeInTheDocument();
+  });
+
+  it('offers OpenCode and points at both gateway plans', async () => {
+    renderForm(<AiProviderForm onSave={vi.fn()} />);
+
+    const kind = screen.getByLabelText('Kind');
+    expect(within(kind).getByRole('option', { name: 'OpenCode' })).toBeInTheDocument();
+
+    await userEvent.selectOptions(kind, 'opencode');
+
+    expect(screen.getByText(/opencode\.ai\/inference\/go\/openai\/v1/)).toBeInTheDocument();
+    expect(screen.getByText(/opencode\.ai\/inference\/openai\/v1/)).toBeInTheDocument();
   });
 
   it('shows the current base URL when editing and warns that blank keeps it', () => {

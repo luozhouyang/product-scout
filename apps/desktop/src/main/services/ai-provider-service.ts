@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { createLanguageModel, type AiModelConfig } from '@product-scout/agent-runtime';
 import type { AiProvider, AiProviderKind, AiTestProviderResult } from '@product-scout/contracts';
 import { AppError, REDACTED } from '@product-scout/shared';
@@ -43,14 +45,19 @@ export interface AiProviderServiceOptions {
   generateTest?: (model: LanguageModel) => Promise<string>;
   /** Injectable clock for latency measurements. Defaults to `Date.now`. */
   now?: () => number;
+  /** Client identity sent to gateways that require one. Defaults to the app name. */
+  userAgent?: string;
 }
 
 /** Providers that always require an API key. Ollama does not. */
 const REQUIRES_API_KEY: ReadonlySet<AiProviderKind> = new Set([
   'openai',
   'anthropic',
+  'opencode',
   'openai_compatible',
 ]);
+
+const DEFAULT_USER_AGENT = 'open-product-scout';
 
 /** Matches common bearer-token shaped secrets (`sk-...`, `sk-proj-...`). */
 const API_KEY_TOKEN_PATTERN = /\bsk-[A-Za-z0-9][A-Za-z0-9_-]{2,}/g;
@@ -71,6 +78,7 @@ export class AiProviderService {
   private readonly createModelOverride: ModelFactory | undefined;
   private readonly generateTest: (model: LanguageModel) => Promise<string>;
   private readonly now: () => number;
+  private readonly userAgent: string;
 
   constructor(options: AiProviderServiceOptions) {
     this.settings = options.settings;
@@ -78,31 +86,33 @@ export class AiProviderService {
     this.createModelOverride = options.createModel;
     this.generateTest = options.generateTest ?? defaultGenerateTest;
     this.now = options.now ?? (() => Date.now());
+    this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   }
 
   /**
    * Resolves the first enabled provider, decrypting its key if one is needed.
+   * `sessionId` scopes providers that route per conversation (OpenCode).
    * Throws `INVALID_INPUT` when nothing is configured or the key is missing.
    */
-  async resolveDefault(): Promise<AiModelConfig> {
+  async resolveDefault(sessionId?: string): Promise<AiModelConfig> {
     const providers = await this.settings.listProviders();
     const selected = providers.find((provider) => provider.enabled);
     if (selected === undefined) {
       throw new AppError('INVALID_INPUT', 'No enabled AI provider is configured');
     }
-    return this.toModelConfig(selected);
+    return this.toModelConfig(selected, sessionId);
   }
 
   /**
    * Resolves any provider by id regardless of its enabled flag. Used by the
    * settings "test connection" action, which must work on disabled drafts.
    */
-  async resolveProvider(providerId: string): Promise<AiModelConfig> {
+  async resolveProvider(providerId: string, sessionId?: string): Promise<AiModelConfig> {
     const provider = await this.findProvider(providerId);
     if (provider === undefined) {
       throw new AppError('INVALID_INPUT', `AI provider "${providerId}" is not configured`);
     }
-    return this.toModelConfig(provider);
+    return this.toModelConfig(provider, sessionId);
   }
 
   /**
@@ -137,7 +147,10 @@ export class AiProviderService {
   async testProvider(providerId: string): Promise<AiTestProviderResult> {
     let config: AiModelConfig;
     try {
-      config = await this.resolveProvider(providerId);
+      // A connection test has no conversation, but OpenCode Go still requires a
+      // session id on text requests; a one-off id satisfies routing without
+      // leaking into any real conversation.
+      config = await this.resolveProvider(providerId, randomUUID());
     } catch (error) {
       return { ok: false, error: redactProviderError(error, []) };
     }
@@ -168,7 +181,7 @@ export class AiProviderService {
     return providers.find((provider) => provider.id === providerId);
   }
 
-  private async toModelConfig(provider: AiProvider): Promise<AiModelConfig> {
+  private async toModelConfig(provider: AiProvider, sessionId?: string): Promise<AiModelConfig> {
     const baseUrl = provider.baseUrl?.trim();
     if (provider.kind === 'openai_compatible' && (baseUrl === undefined || baseUrl.length === 0)) {
       throw new AppError('INVALID_INPUT', `AI provider "${provider.name}" requires a base URL`, {
@@ -207,6 +220,11 @@ export class AiProviderService {
       model: provider.model,
       ...(apiKey === undefined ? {} : { apiKey }),
       ...(baseUrl === undefined || baseUrl.length === 0 ? {} : { baseUrl }),
+      // Only the OpenCode gateway routes per conversation and needs a client
+      // identity; passing these to other providers would leak into their
+      // request headers without a reason.
+      ...(provider.kind === 'opencode' && sessionId !== undefined ? { sessionId } : {}),
+      ...(provider.kind === 'opencode' ? { userAgent: this.userAgent } : {}),
     };
   }
 

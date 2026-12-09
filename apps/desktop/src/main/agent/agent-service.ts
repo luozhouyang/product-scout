@@ -86,7 +86,7 @@ export interface AgentServiceOptions {
    */
   createModel?: (() => LanguageModel | Promise<LanguageModel>) | undefined;
   /** Resolves the model and its id (normally from the provider service). */
-  resolveModel?: (() => Promise<ResolvedAgentModel>) | undefined;
+  resolveModel?: ((sessionId: string) => Promise<ResolvedAgentModel>) | undefined;
   createAgent: (
     model: LanguageModel,
     context: AgentRunContext,
@@ -204,7 +204,7 @@ function redactConfiguredSecrets(message: string, secrets: readonly string[]): s
 }
 
 export class AgentService {
-  private readonly resolveModel: () => Promise<ResolvedAgentModel>;
+  private readonly resolveModel: (sessionId: string) => Promise<ResolvedAgentModel>;
   private readonly createAgent: (
     model: LanguageModel,
     context: AgentRunContext,
@@ -253,7 +253,7 @@ export class AgentService {
     }
     this.resolveModel =
       resolveModel ??
-      (async () => {
+      (async (_sessionId: string) => {
         if (createModel === undefined) {
           // Unreachable given the constructor guard; keeps the closure total.
           throw new Error('AgentService requires createModel or resolveModel');
@@ -486,7 +486,7 @@ export class AgentService {
     const knownToolCalls = seeded.known;
     const toolOrigins = new Map<string, { serverId: string; originalName: string }>();
     try {
-      const { model, modelId } = await this.resolveModel();
+      const { model, modelId } = await this.resolveModel(sessionId);
       const agent = await this.createAgent(model, {
         sessionId,
         skillOverrides: {

@@ -21,6 +21,7 @@ import { isIpcClientError } from '../../lib/ipc';
 const KIND_OPTIONS: readonly { value: AiProviderKind; labelKey: string }[] = [
   { value: 'openai', labelKey: 'settingsProviders.kind.openai' },
   { value: 'anthropic', labelKey: 'settingsProviders.kind.anthropic' },
+  { value: 'opencode', labelKey: 'settingsProviders.kind.opencode' },
   { value: 'openai_compatible', labelKey: 'settingsProviders.kind.openaiCompatible' },
   { value: 'ollama', labelKey: 'settingsProviders.kind.ollama' },
 ];
@@ -172,7 +173,9 @@ export function AiProviderForm({
                 onChange={(event) => setBaseUrl(event.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                {provider === undefined ? (
+                {provider === undefined && kind === 'opencode' ? (
+                  t('settingsProviders.form.baseUrlHintOpenCode')
+                ) : provider === undefined ? (
                   t('settingsProviders.form.baseUrlHintCreate')
                 ) : provider.baseUrl === undefined || provider.baseUrl === '' ? (
                   t('settingsProviders.form.baseUrlHintNoSaved')

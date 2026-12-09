@@ -1003,6 +1003,23 @@ describe('AgentService streaming', () => {
     });
   });
 
+  it('resolves the model with the run session id', async () => {
+    const repository = createRepository();
+    const model = streamModel(textChunks('Hello'));
+    const resolveModel = vi.fn(async () => ({ model, modelId: 'mock-model-v1' }));
+    const service = createService(repository, {
+      resolveModel,
+      createAgent: (value) => agentFor(value as MockLanguageModelV4),
+    });
+
+    await service.startChat(startInput(), recordingSender());
+
+    await vi.waitFor(() => {
+      expect(repository.sessions.get('s1')?.status).toBe('completed');
+    });
+    expect(resolveModel).toHaveBeenCalledWith('s1');
+  });
+
   it('passes skill overrides into the per-run agent context and persists them', async () => {
     const repository = createRepository();
     const model = streamModel(textChunks('Hello'));

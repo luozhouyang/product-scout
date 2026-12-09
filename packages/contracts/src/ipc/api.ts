@@ -388,7 +388,13 @@ export const ReportsIdInputSchema = z.object({
 
 export type ReportsIdInput = z.infer<typeof ReportsIdInputSchema>;
 
-export const AiProviderKindSchema = z.enum(['openai', 'anthropic', 'openai_compatible', 'ollama']);
+export const AiProviderKindSchema = z.enum([
+  'openai',
+  'anthropic',
+  'opencode',
+  'openai_compatible',
+  'ollama',
+]);
 
 export type AiProviderKind = z.infer<typeof AiProviderKindSchema>;
 

@@ -334,4 +334,65 @@ describe('AiProviderService', () => {
       error: 'AI provider "missing" is not configured',
     });
   });
+
+  it('requires an API key for opencode', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [
+          provider({ id: 'oc', kind: 'opencode', model: 'kimi-k3', hasApiKey: false }),
+        ],
+      },
+      secretStore: { get: vi.fn(async () => undefined) },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveDefault()).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: expect.stringContaining('API key'),
+    });
+  });
+
+  it('scopes the opencode session to the conversation', async () => {
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [
+          provider({ id: 'oc', kind: 'opencode', model: 'kimi-k3', hasApiKey: true }),
+        ],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: () => ({}) as never,
+    });
+
+    await expect(service.resolveDefault('conversation-1')).resolves.toMatchObject({
+      sessionId: 'conversation-1',
+      userAgent: 'open-product-scout',
+    });
+    await expect(service.resolveDefault('conversation-2')).resolves.toMatchObject({
+      sessionId: 'conversation-2',
+    });
+  });
+
+  it('gives an opencode connection test its own one-off session', async () => {
+    const sessionIds: string[] = [];
+    const service = new AiProviderService({
+      settings: {
+        listProviders: () => [
+          provider({ id: 'oc', kind: 'opencode', model: 'kimi-k3', hasApiKey: true }),
+        ],
+      },
+      secretStore: { get: vi.fn(async () => 'sk-test') },
+      createModel: (config) => {
+        sessionIds.push(config.sessionId ?? '');
+        return {} as never;
+      },
+      generateTest: async () => 'ok',
+    });
+
+    await expect(service.testProvider('oc')).resolves.toMatchObject({ ok: true });
+    await service.testProvider('oc');
+
+    expect(sessionIds[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sessionIds[1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sessionIds[1]).not.toBe(sessionIds[0]);
+  });
 });

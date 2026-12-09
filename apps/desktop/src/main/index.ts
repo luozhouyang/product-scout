@@ -234,6 +234,7 @@ async function bootstrap(): Promise<void> {
   const aiProviderService = new AiProviderService({
     settings: toProviderSettingsPort(providerSettings, secretStore),
     secretStore,
+    userAgent: `open-product-scout/${app.getVersion()}`,
   });
   const aiHandlers = createAiProvidersIpcHandlers({
     settings: providerSettings,
@@ -323,8 +324,8 @@ async function bootstrap(): Promise<void> {
   // metadata. Both the tool set and the approval policy come from the same MCP
   // definitions, so mutating tools cannot run without user approval.
   const agentService = new AgentService({
-    resolveModel: async () => {
-      const config = await aiProviderService.resolveDefault();
+    resolveModel: async (sessionId) => {
+      const config = await aiProviderService.resolveDefault(sessionId);
       return { model: createLanguageModel(config), modelId: config.model };
     },
     createAgent: async (model, context) => {

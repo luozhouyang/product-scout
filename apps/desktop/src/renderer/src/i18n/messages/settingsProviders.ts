@@ -15,6 +15,7 @@ export const zh: Record<string, string> = {
 
   'kind.openai': 'OpenAI',
   'kind.anthropic': 'Anthropic',
+  'kind.opencode': 'OpenCode',
   'kind.openaiCompatible': 'OpenAI 兼容',
   'kind.ollama': 'Ollama',
 
@@ -73,6 +74,8 @@ export const zh: Record<string, string> = {
   'form.baseUrl': '基础 URL',
   'form.baseUrlPlaceholder': '可选，例如 https://api.openai.com/v1',
   'form.baseUrlHintCreate': 'OpenAI 兼容端点需要填写。留空则使用提供商默认值。',
+  'form.baseUrlHintOpenCode':
+    '默认使用 OpenCode Go：https://opencode.ai/inference/go/openai/v1。按量计费请改为 https://opencode.ai/inference/openai/v1。',
   'form.baseUrlHintNoSaved': '未保存自定义基础 URL；留空则使用提供商默认值。输入 URL 可覆盖。',
   'form.baseUrlCurrentPrefix': '当前基础 URL：',
   'form.baseUrlCurrentSuffix': '。留空则保留 — 已存储的 URL 无法从此表单清除；输入新 URL 可替换。',
@@ -110,6 +113,7 @@ export const en: Record<string, string> = {
 
   'kind.openai': 'OpenAI',
   'kind.anthropic': 'Anthropic',
+  'kind.opencode': 'OpenCode',
   'kind.openaiCompatible': 'OpenAI compatible',
   'kind.ollama': 'Ollama',
 
@@ -169,6 +173,8 @@ export const en: Record<string, string> = {
   'form.baseUrlPlaceholder': 'Optional, e.g. https://api.openai.com/v1',
   'form.baseUrlHintCreate':
     'Required for OpenAI-compatible endpoints. Leave blank to use the provider default.',
+  'form.baseUrlHintOpenCode':
+    'Defaults to OpenCode Go: https://opencode.ai/inference/go/openai/v1. For pay-as-you-go, use https://opencode.ai/inference/openai/v1.',
   'form.baseUrlHintNoSaved':
     'No custom base URL is saved; leave blank to use the provider default. Enter a URL to override it.',
   'form.baseUrlCurrentPrefix': 'Current base URL:',

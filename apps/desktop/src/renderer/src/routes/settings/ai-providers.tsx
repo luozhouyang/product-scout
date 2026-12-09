@@ -49,6 +49,7 @@ function isRowGone<T extends { id: string }>(result: unknown, id: string): boole
 const KIND_KEYS: Record<AiProviderKind, string> = {
   openai: 'settingsProviders.kind.openai',
   anthropic: 'settingsProviders.kind.anthropic',
+  opencode: 'settingsProviders.kind.opencode',
   openai_compatible: 'settingsProviders.kind.openaiCompatible',
   ollama: 'settingsProviders.kind.ollama',
 };
