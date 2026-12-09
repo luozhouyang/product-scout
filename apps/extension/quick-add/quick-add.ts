@@ -17,7 +17,7 @@ export interface QuickAddPorts {
   store: TaskStore;
   results: ResultStore;
   send(payload: QuickCollectPayload): void;
-  capability(): { featuresSeen?: boolean; features?: string[] };
+  capability(): { featuresSeen?: boolean | undefined; features?: string[] | undefined };
   extract(input: {
     tabId: number;
     target: QuickTarget;

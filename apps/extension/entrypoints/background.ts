@@ -1,12 +1,14 @@
 import {
   CollectTaskPayloadSchema,
   DESKTOP_FOCUS_ENVELOPE_TYPE,
+  QuickCollectAckPayloadSchema,
   type MessageEnvelope,
 } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 
+import type { ExtractionOutcome } from '../extractors/extraction-runtime';
 import { EventRouter } from '../messaging/event-router';
 import {
   broadcastState,
@@ -21,6 +23,14 @@ import {
   type ConnectionStatus,
 } from '../messaging/channel-client';
 import { OutboundMessenger } from '../messaging/outbound';
+import {
+  QUICK_EXTRACT_MESSAGE,
+  QUICK_TARGET_MESSAGE,
+  QUICK_TOAST_MESSAGE,
+} from '../quick-add/messages';
+import { createQuickAddMenu, QUICK_ADD_MENU_ID, updateQuickAddMenu } from '../quick-add/menu';
+import { QuickAddService } from '../quick-add/quick-add';
+import type { QuickTarget } from '../quick-add/target';
 import { shouldAutoReconnect } from '../messaging/reconnect-policy';
 import { CheckpointStore } from '../storage/checkpoint-store';
 import type { TaskRecord } from '../storage/db';
@@ -64,6 +74,7 @@ class ExtensionRuntime {
   private tabs!: TabManager;
   private channelClient: ChannelClient | null = null;
   private messenger: OutboundMessenger | null = null;
+  private quickAdd!: QuickAddService;
   private readonly router = new EventRouter();
   private readonly announcedTasks = new Set<string>();
   private readonly announcedTerminal = new Set<string>();
@@ -167,6 +178,25 @@ class ExtensionRuntime {
     this.results = await ResultStore.open();
     this.checkpoints = await CheckpointStore.open();
 
+    this.quickAdd = new QuickAddService({
+      store: this.store,
+      results: this.results,
+      send: (payload) => this.messenger?.quickCollect(payload),
+      capability: () => ({
+        featuresSeen: this.connection.featuresSeen,
+        features: this.connection.features,
+      }),
+      extract: (input) => this.extractQuick(input),
+      toast: (tabId, message) => this.toast(tabId, message),
+    });
+
+    const cached = await browser.storage.local.get('desktopFeatures');
+    const cachedFeatures = (cached['desktopFeatures'] as { features?: string[] } | undefined)
+      ?.features;
+    if (cachedFeatures !== undefined) {
+      updateQuickAddMenu({ featuresSeen: true, features: cachedFeatures });
+    }
+
     this.tabs = new TabManager();
     const restoredTabs = await this.tabs.restore();
     // A worker restart has no task-to-tab mapping, so orphaned collection tabs
@@ -240,6 +270,8 @@ class ExtensionRuntime {
     // A worker that died after persisting a terminal state but before its
     // envelope left the outbox heals here; the desktop ignores duplicates.
     await this.replayTerminalEnvelopes();
+    await this.quickAdd.prune();
+    await this.quickAdd.replay(20);
 
     this.initialized = true;
     await this.publish();
@@ -257,6 +289,18 @@ class ExtensionRuntime {
 
     client.onStatus((status) => {
       this.connection = status;
+      if (status.featuresSeen === true) {
+        void browser.storage.local.set({
+          desktopFeatures: {
+            features: status.features ?? [],
+            seenAt: new Date().toISOString(),
+          },
+        });
+      }
+      updateQuickAddMenu({
+        featuresSeen: status.featuresSeen,
+        features: status.features,
+      });
       void this.publish();
     });
     client.onEnvelope((envelope) => {
@@ -270,6 +314,18 @@ class ExtensionRuntime {
     await this.publish();
     await this.replayPersistedResults();
     await this.replayTerminalEnvelopes();
+    await this.quickAdd.prune();
+    await this.quickAdd.replay(20);
+  }
+
+  /** One-minute alarm: drain pending quick adds while the desktop is connected. */
+  async replayQuickAdds(): Promise<void> {
+    await this.start();
+    if (this.connection.status !== 'connected') {
+      return;
+    }
+    await this.quickAdd.prune();
+    await this.quickAdd.replay(20);
   }
 
   /**
@@ -559,6 +615,16 @@ class ExtensionRuntime {
           await this.scheduler.kick();
           break;
         }
+        case 'collect.quick.ack': {
+          const parsed = QuickCollectAckPayloadSchema.safeParse(envelope.payload);
+          if (parsed.success) {
+            await this.quickAdd.handleAck(parsed.data);
+            await this.publish();
+          } else {
+            console.error('[background] dropped collect.quick.ack with an invalid payload');
+          }
+          break;
+        }
         case 'collect.pause': {
           const taskId = readTaskId(envelope);
           if (taskId !== undefined) {
@@ -663,6 +729,87 @@ class ExtensionRuntime {
     });
   }
 
+  async handleQuickAddClick(
+    info: {
+      menuItemId: string | number;
+      tabId?: number;
+      linkUrl?: string;
+      frameId?: number;
+    },
+    tab: { id?: number | undefined; url?: string | undefined } | undefined,
+  ): Promise<void> {
+    await this.start();
+    if (String(info.menuItemId) !== QUICK_ADD_MENU_ID) {
+      return;
+    }
+    const tabId = tab?.id ?? info.tabId;
+    if (tabId === undefined || tabId < 0) {
+      return;
+    }
+    const cached = info.linkUrl === undefined ? await this.readQuickTarget(tabId) : undefined;
+    await this.quickAdd.add({
+      tabId,
+      documentUrl: tab?.url ?? '',
+      ...(info.linkUrl === undefined ? {} : { linkUrl: info.linkUrl }),
+      ...(cached === undefined ? {} : { cached }),
+    });
+  }
+
+  private async readQuickTarget(
+    tabId: number,
+  ): Promise<{ url: string; capturedAt: number } | undefined> {
+    try {
+      const response = (await browser.tabs.sendMessage(tabId, {
+        type: QUICK_TARGET_MESSAGE,
+      })) as { target?: { url?: unknown; capturedAt?: unknown } } | undefined;
+      const url = response?.target?.url;
+      const capturedAt = response?.target?.capturedAt;
+      return typeof url === 'string' && typeof capturedAt === 'number'
+        ? { url, capturedAt }
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async extractQuick(input: {
+    tabId: number;
+    target: QuickTarget;
+    targetKind: 'listing' | 'card';
+  }): Promise<ExtractionOutcome> {
+    try {
+      return (await browser.tabs.sendMessage(input.tabId, {
+        type: QUICK_EXTRACT_MESSAGE,
+        targetUrl: input.target.url,
+        targetKind: input.targetKind,
+      })) as ExtractionOutcome;
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: 'EXTRACTION_FAILED',
+        message: error instanceof Error ? error.message : 'Quick add extraction failed',
+        retryable: true,
+        pageUrl: input.target.url,
+        result: {
+          data: [],
+          records: [],
+          warnings: [],
+          sourceUrl: input.target.url,
+          extractedAt: new Date().toISOString(),
+          completeness: 0,
+        },
+      };
+    }
+  }
+
+  private async toast(tabId: number, message: string): Promise<void> {
+    try {
+      await browser.tabs.sendMessage(tabId, { type: QUICK_TOAST_MESSAGE, message });
+    } catch {
+      // The tab may have navigated or closed; the Quick Add row is already safe.
+    }
+  }
+
   private async snapshot(): Promise<ExtensionState> {
     const tasks = await this.store.list();
     tasks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -684,6 +831,9 @@ class ExtensionRuntime {
       tasks,
       activeTask,
       resultCount: await this.results.count(),
+      unsyncedQuickCount: tasks.filter(
+        (task) => task.kind === 'quick' && task.syncedAt === undefined,
+      ).length,
       lastErrorCode,
     };
   }
@@ -748,6 +898,19 @@ function readTaskId(envelope: MessageEnvelope): string | undefined {
 
 export default defineBackground(() => {
   const runtime = new ExtensionRuntime();
+
+  browser.runtime.onInstalled.addListener(createQuickAddMenu);
+  browser.runtime.onStartup.addListener(createQuickAddMenu);
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    void runtime.handleQuickAddClick(info, tab);
+  });
+
+  void browser.alarms.create('quick-add-replay', { periodInMinutes: 1 });
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === 'quick-add-replay') {
+      void runtime.replayQuickAdds();
+    }
+  });
 
   onInternalRequest((request) => runtime.handleRequest(request));
 

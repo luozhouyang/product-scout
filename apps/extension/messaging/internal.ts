@@ -40,6 +40,8 @@ export interface ExtensionState {
   tasks: TaskRecord[];
   activeTask: TaskRecord | null;
   resultCount: number;
+  /** Quick adds persisted locally but not yet acknowledged by the desktop. */
+  unsyncedQuickCount: number;
   /** Last persisted `task.failed` code, for the popup's error state. */
   lastErrorCode: string | null;
 }

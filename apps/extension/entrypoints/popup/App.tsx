@@ -168,6 +168,7 @@ export function App() {
 
   const state_ = state;
   const activeTask = state_?.activeTask ?? null;
+  const history = state_?.tasks.filter((task) => task.kind !== 'quick') ?? [];
   const offline =
     state_ !== null &&
     (state_.connection === 'desktop-offline' || state_.connection === 'disconnected');
@@ -227,6 +228,12 @@ export function App() {
               </CardContent>
             </Card>
 
+            {state_.unsyncedQuickCount > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {t('popup.unsyncedQuick', { count: state_.unsyncedQuickCount })}
+              </p>
+            ) : null}
+
             <Button
               className="w-full"
               variant="outline"
@@ -238,12 +245,12 @@ export function App() {
           </TabsContent>
 
           <TabsContent value="history" className="mt-3 space-y-2">
-            {state_.tasks.length === 0 ? (
+            {history.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
                 {t('popup.historyEmpty')}
               </p>
             ) : (
-              state_.tasks.slice(0, 5).map((task) => (
+              history.slice(0, 5).map((task) => (
                 <Card key={task.taskId} size="sm">
                   <CardContent className="flex items-center justify-between gap-2">
                     <div className="min-w-0">

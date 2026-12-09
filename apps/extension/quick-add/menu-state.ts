@@ -1,8 +1,8 @@
 import { QUICK_ADD_FEATURE } from '@product-scout/contracts';
 
 export interface Capability {
-  featuresSeen?: boolean;
-  features?: string[];
+  featuresSeen?: boolean | undefined;
+  features?: string[] | undefined;
 }
 
 export function menuStateFor(capability: Capability): { enabled: boolean; title: string } {
