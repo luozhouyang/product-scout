@@ -155,6 +155,8 @@ export class DesktopContainer {
       pairing: this.pairing,
       port: this.channelPort,
       appVersion: this.appVersion,
+      // Advertised to the extension so it can gate the quick-add entry point.
+      features: ['collect.quick'],
       onEnvelope: (envelope) => this.handleEnvelope(envelope),
       onDisconnect: () => {
         this.awaitingReconnect = true;
