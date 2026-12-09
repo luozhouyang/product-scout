@@ -1,4 +1,5 @@
 import type { CollectResultPayload } from '@product-scout/contracts';
+import { QuickCollectPayloadSchema } from '@product-scout/contracts';
 import { runDataPipeline } from '@product-scout/data-engine';
 import {
   CollectionChunkRepository,
@@ -6,6 +7,7 @@ import {
   type DatabaseHandle,
 } from '@product-scout/database';
 import { AppError } from '@product-scout/shared';
+import { SqliteTaskStore } from '@product-scout/task-engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase } from '../../../../tests/fixtures/database/seed.ts';
@@ -35,6 +37,33 @@ function payload(overrides: Partial<CollectResultPayload> = {}): CollectResultPa
     warnings: [],
     ...overrides,
   };
+}
+
+const QUICK_ID = 'quick:9f4c1a2b-3d4e-4f50-8a9b-0c1d2e3f4a5b';
+
+function quickPayload(overrides: Record<string, unknown> = {}) {
+  return QuickCollectPayloadSchema.parse({
+    quickId: QUICK_ID,
+    platform: 'etsy',
+    action: 'listing_detail',
+    targetKind: 'listing',
+    url: 'https://www.etsy.com/listing/123',
+    pageUrl: 'https://www.etsy.com/listing/123',
+    records: [
+      {
+        platform: 'etsy',
+        externalId: '123',
+        title: 'Wall art',
+        url: 'https://www.etsy.com/listing/123',
+        price: { amount: 24, currency: 'USD' },
+        images: [],
+      },
+    ],
+    extractedAt: NOW,
+    warnings: [],
+    completeness: 0.9,
+    ...overrides,
+  });
 }
 
 let handle: DatabaseHandle;
@@ -402,5 +431,94 @@ describe('CollectionService', () => {
     const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123');
     expect(listing?.price).toBe(24);
     expect(listing?.currency).toBe('USD');
+  });
+
+  describe('ingestQuickCollect', () => {
+    it('ingests a quick add into a completed research task', async () => {
+      const outcome = await service.ingestQuickCollect(quickPayload());
+
+      expect(outcome).toEqual({ status: 'accepted', taskId: QUICK_ID });
+      const task = service.getTask(outcome.status === 'rejected' ? '' : outcome.taskId);
+      expect(task?.status).toBe('completed');
+      expect(service.steps(QUICK_ID).map((step) => step.status)).toEqual([
+        'completed',
+        'completed',
+        'completed',
+      ]);
+      const listing = new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123');
+      expect(listing?.price).toBe(24);
+    });
+
+    it('is idempotent for a replayed quick add', async () => {
+      const first = await service.ingestQuickCollect(quickPayload());
+      const second = await service.ingestQuickCollect(quickPayload());
+
+      expect(first.status).toBe('accepted');
+      expect(second.status).toBe('already_completed');
+      const rows = new ListingRepository(handle.db).findByPlatformExternalId('etsy', '123');
+      expect(rows).toBeDefined();
+      expect(service.getStoredResultCount(first.taskId)).toBe(1);
+    });
+
+    it('rejects a quick add whose task already failed', async () => {
+      const store = new SqliteTaskStore(handle.db);
+      store.createTaskWithSteps(
+        {
+          id: QUICK_ID,
+          name: 'Quick collect',
+          status: 'failed',
+          input: { goal: 'Quick collect', platforms: ['etsy'] },
+          platforms: ['etsy'],
+        },
+        [],
+      );
+
+      await expect(service.ingestQuickCollect(quickPayload())).resolves.toMatchObject({
+        status: 'rejected',
+        taskId: QUICK_ID,
+      });
+    });
+
+    it('promotes a paused task before ingesting', async () => {
+      const payloadValue = quickPayload();
+      const store = new SqliteTaskStore(handle.db);
+      store.createTaskWithSteps(
+        {
+          id: payloadValue.quickId,
+          name: 'Quick collect',
+          status: 'paused',
+          input: { goal: 'Quick collect', platforms: ['etsy'] },
+          platforms: ['etsy'],
+        },
+        [],
+      );
+
+      const outcome = await service.ingestQuickCollect(payloadValue);
+      expect(outcome.status).toBe('accepted');
+      expect(service.getTask(payloadValue.quickId)?.status).toBe('completed');
+    });
+
+    it('completes two concurrent deliveries without deadlocking', async () => {
+      const [first, second] = await Promise.all([
+        service.ingestQuickCollect(quickPayload()),
+        service.ingestQuickCollect(quickPayload()),
+      ]);
+
+      expect([first.status, second.status].sort()).toEqual(['accepted', 'already_completed']);
+      expect(service.getStoredResultCount(QUICK_ID)).toBe(1);
+    });
+
+    it('rejects an inconsistent quick add without creating task rows', async () => {
+      const payloadValue = quickPayload({ url: 'https://www.etsy.com/listing/999' });
+
+      const outcome = await service.ingestQuickCollect(payloadValue);
+
+      expect(outcome.status).toBe('rejected');
+      expect(service.getTask(QUICK_ID)).toBeUndefined();
+      const rows = handle.sqlite.prepare('SELECT COUNT(*) AS count FROM research_tasks').get() as {
+        count: number;
+      };
+      expect(rows.count).toBe(0);
+    });
   });
 });
