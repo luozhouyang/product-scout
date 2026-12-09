@@ -29,6 +29,8 @@ export interface QuickAddPorts {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Spec §10.3: refuse new local quick adds once this many rows await sync. */
+const MAX_UNSYNCED_QUICK_ADDS = 500;
 
 export class QuickAddService {
   private readonly now: () => string;
@@ -60,6 +62,11 @@ export class QuickAddService {
     const allowed = this.canRun();
     if (!allowed.ok) {
       await this.ports.toast(input.tabId, allowed.message);
+      return;
+    }
+
+    if ((await this.unsyncedCount()) >= MAX_UNSYNCED_QUICK_ADDS) {
+      await this.ports.toast(input.tabId, '待同步记录过多，请先连接桌面应用');
       return;
     }
 
@@ -167,9 +174,9 @@ export class QuickAddService {
       await this.ports.store.update(payload.quickId, {
         syncedAt: updatedAt,
         updatedAt,
-        ...(payload.status === 'rejected'
-          ? { ackErrorCode: payload.errorCode, ackMessage: payload.message }
-          : {}),
+        ...(payload.status === 'accepted'
+          ? { ackErrorCode: undefined, ackMessage: undefined }
+          : { ackErrorCode: payload.errorCode, ackMessage: payload.message }),
       });
       return;
     }
