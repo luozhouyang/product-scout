@@ -13,6 +13,7 @@ import {
   stripBase,
 } from "@cloudflare/nimbus-docs/runtime";
 import { components } from "../../components";
+import { selectLocaleSidebar } from "../../lib/locale-sidebar";
 
 export const getStaticPaths = getCollectionStaticPaths("docs-en");
 
@@ -25,13 +26,19 @@ const currentSlug = stripBase(Astro.url.pathname, import.meta.env.BASE_URL).repl
 const { sidebar: sidebarOn, tableOfContents: tocOn } = await getRouteFlags(entry);
 
 const sidebar = sidebarOn
-  ? await getSidebar(currentSlug, { collection: entry.collection })
+  ? await getSidebar(currentSlug, {
+      collection: entry.collection,
+      transform: ({ tree }) => selectLocaleSidebar(tree, true),
+    })
   : false;
 const prevNext = await getPrevNext(currentSlug, {
   sidebarTree: sidebar === false ? [] : sidebar,
   overrides: { prev: entry.data.prev, next: entry.data.next },
 });
-const breadcrumbs = await getBreadcrumbs(currentSlug, { collection: entry.collection });
+const breadcrumbs = await getBreadcrumbs(currentSlug, {
+  collection: entry.collection,
+  root: { label: "Home", href: "/en/" },
+});
 const editUrl = await getEditUrl(entry);
 const lastUpdated = entry.data.lastUpdated ??
   await getLastUpdated(entry);

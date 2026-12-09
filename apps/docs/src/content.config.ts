@@ -18,6 +18,7 @@ export const collections = {
   // `src/pages/en/[...slug].astro` route serves it at `/en`.
   "docs-en": defineCollection(
     docsCollection({
+      base: "docs-en",
       schemaFields: {
         audience: z.literal("human").optional(),
       },

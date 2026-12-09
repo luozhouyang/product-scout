@@ -2,6 +2,8 @@
 
 本地优先的 AI 选品工作台：Electron 桌面应用 + 浏览器扩展采集 + SQLite 证据库 + 可验证的分析/利润/报告引擎 + Agent（MCP + Skills）。
 
+在线文档：https://luozhouyang.github.io/product-scout/
+
 ## 当前状态
 
 核心链路已实现：Etsy/Temu 采集、数据清洗与观测、六大分析引擎、机会评分、利润计算、报告导出、Agent 流式对话、MCP 工具、Skills 与 Prompt Injection 防护；设置页覆盖平台、数据源、扩展、AI Provider、Skills 与数据库。

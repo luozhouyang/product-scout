@@ -12,9 +12,20 @@ const nimbusConfig = defineNimbusConfig({
     'Open Product Scout 的在线文档：本地优先的 AI 选品工作台，连接桌面端、浏览器扩展与可验证的分析引擎。',
   locale: 'zh-CN',
   github: 'https://github.com/luozhouyang/product-scout',
-  editPattern:
-    'https://github.com/luozhouyang/product-scout/edit/main/apps/docs/src/content/docs/{path}',
+  // `getEditUrl` substitutes each entry's `filePath` (`src/content/docs/...`
+  // or `src/content/docs-en/...`), so the app root is the base here.
+  editPattern: 'https://github.com/luozhouyang/product-scout/edit/main/apps/docs/{path}',
   socialImageAlt: 'Open Product Scout documentation',
+  // Nimbus only treats `docs-<version>` collections as primary, so `docs-en`
+  // is not primary. Both locales are mounted in this structural tree; each
+  // route selects its own subtree via `selectLocaleSidebar`.
+  sidebar: {
+    items: [
+      'index',
+      { autogenerate: { collection: 'docs' } },
+      { label: 'English docs', autogenerate: { collection: 'docs-en' } },
+    ],
+  },
   // The GitHub Pages project site does not own the domain root.
   agents: { discovery: false },
 });

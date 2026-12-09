@@ -1,6 +1,6 @@
 ---
-import { getCollection } from "astro:content";
 import { withBase } from "@cloudflare/nimbus-docs/runtime";
+import { counterpartPath } from "@/lib/i18n";
 
 interface Props {
   collection?: string;
@@ -9,22 +9,13 @@ interface Props {
 
 const { collection, entryId } = Astro.props;
 const isEnglish = collection === "docs-en";
-const targetCollection = isEnglish ? "docs" : "docs-en";
-const entries = await getCollection(targetCollection);
-const counterpart = entryId
-  ? entries.find((entry) => entry.id === entryId && entry.data.draft !== true)
-  : undefined;
-
-const rawTarget = counterpart
-  ? (isEnglish ? "/" : "/en/") + counterpart.id.replace(/(^|\/)index$/, "")
-  : undefined;
-const targetPath = rawTarget
-  ? withBase(rawTarget, import.meta.env.BASE_URL).replace(/\/+$/, "") || "/"
-  : undefined;
+const path = await counterpartPath(collection, entryId);
 const href =
-  targetPath && Astro.site ? new URL(targetPath, Astro.site).href : targetPath;
+  path && Astro.site
+    ? new URL(withBase(path, import.meta.env.BASE_URL), Astro.site).href
+    : undefined;
 ---
 
-{targetPath && href && (
+{href && (
   <link rel="alternate" hreflang={isEnglish ? "zh-CN" : "en"} href={href} />
 )}
