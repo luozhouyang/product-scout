@@ -7,6 +7,11 @@ protocols:
 directories:
   output: release
   buildResources: build
+# Artifact names must not contain spaces. electron-builder writes them into
+# latest*.yml with hyphens, while GitHub rewrites spaces in asset names to dots,
+# so a `${productName}` template silently breaks every auto-update download
+# (the channel file points at a file that does not exist). Keep this literal.
+artifactName: Product-Intelligence-${version}-${arch}.${ext}
 files:
   - out/**/*
   - package.json
@@ -28,10 +33,6 @@ mac:
   # the zip, never the dmg. Both are published, and latest-mac.yml points at the
   # zip.
   target: [dmg, zip]
-  # The release matrix builds one architecture per job; keep the arch in the
-  # file name so the two builds cannot overwrite each other when the release job
-  # collects artifacts.
-  artifactName: ${productName}-${version}-${arch}.${ext}
   category: public.app-category.business
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
