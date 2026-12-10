@@ -117,9 +117,11 @@ function ToolDetail({
 function Tool({ title, state, input, output, errorText, icon, defaultOpen, className }: ToolProps) {
   const streaming = state === 'input-streaming';
   const failed = state === 'output-error';
+  const denied = state === 'output-denied';
   const hasOutput =
     state === 'output-available' ||
     state === 'output-error' ||
+    (denied && (output !== undefined || errorText !== undefined)) ||
     (state === undefined && output !== undefined);
   const hasDetails = input !== undefined || hasOutput;
   const status = stateStatus(state, streaming);
@@ -146,7 +148,7 @@ function Tool({ title, state, input, output, errorText, icon, defaultOpen, class
           {input === undefined ? null : <ToolDetail label="Input" value={formatValue(input)} />}
           {hasOutput ? (
             <ToolDetail
-              label={failed ? 'Error' : 'Output'}
+              label={failed ? 'Error' : denied ? 'Denied' : 'Output'}
               value={outputText(output, errorText)}
               variant={failed ? 'destructive' : 'default'}
             />
