@@ -23,6 +23,13 @@ catalog:
   ws: ^8.23.1
   '@types/ws': ^8.18.2
   load-skills: ^0.3.1
+  '@shadcn/react': ^0.3.1
+  shiki: ^4.6.1
+  '@streamdown/cjk': ^1.0.6
+  '@streamdown/code': ^2.0.1
+  '@streamdown/math': ^1.1.0
+  '@streamdown/mermaid': ^1.0.5
+  streamdown: ^2.8.2
 
 allowBuilds:
   better-sqlite3: true
@@ -38,6 +45,11 @@ minimumReleaseAgeExclude:
   - xstate@5.33.5
   - '@tanstack/query-core@5.108.6'
   - '@tanstack/react-query@5.108.6'
+  - '@streamdown/cjk@1.0.6'
+  - '@streamdown/math@1.1.0'
+  - '@streamdown/mermaid@1.0.5'
+  - remend@1.5.2
+  - streamdown@2.8.2
 
 permissions:
   ai:
