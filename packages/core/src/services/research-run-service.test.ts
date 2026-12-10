@@ -131,11 +131,18 @@ describe('ResearchRunService', () => {
     expect(repository.saveArtifact).toHaveBeenCalledOnce();
   });
 
-  it('marks previous artifacts of the same kind stale', () => {
+  it('does not append a research event, the tool-call recorder owns that', () => {
+    const { service, repository } = createService();
+    service.recordArtifact(competitionInput);
+    expect(repository.appendEvent).not.toHaveBeenCalled();
+  });
+
+  it('marks previous artifacts of the same kind and scope stale', () => {
     const { service, artifacts } = createService();
     artifacts.push({
       ...staleArtifact(),
       id: 'a-old',
+      scope: { ...competitionInput.scope },
       status: 'fresh',
     });
     service.recordArtifact(competitionInput);
@@ -188,6 +195,66 @@ describe('ResearchRunService', () => {
     expect(artifacts.find((artifact) => artifact.id === first.id)?.status).toBe('stale');
     expect(artifacts.find((artifact) => artifact.id === other.id)?.status).toBe('fresh');
     expect(rerun.status).toBe('fresh');
+  });
+
+  it('keeps listing details for different listings fresh', () => {
+    const { service, artifacts } = createService();
+    service.recordArtifact({
+      researchId: 'r1',
+      kind: 'competition',
+      scope: { tool: 'get_listing_detail', listingId: 'l1' },
+      output: { listingId: 'l1', price: 20 },
+      evidenceIds: ['ev-1'],
+    });
+    service.recordArtifact({
+      researchId: 'r1',
+      kind: 'competition',
+      scope: { tool: 'get_listing_detail', listingId: 'l2' },
+      output: { listingId: 'l2', price: 30 },
+      evidenceIds: ['ev-1'],
+    });
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.map((artifact) => artifact.status)).toEqual(['fresh', 'fresh']);
+  });
+
+  it('stales the previous artifact when the same listing detail changes', () => {
+    const { service, artifacts } = createService();
+    const first = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'competition',
+      scope: { tool: 'get_listing_detail', listingId: 'l1' },
+      output: { listingId: 'l1', price: 20 },
+      evidenceIds: ['ev-1'],
+    });
+    const second = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'competition',
+      scope: { tool: 'get_listing_detail', listingId: 'l1' },
+      output: { listingId: 'l1', price: 25 },
+      evidenceIds: ['ev-1'],
+    });
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.find((artifact) => artifact.id === first.id)?.status).toBe('stale');
+    expect(second.status).toBe('fresh');
+  });
+
+  it('compares scopes independently of key order', () => {
+    const { service, artifacts } = createService();
+    const first = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'search_marketplace_products', market: 'us', query: 'wall art' },
+      output: { items: 1 },
+      evidenceIds: ['ev-1'],
+    });
+    service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { query: 'wall art', tool: 'search_marketplace_products', market: 'us' },
+      output: { items: 2 },
+      evidenceIds: ['ev-1'],
+    });
+    expect(artifacts.find((artifact) => artifact.id === first.id)?.status).toBe('stale');
   });
 
   it('reuses the row on a replay with identical evidence', () => {

@@ -254,12 +254,16 @@ export class ResearchRunService implements ResearchRunServicePort {
       (artifact) => artifact.kind === input.kind && artifact.inputHash === inputHash,
     );
     const incomingTool = scopeTool(input.scope);
+    const incomingScope = stableSerialize(input.scope);
     for (const artifact of existing) {
+      // Only the same read tool over the same scope supersedes an artifact.
+      // Another listing, market or query is a sibling, not a replacement.
       if (
         artifact.kind === input.kind &&
         artifact.status === 'fresh' &&
         artifact.inputHash !== inputHash &&
-        sameScopeTool(scopeTool(artifact.scope), incomingTool)
+        sameScopeTool(scopeTool(artifact.scope), incomingTool) &&
+        stableSerialize(artifact.scope) === incomingScope
       ) {
         this.runs.setArtifactStatus(artifact.id, 'stale');
       }
@@ -279,13 +283,8 @@ export class ResearchRunService implements ResearchRunServicePort {
           })
         : (this.runs.setArtifactStatus(duplicate.id, 'fresh') ?? duplicate);
 
-    this.recordEvent({
-      researchId: input.researchId,
-      tool: 'record_artifact',
-      inputHash,
-      outcome: 'ok',
-      ...(input.evidenceIds === undefined ? {} : { evidenceIds: input.evidenceIds }),
-    });
+    // The tool-call recorder already logs the call that produced this
+    // artifact; appending an event here would double count the budget.
     return artifact;
   }
 
@@ -567,4 +566,27 @@ function scopeTool(scope: unknown): string | undefined {
  */
 function sameScopeTool(left: string | undefined, right: string | undefined): boolean {
   return left === undefined || right === undefined || left === right;
+}
+
+/**
+ * Key-order independent serialization used to compare artifact scopes.
+ * Re-running one read over a different listing, market or query must not
+ * invalidate its siblings, so scope equality is checked structurally.
+ */
+function stableSerialize(value: unknown): string {
+  if (value === null) {
+    return 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
 }
