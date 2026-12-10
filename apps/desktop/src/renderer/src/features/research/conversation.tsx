@@ -6,10 +6,11 @@ import { AgentChat } from '../agent/agent-chat';
 import { toAgentUiMessages } from '../agent/session-messages';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
 import { useT } from '../../i18n';
-import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
+import { subscribeIpcEvent } from '../../lib/ipc';
 import { Composer, type ComposerSelection, type ComposerSuggestion } from './composer';
 import { ResearchEmptyState } from './empty-state';
 import { RunHeader } from './run-header';
+import { useRunStop } from './use-run-stop';
 
 export interface ConversationProps {
   sessionId?: string | undefined;
@@ -34,8 +35,7 @@ export function Conversation({
 }: ConversationProps) {
   const t = useT();
   const [suggestion, setSuggestion] = useState<ComposerSuggestion | null>(null);
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState(false);
+  const { stopping, stopError, stop } = useRunStop(sessionId);
 
   const sessionQuery = useIpcQuery(
     'agent.getSession',
@@ -95,23 +95,6 @@ export function Conversation({
   const historyLoading =
     initialPrompt === undefined && sessionQuery.isLoading && sessionQuery.data === undefined;
 
-  const stop = (): void => {
-    setStopping(true);
-    setStopError(false);
-    void (async () => {
-      try {
-        const { runId } = await invokeIpc('agent.chat.reconnect', { sessionId });
-        if (runId !== undefined) {
-          await invokeIpc('agent.chat.cancel', { sessionId, runId });
-        }
-      } catch {
-        setStopError(true);
-      } finally {
-        setStopping(false);
-      }
-    })();
-  };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-label={t('research.conversation.aria')}>
       <RunHeader
@@ -132,8 +115,20 @@ export function Conversation({
             key={sessionId}
             sessionId={sessionId}
             providers={providers}
+            onStop={stop}
             {...(persisted === undefined ? {} : { initialMessages: toAgentUiMessages(persisted) })}
             {...(initialPrompt === undefined ? {} : { initialPrompt })}
+            renderComposer={(api) => (
+              <Composer
+                draftKey={sessionId}
+                providers={providers}
+                status={api.approvalPending ? 'ready' : api.status}
+                disabled={api.approvalPending || api.noProvider}
+                hint={api.approvalPending ? t('agent.chat.status.approvalPending') : undefined}
+                onSend={(text) => api.send(text)}
+                onStop={api.stop}
+              />
+            )}
           />
         </Chat>
       )}

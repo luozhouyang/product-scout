@@ -29,7 +29,15 @@ export interface ComposerProps {
   providers?: AiProvider[] | undefined;
   status?: ComposerStatus;
   queued?: boolean;
-  onSend: (text: string, selection: ComposerSelection) => void;
+  /** Blocks sending (waiting approval, no provider) while keeping the draft. */
+  disabled?: boolean;
+  /** Replaces the idle hint, e.g. with the approval-pending reason. */
+  hint?: string | undefined;
+  /**
+   * Sends one message. Returning a promise keeps the submitted state until it
+   * settles; the draft is cleared only when it resolves true.
+   */
+  onSend: (text: string, selection: ComposerSelection) => void | Promise<boolean>;
   onStop?: (() => void) | undefined;
   suggestion?: ComposerSuggestion | null;
   onSuggestionConsumed?: (() => void) | undefined;
@@ -72,6 +80,8 @@ export function Composer({
   providers,
   status = 'ready',
   queued = false,
+  disabled = false,
+  hint,
   onSend,
   onStop,
   suggestion = null,
@@ -81,11 +91,13 @@ export function Composer({
   const [input, setInput] = useState(() => readDraft(draftKey));
   const [preferences, setPreferences] = useState(() => loadChatPreferences(draftKey));
   const [activeKey, setActiveKey] = useState(draftKey);
+  const [sending, setSending] = useState(false);
   const composingRef = useRef(false);
 
   if (activeKey !== draftKey) {
     setActiveKey(draftKey);
     setInput(readDraft(draftKey));
+    setSending(false);
     setPreferences(loadChatPreferences(draftKey));
   }
 
@@ -121,16 +133,39 @@ export function Composer({
     ...(reasoning === undefined ? {} : { reasoning }),
   };
 
-  const busy = status === 'submitted' || status === 'streaming';
+  // A pending send is shown as "submitted" until the transport answers.
+  const displayStatus: ComposerStatus = sending ? 'submitted' : status;
+  const busy = displayStatus === 'submitted' || displayStatus === 'streaming';
   const noProvider = providers !== undefined && enabledProviders.length === 0;
-  const canSend = input.trim() !== '' && !busy && !noProvider;
+  const canSend = input.trim() !== '' && !busy && !noProvider && !disabled;
 
   const submit = (): void => {
     if (!canSend) {
       return;
     }
-    onSend(input.trim(), selection);
-    setInput('');
+
+    const text = input.trim();
+    const result = onSend(text, selection);
+    if (!(result instanceof Promise)) {
+      setInput('');
+      return;
+    }
+
+    // Keep the draft visible while the message is in flight and clear it only
+    // once the send succeeded; a rejected send leaves it untouched.
+    setSending(true);
+    void result
+      .then((sent) => {
+        if (sent) {
+          setInput('');
+        }
+      })
+      .catch(() => {
+        // The caller surfaces the failure; the draft is the user's to retry.
+      })
+      .finally(() => {
+        setSending(false);
+      });
   };
 
   return (
@@ -145,6 +180,7 @@ export function Composer({
           aria-label={t('research.composer.aria')}
           placeholder={t('research.composer.placeholder')}
           value={input}
+          disabled={disabled}
           onChange={(event) => {
             setInput(event.target.value);
           }}
@@ -171,13 +207,11 @@ export function Composer({
           <p role="status" className="text-xs text-muted-foreground">
             {busy
               ? t(
-                  status === 'submitted'
+                  displayStatus === 'submitted'
                     ? 'agent.chat.status.thinking'
                     : 'agent.chat.status.responding',
                 )
-              : queued
-                ? t('research.composer.queued')
-                : t('research.composer.hint')}
+              : (hint ?? (queued ? t('research.composer.queued') : t('research.composer.hint')))}
           </p>
           <div className="flex items-center gap-2">
             {providers === undefined ? null : (
@@ -194,7 +228,7 @@ export function Composer({
               />
             )}
             <PromptInputSubmit
-              status={status}
+              status={displayStatus}
               {...(onStop === undefined ? {} : { onStop })}
               disabled={!busy && !canSend}
               aria-label={busy ? t('research.composer.stop') : t('research.composer.send')}
