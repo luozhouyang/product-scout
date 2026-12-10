@@ -3,9 +3,13 @@ import { asc, desc, eq, sql } from 'drizzle-orm';
 import type {
   JsonObject,
   ResearchArtifact,
+  ResearchArtifactKind,
+  ResearchArtifactStatus,
+  ResearchNoteKind,
   ResearchReport,
   ResearchRun,
   ResearchRunNote,
+  ResearchRunStatus,
 } from '@product-scout/contracts';
 import { newId } from '@product-scout/shared';
 
@@ -19,13 +23,6 @@ import {
   researchTasks,
 } from '../schema/index.ts';
 import { nowIso, parseJson, stringifyJson } from './json.ts';
-
-// Contracts export the enums as schemas only, so derive their types from the
-// object contracts that embed them instead of restating the allowed values.
-type ResearchRunStatus = ResearchRun['status'];
-type ResearchNoteKind = ResearchRunNote['kind'];
-type ResearchArtifactKind = ResearchArtifact['kind'];
-type ResearchArtifactStatus = ResearchArtifact['status'];
 
 export interface CreateResearchRunInput {
   sessionId?: string | undefined;
@@ -277,34 +274,18 @@ export class ResearchRunRepository {
   }
 
   /**
-   * Links a collection task to its run through the research tasks run id
-   * column. When the collection pipeline has not written the task row yet, a
-   * pending placeholder is created so the link is not lost.
+   * Links an existing collection task to its run through the research tasks run
+   * id column. Returns `true` when the task row was updated and `false` when no
+   * such task exists; it never creates task rows.
    */
-  linkTask(runId: string, taskId: string): void {
+  linkTask(runId: string, taskId: string): boolean {
     const linked = this.db
       .update(researchTasks)
       .set({ runId })
       .where(eq(researchTasks.id, taskId))
       .run();
 
-    if (linked.changes > 0) {
-      return;
-    }
-
-    this.db
-      .insert(researchTasks)
-      .values({
-        id: taskId,
-        runId,
-        name: taskId,
-        status: 'pending',
-        inputJson: stringifyJson({ goal: taskId, platforms: [] }),
-        platformsJson: '[]',
-        progress: 0,
-        createdAt: nowIso(),
-      })
-      .run();
+    return linked.changes > 0;
   }
 
   listTaskIds(runId: string): string[] {

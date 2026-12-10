@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDatabase } from '../client.ts';
+import { ResearchRepository } from './research-repository.ts';
 import { ResearchRunRepository } from './research-run-repository.ts';
 
 let handle: ReturnType<typeof createDatabase>;
@@ -92,7 +93,7 @@ describe('ResearchRunRepository', () => {
     expect(runs.setArtifactStatus(first.id, 'stale')?.status).toBe('stale');
   });
 
-  it('records events and links collection tasks', () => {
+  it('records events and links existing collection tasks only', () => {
     const run = runs.create({
       sessionId: 's1',
       objective: 'x',
@@ -100,6 +101,12 @@ describe('ResearchRunRepository', () => {
       platforms: [],
       constraints: {},
       createdAt: '2026-12-10T00:00:00.000Z',
+    });
+    const research = new ResearchRepository(handle.db);
+    research.createTask({
+      id: 'task-1',
+      name: 'collect wall art',
+      input: { goal: 'collect wall art', platforms: ['etsy'] },
     });
     runs.appendEvent({
       researchId: run.id,
@@ -110,7 +117,10 @@ describe('ResearchRunRepository', () => {
       evidenceIds: ['ev-1'],
     });
     expect(runs.listEvents(run.id)[0]?.tool).toBe('analyze_competition');
-    runs.linkTask(run.id, 'task-1');
+    expect(runs.linkTask(run.id, 'task-1')).toBe(true);
+    expect(runs.listTaskIds(run.id)).toEqual(['task-1']);
+    expect(runs.linkTask(run.id, 'task-unknown')).toBe(false);
+    expect(research.findTask('task-unknown')).toBeUndefined();
     expect(runs.listTaskIds(run.id)).toEqual(['task-1']);
   });
 
