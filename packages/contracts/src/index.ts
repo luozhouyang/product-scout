@@ -14,6 +14,7 @@ export * from './domain/product.ts';
 export * from './domain/profit.ts';
 export * from './domain/report.ts';
 export * from './domain/research.ts';
+export * from './domain/research-run.ts';
 export * from './domain/review.ts';
 export * from './domain/seller.ts';
 export * from './domain/supplier.ts';
