@@ -85,6 +85,18 @@ describe('parseSkill', () => {
     expect(DEFAULT_KNOWN_TOOLS).toContain('search_marketplace_products');
   });
 
+  it('warns about legacy SOP skills and knows the run tools', () => {
+    const skill = parseSkill(`---
+name: legacy
+description: old
+---
+## Workflow
+1. do a thing
+`);
+    expect(skill.warnings.join(' ')).toContain('## Workflow');
+    expect(DEFAULT_KNOWN_TOOLS).toContain('finalize_research');
+  });
+
   it('accepts an explicit known-tool list', () => {
     const skill = parseSkill(
       `---\nname: custom\ndescription: test\nversion: 1\ntools:\n  - my_tool\n---\nBody`,
@@ -137,6 +149,17 @@ describe('SkillLoader', () => {
     expect(skills).toHaveLength(BUILTIN_SKILLS.length);
   });
 
+  it('shapes built-in skills as judgment policies', () => {
+    for (const skill of BUILTIN_SKILLS) {
+      expect(skill.content).toContain('## Default plan');
+      expect(skill.content).toContain('## Decision policies');
+      expect(skill.content).toContain('## Stop conditions');
+      expect(skill.content).toContain('## Reading run state');
+      expect(skill.content).not.toContain('## Workflow');
+      expect(skill.warnings).toEqual([]);
+    }
+  });
+
   it('includes the two platform built-ins', () => {
     expect(BUILTIN_SKILLS.map((skill) => skill.name)).toEqual(
       expect.arrayContaining([
@@ -167,6 +190,14 @@ describe('SkillLoader', () => {
       'temu-marketplace-research',
     ]);
     expect(skills.flatMap((skill) => skill.warnings)).toEqual([]);
+
+    for (const skill of skills) {
+      expect(skill.content).toContain('## Default plan');
+      expect(skill.content).toContain('## Decision policies');
+      expect(skill.content).toContain('## Stop conditions');
+      expect(skill.content).toContain('## Reading run state');
+      expect(skill.content).not.toContain('## Workflow');
+    }
 
     const platform = skills.find((skill) => skill.name === 'etsy-marketplace-research');
     expect(platform?.content).toContain('## Stop Rules');

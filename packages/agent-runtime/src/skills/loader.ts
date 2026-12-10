@@ -60,6 +60,13 @@ export const DEFAULT_KNOWN_TOOLS: readonly string[] = [
   'get_research_task',
   'get_research_results',
   'generate_research_report',
+  // Research run
+  'start_research',
+  'cancel_research',
+  'get_research_context',
+  'check_research',
+  'note_finding',
+  'finalize_research',
 ];
 
 /** A parsed skill, aligned with the IPC `SkillSchema`. */
@@ -150,6 +157,12 @@ export function parseSkill(source: string, options: ParseSkillOptions = {}): Ski
       (tool) =>
         `skill "${name}" references unknown tool "${tool}"; the tool is kept for display but will not be executed`,
     );
+
+  if (/^##\s+Workflow\b/m.test(content)) {
+    warnings.push(
+      'skill uses a legacy "## Workflow" SOP; use "## Default plan" + "## Decision policies" + "## Stop conditions"',
+    );
+  }
 
   return { name, description, version, tools, content, warnings };
 }
@@ -394,12 +407,30 @@ function cloneSkills(skills: readonly Skill[]): Skill[] {
   return skills.map(cloneSkill);
 }
 
+/** How every skill reads the run context before it acts or publishes. */
+const RUN_STATE_BASICS: readonly string[] = [
+  'Call `get_research_context` first: read coverage, unknowns, gaps, artifacts and budget before choosing the next action.',
+  'A gap with `next` is an affordance: call that tool instead of improvising the missing metric.',
+  'Call `check_research` before `finalize_research`; an error finding blocks publish until the artifact is refreshed.',
+];
+
+interface BuiltinSections {
+  /** The common path; say where to deviate and where to stop early. */
+  plan: readonly string[];
+  /** What may be concluded, what must stay unknown, what cannot substitute for what. */
+  policies: readonly string[];
+  /** When evidence collection is no longer worth it, and how to publish inconclusive. */
+  stops: readonly string[];
+  /** Skill-specific reading of coverage, gaps, unknowns, critic and refusals. */
+  runState: readonly string[];
+}
+
 function builtin(
   name: string,
   description: string,
   tools: readonly string[],
   goal: string,
-  workflow: readonly string[],
+  sections: BuiltinSections,
   evidence: readonly string[],
   missing: readonly string[],
   output: string,
@@ -416,9 +447,22 @@ function builtin(
     '- The research goal, target market and time range supplied by the user.',
     '- Evidence returned by the tools listed in the frontmatter.',
     '',
-    '## Workflow',
+    '## Default plan',
     '',
-    ...workflow.map((step, index) => `${index + 1}. ${step}`),
+    ...sections.plan.map((step, index) => `${index + 1}. ${step}`),
+    '',
+    '## Decision policies',
+    '',
+    ...sections.policies.map((policy) => `- ${policy}`),
+    '',
+    '## Stop conditions',
+    '',
+    ...sections.stops.map((stop) => `- ${stop}`),
+    '',
+    '## Reading run state',
+    '',
+    ...sections.runState.map((rule) => `- ${rule}`),
+    ...RUN_STATE_BASICS.map((rule) => `- ${rule}`),
     '',
     '## Evidence Rules',
     '',
@@ -451,17 +495,25 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'get_listing_observations',
     ],
     'Identify niches worth deeper research from marketplace, trend and review evidence.',
-    [
-      'Normalize keywords and titles, merging synonyms.',
-      'Keep candidates whose trend direction is rising or stable.',
-      'Cluster listings and attributes into niches.',
-      'Score demand, competition density and evidence coverage per niche.',
-    ],
-    [
-      'Every demand signal must cite evidence ids.',
-      'A trend direction needs at least two time points; otherwise report unknown.',
-      'Never treat review counts as sales.',
-    ],
+    {
+      plan: [
+        'Normalize keywords and titles, merging synonyms.',
+        'Collect candidate listings and trend points, keeping evidence ids and observed timestamps.',
+        'Cluster listings and attributes into niche candidates.',
+        'Score demand signals, competition density and evidence coverage per niche.',
+      ],
+      policies: [
+        'niche needs ≥2 listings or one explicit demand signal; single listing is an observation, not a niche; trend needs ≥2 time points.',
+      ],
+      stops: [
+        'No candidate reaches the niche threshold: publish inconclusive and list the observations you have.',
+        'A source returns empty or EXTRACTION_FAILED twice: stop that source and record why.',
+      ],
+      runState: [
+        '`coverage.listings` below 2 caps niche claims; `coverage.observationPoints` below 2 caps trend claims.',
+      ],
+    },
+    ['Every demand signal must cite evidence ids.', 'Never treat review counts as sales.'],
     [
       'Without trends, still cluster listings but set trend direction unknown and lower confidence.',
       'Without sales data, do not produce a sales conclusion.',
@@ -473,11 +525,21 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
     'Explain who buys the product and why, using review and market evidence.',
     ['get_listing_reviews', 'get_listing_detail', 'estimate_market_demand'],
     'Answer who the customer is, from which countries they buy, and what motivates them.',
-    [
-      'Describe the country distribution supported by the data.',
-      'Cluster review themes into scenarios, motivations and pain points.',
-      'Assess price sensitivity from observed price and review evidence.',
-    ],
+    {
+      plan: [
+        'Cluster review themes into scenarios, motivations and pain points.',
+        'Map scenarios to customer segments with evidence ids per segment.',
+        'Assess price sensitivity from observed prices and review evidence only.',
+      ],
+      policies: [
+        'review themes are not sales; no reviews → `customerEvidence = unknown`; never infer demographics from names.',
+      ],
+      stops: [
+        'No reviews readable: stop the customer analysis and keep `customerEvidence = unknown`.',
+        'New reviews stop producing new themes: stop collecting.',
+      ],
+      runState: ['`coverage.reviews` of zero means every customer segment is a hypothesis.'],
+    },
     [
       'Demographic fields such as age, income and gender may appear only with direct evidence.',
       'Quote evidence ids for every customer segment and pain point.',
@@ -493,11 +555,24 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
     'Assess whether demand exists and how the market is performing.',
     ['estimate_market_demand', 'analyze_market_growth', 'analyze_seasonality'],
     'Answer how well the product sells and whether demand is durable.',
-    [
-      'Establish demand from search, review and listing evidence.',
-      'Count competing products and compare prices and review bases.',
-      'Describe growth and seasonality with at least two time points.',
-    ],
+    {
+      plan: [
+        'Establish demand from search, review and listing evidence.',
+        'Count competing products and compare prices and review bases.',
+        'Describe growth and seasonality with at least two time points.',
+      ],
+      policies: [
+        'search volume, review count and sales are different metrics; growth needs two points; price band comes from persisted listings only.',
+      ],
+      stops: [
+        'One time point and no sales source: publish inconclusive with the metrics you have.',
+        'A dimension returns unsupported twice: stop it and list it as unverified.',
+      ],
+      runState: [
+        '`coverage.observationPoints` below 2 forces growth and seasonality to unknown.',
+        'Low `coverage.priced` weakens every price-band claim.',
+      ],
+    },
     [
       'Report sales or revenue only when the source provides them or an explicit estimation method is stated.',
       'Keep search volume, review count and sales as distinct metrics.',
@@ -518,12 +593,24 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'search_marketplace_products',
     ],
     'Answer how crowded the market is and where differentiation is possible.',
-    [
-      'Describe supply and the price distribution.',
-      'Identify head listings and sellers.',
-      'Measure concentration and homogeneity.',
-      'Name gaps only where the sample supports them.',
-    ],
+    {
+      plan: [
+        'Describe supply and the price distribution.',
+        'Identify head listings and sellers with their evidence ids.',
+        'Measure concentration and homogeneity.',
+        'Name gaps only where the sample supports them.',
+      ],
+      policies: [
+        'comment concentration is not sales share; top-seller claims cite listing/seller evidence; under 10 listings is directional only; a gap requires observable attribute differences.',
+      ],
+      stops: [
+        'Under 10 listings: stop refining and publish directional findings with a warning.',
+        'No history: stop discussing intensifying or softening competition.',
+      ],
+      runState: [
+        '`coverage.listings` below 10 is directional only; `coverage.sellers` of zero blocks seller concentration.',
+      ],
+    },
     [
       'Review concentration is not sales share and must be labelled as review concentration.',
       'Warn when the sample is too small to support a conclusion.',
@@ -544,12 +631,25 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'compare_market_profitability',
     ],
     'Answer whether the product can be profitable after realistic costs.',
-    [
-      'Collect cost inputs and platform fee rules.',
-      'Calculate contribution margin and break-even.',
-      'Simulate price and cost scenarios.',
-      'Explain which inputs dominate the result.',
-    ],
+    {
+      plan: [
+        'Collect cost inputs and platform fee rules, labelling currency and estimates.',
+        'Calculate contribution margin and break-even.',
+        'Simulate price and cost scenarios.',
+        'Explain which inputs dominate the result.',
+      ],
+      policies: [
+        'missing price blocks profit; fee rules must state platform/market/effective date; estimated costs are labeled.',
+      ],
+      stops: [
+        'Missing target price or a key cost: stop and publish the inputs still needed.',
+        'Fee rules without platform, market or effective date: stop before net profit.',
+      ],
+      runState: [
+        'Low `coverage.priced` weakens profit inputs.',
+        '`landed_cost` and `platform_fees` stay unknown until a real input replaces them.',
+      ],
+    },
     [
       'All numbers come from the profit engine; never calculate fees in the prompt.',
       'Without a supplier quote, do not invent a purchase cost.',
@@ -570,11 +670,24 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'recommend_differentiation',
     ],
     'Answer how to enter the market with a concrete, evidence-backed plan.',
-    [
-      'Reuse the five upstream analyses instead of recomputing them.',
-      'Define the product concept and differentiation.',
-      'Cover sourcing, pricing, listing, marketing, risks and next actions.',
-    ],
+    {
+      plan: [
+        'Reuse the five upstream artifacts instead of recomputing them.',
+        'Define the product concept and differentiation.',
+        'Cover sourcing, pricing, listing, marketing, risks and next actions.',
+      ],
+      policies: [
+        'strategy is assembled from artifacts; no supplier or margin claim without evidence; unverified assumptions are listed.',
+      ],
+      stops: [
+        'A missing or stale profit artifact stops final pricing and margin promises.',
+        'No supplier data: stop sourcing advice and keep "get quotes" as an action.',
+      ],
+      runState: [
+        'Read artifact kind and status; a stale artifact must be recomputed before reuse.',
+        'Carry upstream unknowns through to the plan.',
+      ],
+    },
     [
       'Every recommendation must cite evidence.',
       'Without supplier data, do not invent supplier names, prices or capacity.',
@@ -595,11 +708,24 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'get_listing_observations',
     ],
     'Explain what Etsy evidence the adapter can collect and how to use it safely.',
-    [
-      'Identify the page type before extraction: search, listing, shop or review.',
-      'Use only adapter-supported fields and record the selector calibration date.',
-      'Stop on captcha, 403 or 429 and report the blocked state.',
-    ],
+    {
+      plan: [
+        'Identify the page type before extraction: search, listing, shop or review.',
+        'Collect search, detail and review evidence with observed timestamps.',
+        'Repeat observations when price or review change matters.',
+      ],
+      policies: [
+        'only public pages; selector failures → `EXTRACTION_FAILED`; never bypass controls; observations carry `observedAt`.',
+      ],
+      stops: [
+        'Captcha, login wall or 401/403/429: stop the page and return CONNECTOR_UNAVAILABLE.',
+        'Two consecutive empty extractions: stop and report EXTRACTION_FAILED.',
+      ],
+      runState: [
+        '`gaps[].next` usually names the next collection call.',
+        'Platform metrics the adapter does not expose stay unknown.',
+      ],
+    },
     [
       'Do not claim metrics the adapter does not expose, such as true sales or private seller data.',
       'Never bypass a captcha, rate limit or access control.',
@@ -620,11 +746,24 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
       'get_listing_observations',
     ],
     'Explain what Temu evidence the adapter can collect and how to use it safely.',
-    [
-      'Identify the page type before extraction: search, listing, shop or review.',
-      'Use only adapter-supported fields and record the selector calibration date.',
-      'Stop on captcha, 403 or 429 and report the blocked state.',
-    ],
+    {
+      plan: [
+        'Identify the page type before extraction: search, product, store or review.',
+        'Collect search, detail and review evidence with observed timestamps.',
+        'Repeat observations when price or review change matters.',
+      ],
+      policies: [
+        'only public pages; selector failures → `EXTRACTION_FAILED`; never bypass controls; observations carry `observedAt`.',
+      ],
+      stops: [
+        'Captcha, login wall or 401/403/429: stop the page and return CONNECTOR_UNAVAILABLE.',
+        'Two consecutive empty extractions: stop and report EXTRACTION_FAILED.',
+      ],
+      runState: [
+        '`gaps[].next` usually names the next collection call.',
+        'Platform metrics the adapter does not expose stay unknown.',
+      ],
+    },
     [
       'Do not claim metrics the adapter does not expose, such as true sales or private seller data.',
       'Never bypass a captcha, rate limit or access control.',
