@@ -68,8 +68,7 @@ tools:
 
 ## Stop conditions
 
-- 出现验证码、人机校验、登录墙或条款/地区限制：停止该页面，返回 `CONNECTOR_UNAVAILABLE` 与 stopReason，不换 IP、不改请求头重试。
-- 连续两次提取为空：停止该页面，标记 `EXTRACTION_FAILED`，不要用旧选择器猜测。
+- 阻断条件（验证码、登录墙、401/403/429、额外条款）以 **Stop Rules** 为准：触发任一条即停止该页面，保留部分证据与 `stopReason`，不再重试。
 - 新增页面只重复已有字段与价格区间：停止采集，转入输出。
 
 ## Reading run state

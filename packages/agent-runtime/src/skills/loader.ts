@@ -601,7 +601,7 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
         'Name gaps only where the sample supports them.',
       ],
       policies: [
-        'comment concentration is not sales share; top-seller claims cite listing/seller evidence; under 10 listings is directional only; a gap requires observable attribute differences.',
+        'comment concentration is not sales share; top-seller claims cite listing/seller evidence; <10 listings is directional only; a gap requires observable attribute differences.',
       ],
       stops: [
         'Under 10 listings: stop refining and publish directional findings with a warning.',
