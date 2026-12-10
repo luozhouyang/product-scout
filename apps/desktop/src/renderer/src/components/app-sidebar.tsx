@@ -29,6 +29,7 @@ import {
   Swords,
   TrendingUp,
   Users,
+  Wrench,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -90,6 +91,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { title: 'common.nav.dataSources', to: '/settings/data-sources', icon: Database },
       { title: 'common.nav.extension', to: '/settings/extension', icon: Plug },
       { title: 'common.nav.aiProviders', to: '/settings/ai-providers', icon: Brain },
+      { title: 'common.nav.agent', to: '/settings/agent', icon: Wrench },
       { title: 'common.nav.mcpServers', to: '/settings/mcp-servers', icon: Plug },
       { title: 'common.nav.skills', to: '/settings/skills', icon: Sparkles },
       { title: 'common.nav.database', to: '/settings/database', icon: Database },

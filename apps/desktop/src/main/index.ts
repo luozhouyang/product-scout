@@ -65,6 +65,7 @@ import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-p
 import { McpSettingsStore } from './services/mcp-settings-store';
 import { SkillCatalog } from './services/skill-catalog';
 import { SkillSettingsStore } from './services/skill-settings-store';
+import { ToolsetSettingsStore } from './services/toolset-settings-store';
 import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
 import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
@@ -401,6 +402,9 @@ async function bootstrap(): Promise<void> {
   const skillSettings = new SkillSettingsStore({
     filePath: join(appPaths.userData, 'skill-settings.json'),
   });
+  const toolsetSettings = new ToolsetSettingsStore({
+    filePath: join(appPaths.userData, 'toolset.json'),
+  });
   const skillCatalog = new SkillCatalog({ settings: skillSettings });
   const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
   /** `serverId\u0000requestsPerMinute` -> limiter, shared across runs. */
@@ -516,7 +520,10 @@ async function bootstrap(): Promise<void> {
         ...mcpServices,
         runs: scopeRuns(mcpServices.runs, context.sessionId),
       };
-      const sessionClient = await createInProcessClient(scopedServices);
+      // Read the budget per run: toggling the setting takes effect on the next
+      // chat turn without restarting the app or rebuilding the approval policy.
+      const { toolset } = await toolsetSettings.get();
+      const sessionClient = await createInProcessClient(scopedServices, { toolset });
       const researchTools = guardToolSet(await sessionClient.tools());
 
       return createResearchAgent({
@@ -571,6 +578,7 @@ async function bootstrap(): Promise<void> {
         }),
       },
       channel,
+      toolsetSettings,
       update: updateController,
       research: createResearchIpcHandlers({
         research: container.core.researchService,

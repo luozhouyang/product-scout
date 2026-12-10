@@ -7,7 +7,11 @@
  * tool opens the database or the network directly.
  */
 
-export { createInProcessClient, type InProcessMcpClient } from './in-process-client.ts';
+export {
+  createInProcessClient,
+  type InProcessMcpClient,
+  type InProcessMcpClientOptions,
+} from './in-process-client.ts';
 export { scopeRuns, type ScopedResearchRuns } from './scoped-runs.ts';
 export {
   createResearchMcpServer,
@@ -33,6 +37,7 @@ export type {
   SellerRepositoryPort,
 } from './services.ts';
 export {
+  createResearchToolDefinitions,
   createToolRegistry,
   entryStrategyTools,
   marketIntelligenceTools,
@@ -41,7 +46,9 @@ export {
   registerResearchTools,
   researchManagementTools,
   trendTools,
+  type ToolRegistryOptions,
 } from './tools/index.ts';
+export { CORE_TOOL_NAMES, resolveToolset, type CoreToolName, type ToolsetName } from './toolset.ts';
 export {
   DEFAULT_TOOL_TIMEOUT_MS,
   defineTool,

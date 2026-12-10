@@ -8,6 +8,7 @@ import { registerResources } from './resources.ts';
 import type { McpServices } from './services.ts';
 import type { McpToolDefinition } from './tool-registry.ts';
 import { createToolRegistry, type ToolRegistry } from './tools/index.ts';
+import type { ToolsetName } from './toolset.ts';
 
 export const MCP_SERVER_NAME = 'product-intelligence-research';
 export const MCP_SERVER_VERSION = '0.1.0';
@@ -16,6 +17,8 @@ export interface ResearchMcpServerOptions {
   services: McpServices;
   name?: string;
   version?: string;
+  /** Which tool-surface budget to advertise; defaults to the full 33-tool set. */
+  toolset?: ToolsetName;
 }
 
 export interface ResearchMcpServer {
@@ -67,7 +70,10 @@ function mcpInputSchema(definition: McpToolDefinition): z.ZodType {
  * advertise an extra `confirmed` argument; the registry still enforces it.
  */
 export function createResearchMcpServer(options: ResearchMcpServerOptions): ResearchMcpServer {
-  const registry = createToolRegistry(options.services);
+  const registry = createToolRegistry(
+    options.services,
+    options.toolset === undefined ? {} : { toolset: options.toolset },
+  );
   const server = new McpServer({
     name: options.name ?? MCP_SERVER_NAME,
     version: options.version ?? MCP_SERVER_VERSION,

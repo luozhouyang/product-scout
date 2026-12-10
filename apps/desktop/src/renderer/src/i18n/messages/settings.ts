@@ -77,6 +77,19 @@ export const zh: Record<string, string> = {
     '技能全局安装（Claude Code、Agent Skills 或 OpenCode 的技能目录），本应用只负责启用或停用，不会安装技能。',
   'skills.error.title': '技能不可用',
 
+  'agent.title': '研究代理',
+  'agent.description': '控制研究代理在每次运行时可用的工具范围。',
+  'agent.toolset.title': '工具集',
+  'agent.toolset.description':
+    '核心工具集提供完成一次证据优先研究所需的最少工具；完整工具集暴露全部工具。修改在下次运行生效，无需重启。',
+  'agent.toolset.coreBadge': '核心（15 个工具）',
+  'agent.toolset.fullBadge': '完整（33 个工具）',
+  'agent.toolset.full': '完整工具集',
+  'agent.toolset.fullDescription': '开启后暴露全部 33 个工具；关闭后仅暴露 15 个核心工具。',
+  'agent.error.title': '研究代理设置不可用',
+  'agent.error.retry': '重试',
+  'agent.error.update': '无法更新工具集设置。',
+
   'mcp.title': 'MCP 服务',
   'mcp.description': '查看已配置的 MCP 服务、它们暴露的工具以及凭据状态。',
   'mcp.trust.title': '外部工具输出不可信',
@@ -358,6 +371,20 @@ export const en: Record<string, string> = {
   'skills.empty.description':
     'Install skills globally (Claude Code, Agent Skills or an OpenCode skills directory). This app only toggles them; it never installs skills.',
   'skills.error.title': 'Skills unavailable',
+
+  'agent.title': 'Research agent',
+  'agent.description': 'Control the tools available to the research agent on each run.',
+  'agent.toolset.title': 'Toolset',
+  'agent.toolset.description':
+    'The core toolset is the minimum needed for one evidence-first research loop; the full toolset exposes every tool. Changes apply on the next run, without a restart.',
+  'agent.toolset.coreBadge': 'Core (15 tools)',
+  'agent.toolset.fullBadge': 'Full (33 tools)',
+  'agent.toolset.full': 'Full toolset',
+  'agent.toolset.fullDescription':
+    'Expose all 33 tools when on; expose only the 15 core tools when off.',
+  'agent.error.title': 'Research agent settings unavailable',
+  'agent.error.retry': 'Retry',
+  'agent.error.update': 'Could not update the toolset setting.',
 
   'mcp.title': 'MCP servers',
   'mcp.description': 'Review configured MCP servers, the tools they expose and their credentials.',

@@ -42,7 +42,14 @@ import {
   updatePlatform,
   type PlatformsService,
 } from './handlers/platforms';
-import { getSettings, updateSettings, type SettingsService } from './handlers/settings';
+import {
+  getSettings,
+  getToolset,
+  updateSettings,
+  updateToolset,
+  type SettingsService,
+  type ToolsetSettingsService,
+} from './handlers/settings';
 import {
   checkForUpdates,
   getUpdateStatus,
@@ -144,6 +151,8 @@ export type IpcHandler = (event: IpcInvokeEvent, input: unknown) => Promise<unkn
 export interface IpcServices {
   app?: AppService;
   settings?: SettingsService;
+  /** `settings.getToolset` / `settings.updateToolset` (core vs full budget). */
+  toolsetSettings?: ToolsetSettingsService;
   channel?: ChannelService;
   database?: DatabaseService;
   platforms?: PlatformsService;
@@ -354,6 +363,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['settings.get'] = fromMap('settings.get', () => getSettings(services.settings));
   handlers['settings.update'] = fromMap('settings.update', (input) =>
     updateSettings(services.settings, input),
+  );
+  handlers['settings.getToolset'] = fromMap('settings.getToolset', () =>
+    getToolset(services.toolsetSettings),
+  );
+  handlers['settings.updateToolset'] = fromMap('settings.updateToolset', (input) =>
+    updateToolset(services.toolsetSettings, input),
   );
 
   handlers['extension.getStatus'] = fromMap('extension.getStatus', () =>

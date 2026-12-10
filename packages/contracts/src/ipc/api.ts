@@ -73,6 +73,15 @@ export const AppSettingsUpdateSchema = AppSettingsSchema.partial();
 
 export type AppSettingsUpdate = z.infer<typeof AppSettingsUpdateSchema>;
 
+/** Tool-surface budget exposed to the research agent (§5.4). */
+export const ToolsetSchema = z.enum(['core', 'full']);
+
+export type Toolset = z.infer<typeof ToolsetSchema>;
+
+export const ToolsetSettingSchema = z.object({ toolset: ToolsetSchema });
+
+export type ToolsetSetting = z.infer<typeof ToolsetSettingSchema>;
+
 export const ExtensionStatusSchema = z.object({
   installed: z.boolean(),
   connected: z.boolean(),
@@ -571,6 +580,8 @@ export const IpcMap = {
   'app.getInfo': { input: z.undefined(), output: AppInfoSchema },
   'settings.get': { input: z.undefined(), output: AppSettingsSchema },
   'settings.update': { input: AppSettingsUpdateSchema, output: AppSettingsSchema },
+  'settings.getToolset': { input: z.undefined(), output: ToolsetSettingSchema },
+  'settings.updateToolset': { input: ToolsetSettingSchema, output: ToolsetSettingSchema },
   'extension.getStatus': { input: z.undefined(), output: ExtensionStatusSchema },
   'extension.revokePairing': { input: z.undefined(), output: RevokePairingResultSchema },
   'extension.respondPairing': {

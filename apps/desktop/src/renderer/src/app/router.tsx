@@ -15,6 +15,7 @@ import { ProfitCalculatorPage } from '../routes/profit';
 import { ReportsPage } from '../routes/reports';
 import { ResearchPage } from '../routes/research';
 import { AboutSettingsPage } from '../routes/settings/about';
+import { AgentSettingsPage } from '../routes/settings/agent';
 import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
 import { DatabaseSettingsPage } from '../routes/settings/database';
 import { DataSourcesSettingsPage } from '../routes/settings/data-sources';
@@ -56,6 +57,7 @@ const ROUTES: Readonly<Record<string, ComponentType>> = {
   '/settings/platforms': PlatformsSettingsPage,
   '/settings/data-sources': DataSourcesSettingsPage,
   '/settings/extension': ExtensionSettingsPage,
+  '/settings/agent': AgentSettingsPage,
   '/settings/ai-providers': AiProvidersSettingsPage,
   '/settings/mcp-servers': McpServersSettingsPage,
   '/settings/skills': SkillsSettingsPage,
