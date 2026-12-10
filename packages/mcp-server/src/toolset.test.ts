@@ -29,6 +29,20 @@ describe('tool-surface budget', () => {
     expect([...CORE_TOOL_NAMES]).toEqual([...REQUIRED_CORE_NAMES]);
   });
 
+  it('keeps the evidence-first research tools inside the 15-tool core surface', () => {
+    for (const name of [
+      'start_research',
+      'get_research_context',
+      'check_research',
+      'note_finding',
+      'finalize_research',
+    ]) {
+      expect(CORE_TOOL_NAMES).toContain(name);
+    }
+    expect(CORE_TOOL_NAMES).toHaveLength(15);
+    expect(EXPECTED_TOOL_NAMES).toHaveLength(33);
+  });
+
   it('keeps the full budget at all 33 tools', () => {
     const definitions = createResearchToolDefinitions(createFakeServices());
     const full = resolveToolset('full', definitions);
