@@ -3,8 +3,8 @@ import type { ResearchArtifact, ResearchCoverage, ResearchGap } from '@product-s
 export interface CoverageListing {
   id: string;
   platformId: string;
-  price?: number;
-  sellerId?: string;
+  price?: number | undefined;
+  sellerId?: string | undefined;
 }
 export interface CoverageInput {
   platforms: readonly string[];

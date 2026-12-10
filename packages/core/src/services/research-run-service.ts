@@ -1,0 +1,492 @@
+import { createHash } from 'node:crypto';
+
+import type {
+  JsonObject,
+  ResearchArtifact,
+  ResearchArtifactKind,
+  ResearchBudget,
+  ResearchContext,
+  ResearchCoverage,
+  ResearchCriticReport,
+  ResearchNoteKind,
+  ResearchPublishResult,
+  ResearchRun,
+  ResearchRunNote,
+} from '@product-scout/contracts';
+import type {
+  ResearchEvent,
+  ResearchRunRepository,
+  SaveRunReportInput,
+} from '@product-scout/database';
+import type { ReportDocument } from '@product-scout/report-engine';
+import { AppError, newId } from '@product-scout/shared';
+
+import {
+  computeCoverage,
+  deriveGaps,
+  deriveUnknowns,
+  type CoverageListing,
+} from './research-run-coverage.ts';
+import { checkPublishable, reviewRun } from './research-run-review.ts';
+
+export interface CreateResearchRunInput {
+  sessionId?: string;
+  objective: string;
+  markets?: readonly string[];
+  platforms?: readonly string[];
+  constraints?: Record<string, unknown>;
+}
+
+export interface RecordArtifactInput {
+  researchId: string;
+  kind: ResearchArtifactKind;
+  scope: Record<string, unknown>;
+  output: unknown;
+  evidenceIds?: readonly string[];
+  unknowns?: readonly string[];
+}
+
+export interface RecordResearchEventInput {
+  researchId: string;
+  tool: string;
+  inputHash: string;
+  outcome: 'ok' | 'refused' | 'error';
+  durationMs?: number;
+  evidenceIds?: readonly string[];
+}
+
+export interface ResearchRunServicePort {
+  create(input: CreateResearchRunInput): ResearchRun;
+  getBySession(sessionId: string): ResearchRun | undefined;
+  getContext(researchId: string): ResearchContext;
+  note(
+    researchId: string,
+    kind: ResearchNoteKind,
+    content: string,
+    evidenceIds?: string[],
+  ): ResearchRunNote;
+  recordArtifact(input: RecordArtifactInput): ResearchArtifact;
+  review(researchId: string): ResearchCriticReport;
+  finalize(
+    researchId: string,
+    options?: { allowInconclusive?: boolean },
+  ): Promise<ResearchPublishResult>;
+  persistOpportunities(
+    researchId: string,
+    opportunities: readonly unknown[],
+    evidenceIds: readonly string[],
+  ): void;
+  linkTask(researchId: string, taskId: string): void;
+  listTaskIds(researchId: string): string[];
+  saveReport(input: SaveRunReportInput): void;
+  recordEvent(input: RecordResearchEventInput): void;
+}
+
+export interface ReportWriterPort {
+  write(input: {
+    researchId: string;
+    document: ReportDocument;
+    evidenceIds: string[];
+  }): Promise<{ reportId: string; filePath: string }>;
+}
+
+export interface OpportunityWriterPort {
+  persistOpportunities(input: {
+    researchId: string;
+    markets: readonly string[];
+    platforms: readonly string[];
+    opportunities: readonly unknown[];
+    evidenceIds: readonly string[];
+  }): void;
+}
+
+/** Read-only listing corpus consumed when computing run coverage. */
+export interface ResearchRunListingsPort {
+  list(): readonly CoverageListing[];
+}
+
+export interface ResearchRunObservationsPort {
+  listByListing(listingId: string): readonly { observedAt: string }[];
+}
+
+export interface ResearchRunReviewsPort {
+  listByListing(listingId: string): readonly unknown[];
+}
+
+export interface ResearchRunServiceOptions {
+  runs: ResearchRunRepository;
+  listings: ResearchRunListingsPort;
+  observations: ResearchRunObservationsPort;
+  reviews: ResearchRunReviewsPort;
+  writer: ReportWriterPort;
+  opportunities?: OpportunityWriterPort;
+  now?: () => Date;
+  createId?: () => string;
+}
+
+/**
+ * Application facade over the research run blackboard.
+ *
+ * The service owns the judgment-free mechanics: reading the current state,
+ * hashing derived artifacts so a changed dataset invalidates them, enforcing
+ * the publish contract and handing the final document to a report writer. It
+ * never invents observations or evidence.
+ */
+export class ResearchRunService implements ResearchRunServicePort {
+  private readonly runs: ResearchRunRepository;
+  private readonly listings: ResearchRunListingsPort;
+  private readonly observations: ResearchRunObservationsPort;
+  private readonly reviews: ResearchRunReviewsPort;
+  private readonly writer: ReportWriterPort;
+  private readonly opportunities: OpportunityWriterPort | undefined;
+  private readonly now: () => Date;
+  private readonly createId: () => string;
+
+  constructor(options: ResearchRunServiceOptions) {
+    this.runs = options.runs;
+    this.listings = options.listings;
+    this.observations = options.observations;
+    this.reviews = options.reviews;
+    this.writer = options.writer;
+    this.opportunities = options.opportunities;
+    this.now = options.now ?? (() => new Date());
+    this.createId = options.createId ?? newId;
+  }
+
+  create(input: CreateResearchRunInput): ResearchRun {
+    if (input.sessionId !== undefined) {
+      const existing = this.runs.findBySessionId(input.sessionId);
+      if (existing !== undefined) {
+        throw new AppError(
+          'INVALID_INPUT',
+          `a research run already exists for session ${input.sessionId}`,
+          { context: { researchId: existing.id, sessionId: input.sessionId } },
+        );
+      }
+    }
+
+    return this.runs.create({
+      ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      objective: input.objective,
+      markets: input.markets === undefined ? [] : [...input.markets],
+      platforms: input.platforms === undefined ? [] : [...input.platforms],
+      constraints: (input.constraints ?? {}) as JsonObject,
+      createdAt: this.nowIso(),
+    });
+  }
+
+  getBySession(sessionId: string): ResearchRun | undefined {
+    return this.runs.findBySessionId(sessionId);
+  }
+
+  getContext(researchId: string): ResearchContext {
+    const research = this.requireRun(researchId);
+    const artifacts = this.runs.listArtifacts(researchId);
+    const notes = this.runs.listNotes(researchId);
+    const coverage = this.coverageFor(research);
+    const unknowns = uniqueStrings([
+      ...deriveUnknowns(coverage),
+      ...artifacts.flatMap((artifact) => artifact.unknowns),
+    ]);
+
+    return {
+      research,
+      coverage,
+      unknowns,
+      gaps: deriveGaps(coverage, artifacts),
+      artifacts,
+      notes,
+      budget: budgetFor(this.runs.listEvents(researchId)),
+    };
+  }
+
+  note(
+    researchId: string,
+    kind: ResearchNoteKind,
+    content: string,
+    evidenceIds: string[] = [],
+  ): ResearchRunNote {
+    this.requireRun(researchId);
+    return this.runs.appendNote({
+      researchId,
+      kind,
+      content,
+      evidenceIds: [...evidenceIds],
+      createdAt: this.nowIso(),
+    });
+  }
+
+  recordArtifact(input: RecordArtifactInput): ResearchArtifact {
+    const run = this.requireRun(input.researchId);
+    const existing = this.runs.listArtifacts(input.researchId);
+    const coverage = this.coverageFor(run);
+    const inputHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          scope: input.scope,
+          output: input.output,
+          dataset: coverage,
+        }),
+      )
+      .digest('hex');
+
+    // A replay of the same computation reuses its row instead of tripping the
+    // unique (research, kind, hash) index; only genuinely different inputs
+    // invalidate the previous fresh artifact.
+    const duplicate = existing.find(
+      (artifact) => artifact.kind === input.kind && artifact.inputHash === inputHash,
+    );
+    for (const artifact of existing) {
+      if (
+        artifact.kind === input.kind &&
+        artifact.status === 'fresh' &&
+        artifact.inputHash !== inputHash
+      ) {
+        this.runs.setArtifactStatus(artifact.id, 'stale');
+      }
+    }
+
+    const artifact =
+      duplicate === undefined
+        ? this.runs.saveArtifact({
+            researchId: input.researchId,
+            kind: input.kind,
+            scope: input.scope as JsonObject,
+            output: input.output,
+            evidenceIds: input.evidenceIds ?? [],
+            unknowns: input.unknowns ?? [],
+            inputHash,
+            computedAt: this.nowIso(),
+          })
+        : (this.runs.setArtifactStatus(duplicate.id, 'fresh') ?? duplicate);
+
+    this.recordEvent({
+      researchId: input.researchId,
+      tool: 'record_artifact',
+      inputHash,
+      outcome: 'ok',
+      ...(input.evidenceIds === undefined ? {} : { evidenceIds: input.evidenceIds }),
+    });
+    return artifact;
+  }
+
+  review(researchId: string): ResearchCriticReport {
+    const context = this.getContext(researchId);
+    return reviewRun({
+      coverage: context.coverage,
+      artifacts: context.artifacts,
+      notes: context.notes,
+      budget: context.budget,
+      objective: context.research.objective,
+      now: () => this.nowIso(),
+    });
+  }
+
+  async finalize(
+    researchId: string,
+    options: { allowInconclusive?: boolean } = {},
+  ): Promise<ResearchPublishResult> {
+    const context = this.getContext(researchId);
+    const allowInconclusive = options.allowInconclusive ?? false;
+    const check = checkPublishable({
+      coverage: context.coverage,
+      artifacts: context.artifacts,
+      notes: context.notes,
+      budget: context.budget,
+      objective: context.research.objective,
+      allowInconclusive,
+      now: () => this.nowIso(),
+    });
+
+    if (!check.ok) {
+      throw new AppError(
+        'CONTRACT_REFUSED',
+        'research cannot be published until the blocking findings are resolved',
+        { context: { researchId, findings: check.findings } },
+      );
+    }
+
+    const generatedAt = this.nowIso();
+    const evidenceIds = uniqueStrings([
+      ...context.artifacts.flatMap((artifact) => artifact.evidenceIds),
+      ...context.notes.flatMap((note) => note.evidenceIds),
+    ]);
+    const written = await this.writer.write({
+      researchId,
+      document: buildReportDocument(
+        context,
+        check.unknowns,
+        check.nextDataToCollect,
+        evidenceIds,
+        generatedAt,
+      ),
+      evidenceIds,
+    });
+    const reportId = written.reportId.length > 0 ? written.reportId : this.createId();
+
+    this.runs.saveReport({
+      id: reportId,
+      researchId,
+      format: 'markdown',
+      filePath: written.filePath,
+      generatedAt,
+      evidenceIds,
+      opportunityIds: [],
+    });
+    this.runs.updateStatus(researchId, 'finalized');
+
+    return {
+      status: allowInconclusive ? 'inconclusive' : 'published',
+      reportId,
+      filePath: written.filePath,
+      confidence: check.confidence,
+      unknowns: check.unknowns,
+      nextDataToCollect: check.nextDataToCollect,
+      findings: check.findings,
+    };
+  }
+
+  persistOpportunities(
+    researchId: string,
+    opportunities: readonly unknown[],
+    evidenceIds: readonly string[],
+  ): void {
+    const run = this.requireRun(researchId);
+    if (this.opportunities === undefined) {
+      throw new AppError(
+        'NOT_IMPLEMENTED',
+        'Opportunity persistence is not configured for this research run service',
+        { context: { researchId } },
+      );
+    }
+
+    this.opportunities.persistOpportunities({
+      researchId,
+      markets: run.markets,
+      platforms: run.platforms,
+      opportunities,
+      evidenceIds,
+    });
+  }
+
+  linkTask(researchId: string, taskId: string): void {
+    this.runs.linkTask(researchId, taskId);
+  }
+
+  listTaskIds(researchId: string): string[] {
+    return this.runs.listTaskIds(researchId);
+  }
+
+  saveReport(input: SaveRunReportInput): void {
+    this.runs.saveReport(input);
+  }
+
+  recordEvent(input: RecordResearchEventInput): void {
+    this.runs.appendEvent({
+      researchId: input.researchId,
+      tool: input.tool,
+      inputHash: input.inputHash,
+      outcome: input.outcome,
+      durationMs: input.durationMs ?? 0,
+      ...(input.evidenceIds === undefined ? {} : { evidenceIds: input.evidenceIds }),
+      createdAt: this.nowIso(),
+    });
+  }
+
+  private requireRun(researchId: string): ResearchRun {
+    const run = this.runs.findById(researchId);
+    if (run === undefined) {
+      throw new AppError('INVALID_INPUT', `research run not found: ${researchId}`, {
+        context: { researchId },
+      });
+    }
+    return run;
+  }
+
+  private coverageFor(run: ResearchRun): ResearchCoverage {
+    return computeCoverage({
+      platforms: run.platforms,
+      listings: this.listings.list(),
+      observationsFor: (listingId) => this.observations.listByListing(listingId),
+      reviewsFor: (listingId) => this.reviews.listByListing(listingId),
+    });
+  }
+
+  private nowIso(): string {
+    return this.now().toISOString();
+  }
+}
+
+function budgetFor(events: readonly ResearchEvent[]): ResearchBudget {
+  return {
+    toolCalls: events.length,
+    collections: events.filter(
+      (event) =>
+        event.tool === 'collect' ||
+        event.tool.startsWith('collect_') ||
+        event.tool === 'search_marketplace_products',
+    ).length,
+    elapsedMs: events.reduce((total, event) => total + event.durationMs, 0),
+  };
+}
+
+function buildReportDocument(
+  context: ResearchContext,
+  unknowns: readonly string[],
+  nextDataToCollect: readonly string[],
+  evidenceIds: readonly string[],
+  generatedAt: string,
+): ReportDocument {
+  const { research, coverage, artifacts, notes } = context;
+  const coverageLines = [
+    `- 平台：${research.platforms.length === 0 ? '未指定' : research.platforms.join('、')}`,
+    `- 市场：${research.markets.length === 0 ? '未指定' : research.markets.join('、')}`,
+    `- Listings：${coverage.listings}`,
+    `- 有价格：${Math.round(coverage.priced * 100)}%`,
+    `- 卖家：${coverage.sellers}`,
+    `- 观测点：${coverage.observationPoints}`,
+    `- 评论：${coverage.reviews}`,
+  ];
+  const artifactLines =
+    artifacts.length === 0
+      ? ['无可用数据']
+      : artifacts.map(
+          (artifact) =>
+            `- ${artifact.kind}（${artifact.status}，${artifact.computedAt}）：${summarizeOutput(artifact.output)}`,
+        );
+  const noteLines = notes.map((note) => `- [${note.kind}] ${note.content}`);
+  const nextDataLines = nextDataToCollect.map((item) => `- ${item}`);
+
+  return {
+    title: research.objective,
+    generatedAt,
+    executiveSummary: [`研究目标：${research.objective}`, ...coverageLines].join('\n'),
+    market: coverageLines.join('\n'),
+    competition: artifactLines.join('\n'),
+    opportunity: noteLines.length === 0 ? '无可用数据' : noteLines.join('\n'),
+    entryPlan: nextDataLines.length === 0 ? '无可用数据' : nextDataLines.join('\n'),
+    risks: unknowns.map((unknown) => `未知：${unknown}`),
+    sources: evidenceIds.map((id) => ({ title: id })),
+    evidence: evidenceIds.map((id) => ({ id })),
+    sectionEvidence: { market: evidenceIds, competition: evidenceIds },
+  };
+}
+
+function summarizeOutput(output: unknown): string {
+  if (output === undefined || output === null) {
+    return '（空）';
+  }
+  if (typeof output === 'string') {
+    return output;
+  }
+  try {
+    const text = JSON.stringify(output);
+    return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+  } catch {
+    return String(output);
+  }
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
