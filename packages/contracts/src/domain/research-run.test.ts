@@ -42,8 +42,13 @@ describe('research run contracts', () => {
   it('parses context and critic payloads', () => {
     const context = ResearchContextSchema.parse({
       research: ResearchRunSchema.parse({
-        id: 'r1', objective: 'x', markets: [], platforms: [], constraints: {},
-        status: 'open', createdAt: '2026-12-10T00:00:00.000Z',
+        id: 'r1',
+        objective: 'x',
+        markets: [],
+        platforms: [],
+        constraints: {},
+        status: 'open',
+        createdAt: '2026-12-10T00:00:00.000Z',
       }),
       coverage: { listings: 10, priced: 0.9, sellers: 4, observationPoints: 2, reviews: 12 },
       unknowns: ['sales'],

@@ -3,13 +3,30 @@ import { z } from 'zod';
 import { IdSchema, IsoDateSchema, JsonObjectSchema } from '../schemas/primitives.ts';
 
 export const ResearchRunStatusSchema = z.enum(['open', 'finalized', 'abandoned']);
+export type ResearchRunStatus = z.infer<typeof ResearchRunStatusSchema>;
+
 export const ResearchNoteKindSchema = z.enum([
-  'objective', 'hypothesis', 'finding', 'constraint', 'decision',
+  'objective',
+  'hypothesis',
+  'finding',
+  'constraint',
+  'decision',
 ]);
+export type ResearchNoteKind = z.infer<typeof ResearchNoteKindSchema>;
+
 export const ResearchArtifactKindSchema = z.enum([
-  'market', 'competition', 'customer', 'profit', 'trend', 'discovery', 'entry',
+  'market',
+  'competition',
+  'customer',
+  'profit',
+  'trend',
+  'discovery',
+  'entry',
 ]);
+export type ResearchArtifactKind = z.infer<typeof ResearchArtifactKindSchema>;
+
 export const ResearchArtifactStatusSchema = z.enum(['fresh', 'stale', 'rejected']);
+export type ResearchArtifactStatus = z.infer<typeof ResearchArtifactStatusSchema>;
 
 export const ResearchRunSchema = z.object({
   id: IdSchema,
@@ -62,9 +79,7 @@ export const ResearchGapSchema = z.object({
   code: z.string().min(1),
   blocks: z.array(z.string().min(1)),
   message: z.string().min(1),
-  next: z
-    .object({ tool: z.string().min(1), args: JsonObjectSchema })
-    .optional(),
+  next: z.object({ tool: z.string().min(1), args: JsonObjectSchema }).optional(),
 });
 export type ResearchGap = z.infer<typeof ResearchGapSchema>;
 
@@ -73,6 +88,7 @@ export const ResearchBudgetSchema = z.object({
   collections: z.number().int().nonnegative(),
   elapsedMs: z.number().int().nonnegative(),
 });
+export type ResearchBudget = z.infer<typeof ResearchBudgetSchema>;
 
 export const ResearchContextSchema = z.object({
   research: ResearchRunSchema,
