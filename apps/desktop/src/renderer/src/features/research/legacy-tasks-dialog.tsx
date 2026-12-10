@@ -1,4 +1,4 @@
-import type { ResearchTask } from '@product-scout/contracts';
+import type { ResearchReport, ResearchTask, ResearchTaskStep } from '@product-scout/contracts';
 import { Badge } from '@product-scout/ui/components/badge';
 import { Button } from '@product-scout/ui/components/button';
 import {
@@ -14,7 +14,8 @@ import { useState } from 'react';
 import { EmptyState } from '../../components/empty-state';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
 import { useT } from '../../i18n';
-import { TaskMonitor, taskStatusLabel } from './task-monitor';
+import { invokeIpc } from '../../lib/ipc';
+import { TaskMonitor, taskStatusLabel, type TaskMonitorStep } from './task-monitor';
 
 export interface LegacyTasksDialogProps {
   open: boolean;
@@ -31,7 +32,46 @@ function formatCreatedAt(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+function stepDurationMs(step: ResearchTaskStep): number | undefined {
+  if (step.startedAt === undefined || step.completedAt === undefined) {
+    return undefined;
+  }
+  const start = Date.parse(step.startedAt);
+  const end = Date.parse(step.completedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return undefined;
+  }
+  return Math.max(0, end - start);
+}
+
+/**
+ * Step records are not part of the current `research.get` output contract.
+ * When a future contract adds them this mapper already forwards the fields
+ * `TaskMonitor` renders; until then the monitor's honest empty state stands in
+ * rather than inventing progress from the task's aggregate status.
+ */
+function readSteps(task: ResearchTask): readonly ResearchTaskStep[] | undefined {
+  const steps = (task as ResearchTask & { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) {
+    return undefined;
+  }
+  return steps as ResearchTaskStep[];
+}
+
+function monitorStep(step: ResearchTaskStep): TaskMonitorStep {
+  const durationMs = stepDurationMs(step);
+  return {
+    id: step.id,
+    name: step.name,
+    status: step.status,
+    retryCount: step.retryCount,
+    ...(durationMs === undefined ? {} : { durationMs }),
+    ...(step.error === undefined ? {} : { errorCode: step.error }),
+  };
+}
+
 function monitorTask(task: ResearchTask) {
+  const steps = readSteps(task);
   return {
     id: task.id,
     status: task.status,
@@ -41,6 +81,7 @@ function monitorTask(task: ResearchTask) {
       : {
           durationMs: Math.max(0, Date.parse(task.completedAt) - Date.parse(task.startedAt)),
         }),
+    ...(steps === undefined ? {} : { steps: steps.map(monitorStep) }),
   };
 }
 
@@ -67,13 +108,29 @@ export function LegacyTasksDialog({ open, onOpenChange }: LegacyTasksDialogProps
 function LegacyTasksContent() {
   const t = useT();
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [openFailed, setOpenFailed] = useState(false);
   const listQuery = useIpcQuery('research.list', { limit: 20 });
   const detailQuery = useIpcQuery(
     'research.get',
     { id: selectedId ?? '' },
     { enabled: selectedId !== undefined, retry: false },
   );
+  const reportsQuery = useIpcQuery(
+    'reports.list',
+    { limit: 5, ...(selectedId === undefined ? {} : { taskId: selectedId }) },
+    { enabled: selectedId !== undefined, retry: false },
+  );
   const tasks = listQuery.data ?? [];
+  const reports = reportsQuery.data ?? [];
+
+  const openReport = async (report: ResearchReport): Promise<void> => {
+    setOpenFailed(false);
+    try {
+      await invokeIpc('reports.open', { reportId: report.id });
+    } catch {
+      setOpenFailed(true);
+    }
+  };
 
   return (
     <div className="grid min-h-64 gap-4 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
@@ -102,6 +159,7 @@ function LegacyTasksContent() {
                   aria-pressed={task.id === selectedId}
                   onClick={() => {
                     setSelectedId(task.id);
+                    setOpenFailed(false);
                   }}
                 >
                   <span className="w-full truncate text-sm font-medium">{task.name}</span>
@@ -147,6 +205,50 @@ function LegacyTasksContent() {
               </p>
             </div>
             <TaskMonitor task={monitorTask(detailQuery.data)} />
+            <section className="flex flex-col gap-2" aria-label={t('research.legacy.report.title')}>
+              <h3 className="text-sm font-medium text-foreground">
+                {t('research.legacy.report.title')}
+              </h3>
+              {reportsQuery.isLoading ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('research.legacy.report.loading')}
+                </p>
+              ) : reportsQuery.error !== null ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('research.legacy.report.unavailable')}
+                </p>
+              ) : reports.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('research.legacy.report.none')}</p>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {reports.map((report) => (
+                    <li key={report.id} className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-foreground">
+                        {t('research.legacy.report.summary', {
+                          format: report.format,
+                          date: formatCreatedAt(report.generatedAt),
+                        })}
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          void openReport(report);
+                        }}
+                      >
+                        {t('research.legacy.report.open')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {openFailed ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {t('research.legacy.report.openFailed')}
+                </p>
+              ) : null}
+            </section>
           </div>
         )}
       </section>

@@ -397,8 +397,10 @@ test('renames and deletes a seeded research session', async () => {
 
   const { page } = launched;
   try {
-    await goTo(page, '#/research/history');
-    await expect(page.getByRole('heading', { name: 'Research History' })).toBeVisible();
+    await goTo(page, '#/research');
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
     await expect(page.getByText('Botanical wall art validation', { exact: true })).toBeVisible();
 
     // Select the seeded agent session and confirm its conversation loads.
@@ -407,26 +409,34 @@ test('renames and deletes a seeded research session', async () => {
       page.getByText('Seeded E2E conversation for the botanical wall art validation.'),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: 'Rename Botanical wall art validation' }).click();
+    // Rename through the rail's item menu.
+    await page
+      .getByRole('button', { name: 'More actions for Botanical wall art validation' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
     const renameForm = page
       .locator('form')
       .filter({ has: page.getByRole('button', { name: 'Save', exact: true }) });
     await renameForm.getByLabel('Session name').fill(RENAMED_RESEARCH_TASK);
     await renameForm.getByRole('button', { name: 'Save', exact: true }).click();
 
-    await expect(page.getByText('Research session renamed.')).toBeVisible();
     await expect(page.getByText(RENAMED_RESEARCH_TASK, { exact: true }).first()).toBeVisible();
 
-    await page.getByRole('button', { name: `Delete ${RENAMED_RESEARCH_TASK}` }).click();
+    // Delete with the item's two-step confirmation.
+    await page.getByRole('button', { name: `More actions for ${RENAMED_RESEARCH_TASK}` }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const confirm = page.getByRole('alertdialog', { name: 'Delete research session?' });
+    await expect(confirm).toBeVisible();
     await expect(
-      page.getByText(
+      confirm.getByText(
         `This permanently deletes “${RENAMED_RESEARCH_TASK}” and its conversation. This cannot be undone.`,
       ),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Confirm delete' }).click();
+    await confirm.getByRole('button', { name: 'Confirm delete', exact: true }).click();
 
-    await expect(page.getByText('Research session deleted.')).toBeVisible();
-    await expect(page.getByText('Select a session')).toBeVisible();
+    await expect(
+      page.getByText('No research yet — ask a question to begin', { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(RENAMED_RESEARCH_TASK, { exact: true })).toHaveCount(0);
     await expect(page.getByText('Botanical wall art validation', { exact: true })).toHaveCount(0);
 

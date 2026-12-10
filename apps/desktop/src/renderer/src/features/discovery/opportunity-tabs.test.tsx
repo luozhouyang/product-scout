@@ -89,7 +89,7 @@ describe('OpportunityTabs', () => {
     expect(screen.getByText('No persisted entry strategy data')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Plan a research run' })).toHaveAttribute(
       'href',
-      '#/research/new',
+      '#/research',
     );
   });
 

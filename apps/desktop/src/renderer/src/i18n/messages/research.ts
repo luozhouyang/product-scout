@@ -280,6 +280,13 @@ export const zh: Record<string, string> = {
   'legacy.detail.unavailable': '桌面服务未返回此任务。',
   'legacy.goal': '目标：{goal}',
   'legacy.createdAt': '创建于 {date}',
+  'legacy.report.title': '生成的报告',
+  'legacy.report.loading': '正在加载报告…',
+  'legacy.report.none': '此任务还没有生成报告。',
+  'legacy.report.unavailable': '报告列表不可用。',
+  'legacy.report.summary': '{format} · 生成于 {date}',
+  'legacy.report.open': '打开报告',
+  'legacy.report.openFailed': '无法打开此报告。',
   'legacy.close': '关闭',
 };
 
@@ -582,5 +589,12 @@ export const en: Record<string, string> = {
   'legacy.detail.unavailable': 'The desktop service did not return this task.',
   'legacy.goal': 'Goal: {goal}',
   'legacy.createdAt': 'Created {date}',
+  'legacy.report.title': 'Generated report',
+  'legacy.report.loading': 'Loading report…',
+  'legacy.report.none': 'No report was generated for this task.',
+  'legacy.report.unavailable': 'The report list is unavailable.',
+  'legacy.report.summary': '{format} · generated {date}',
+  'legacy.report.open': 'Open report',
+  'legacy.report.openFailed': 'This report could not be opened.',
   'legacy.close': 'Close',
 };

@@ -290,27 +290,34 @@ test('streams a research answer and keeps the session in history', async () => {
     }
 
     await page.evaluate(() => {
-      window.location.hash = '#/research/new';
+      window.location.hash = '#/research';
     });
-    await expect(page.getByRole('heading', { name: 'New Research' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Research sessions' })).toBeVisible();
+    await expect(page.getByLabel('Research question or goal')).toBeVisible();
 
-    await page.getByLabel('Research goal').fill(GOAL);
-    await page.getByRole('button', { name: 'Start research' }).click();
+    await page.getByLabel('Research question or goal').fill(GOAL);
+    await page.getByLabel('Research question or goal').press('Enter');
 
     // The text answer is the only success signal available without tools.
     await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(GOAL, { exact: false }).first()).toBeVisible();
 
-    // Reload-independent history: navigate away and reopen the persisted run.
-    await page.evaluate(() => {
-      window.location.hash = '#/research/history';
-    });
-    await expect(page.getByRole('heading', { name: 'Research History' })).toBeVisible();
+    // Reload-independent history: the deep link resumes the run, then the rail
+    // reopens it after an explicit new-research reset.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
 
-    await page
-      .getByRole('button', { name: new RegExp(escapeRegExp(GOAL)) })
-      .first()
-      .click();
+    await page.getByRole('button', { name: 'New research', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    const historyItem = page.getByRole('button', { name: new RegExp(escapeRegExp(GOAL)) });
+    await expect(historyItem.first()).toBeVisible({ timeout: 30_000 });
+
+    await historyItem.first().click();
     await expect(page.getByText(GOAL, { exact: false }).first()).toBeVisible();
     await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
 

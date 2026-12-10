@@ -151,16 +151,14 @@ test('routes the analysis shell pages without fabricating data', async () => {
     await expect(page).toHaveTitle('Product Intelligence', { timeout: 30_000 });
     await switchToEnglish(page);
 
-    // Running list: an empty but routed research workspace.
-    await goTo(page, '#/research/running');
-    await expect(page.getByRole('heading', { name: 'Running Tasks' })).toBeVisible();
-    await expect(page.getByText('No research task selected')).toBeVisible({ timeout: 30_000 });
-
-    // Detail shell: an explicit missing id must say the task is unavailable
-    // instead of rendering invented diagnostics.
-    await goTo(page, '#/research/running?taskId=missing-analysis-task');
-    await expect(page.getByRole('heading', { name: 'Running Tasks' })).toBeVisible();
-    await expect(page.getByText('Task details unavailable')).toBeVisible({ timeout: 30_000 });
+    // Research: the shell is one rail plus the empty conversation, with no
+    // separate running/history pages to navigate to.
+    await goTo(page, '#/research');
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Research sessions' })).toBeVisible();
+    await expect(page.getByLabel('Research question or goal')).toBeVisible();
 
     // Opportunity Explorer: the real table renders; a fresh database has no
     // persisted opportunities, so it must show the explicit empty state rather

@@ -1,5 +1,5 @@
 import type { AgentSession, AiProvider } from '@product-scout/contracts';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -162,6 +162,32 @@ describe('ResearchPage', () => {
     const chat = await screen.findByTestId('agent-chat');
     expect(chat).toHaveTextContent('Find wall art niches');
     expect(window.location.hash).toContain('session=');
+  });
+
+  it('creates one session when Enter is pressed twice in the same tick', async () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID');
+    render(<ResearchPage />);
+
+    const composer = screen.getByPlaceholderText(/研究问题|研究目标/);
+    fireEvent.change(composer, { target: { value: 'Double send' } });
+    await act(async () => {
+      fireEvent.keyDown(composer, { key: 'Enter' });
+      fireEvent.keyDown(composer, { key: 'Enter' });
+    });
+
+    expect(randomUUID).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toContain('session=');
+    randomUUID.mockRestore();
+  });
+
+  it('keeps the optimistic session until the list confirms it', async () => {
+    mockQueries({ sessions: [] });
+    render(<ResearchPage />);
+
+    await userEvent.type(screen.getByPlaceholderText(/研究问题|研究目标/), 'New session{Enter}');
+
+    const rail = screen.getByRole('complementary', { name: '研究会话' });
+    expect(within(rail).getByText('New session')).toBeInTheDocument();
   });
 
   it('explains why sending is disabled when no model is configured', () => {

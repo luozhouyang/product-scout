@@ -1,5 +1,5 @@
 import type { AgentSession } from '@product-scout/contracts';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { saveChatPreferences } from '../features/agent/chat-preferences';
 import { Conversation } from '../features/research/conversation';
@@ -12,6 +12,11 @@ interface PendingSession {
   id: string;
   prompt: string;
 }
+
+/** How often the rail re-reads the session list while a new session settles. */
+const PENDING_REFRESH_INTERVAL_MS = 500;
+/** Stops polling after ~10s; the run-updated event still refreshes afterwards. */
+const PENDING_REFRESH_ATTEMPTS = 20;
 
 /**
  * Reads the selected session from `#/research?session=<id>`. The router already
@@ -50,6 +55,9 @@ export function ResearchPage() {
   const hash = useLocationHash();
   const selectedId = readResearchSessionId(hash);
   const [pending, setPending] = useState<PendingSession | null>(null);
+  // Synchronous double-submit guard: state only updates after a render, so two
+  // Enter presses in the same tick would otherwise create two sessions.
+  const creatingRef = useRef(false);
   const sessionsQuery = useIpcQuery('agent.listSessions');
   const providersQuery = useIpcQuery('ai.listProviders');
   const refreshSessions = sessionsQuery.refetch;
@@ -64,6 +72,37 @@ export function ResearchPage() {
   );
 
   const sessions = sessionsQuery.data ?? [];
+
+  // The optimistic entry retires only once the backend lists the same id, so a
+  // stale refetch can never make a freshly created session vanish from the rail.
+  useEffect(() => {
+    if (pending === null || !sessions.some((session) => session.id === pending.id)) {
+      return;
+    }
+    setPending(null);
+    creatingRef.current = false;
+  }, [pending, sessions]);
+
+  // Session creation happens inside the chat transport, which has no renderer
+  // event. Poll the list briefly after starting until the new id appears.
+  useEffect(() => {
+    if (pending === null) {
+      return;
+    }
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      if (attempts > PENDING_REFRESH_ATTEMPTS) {
+        window.clearInterval(timer);
+        return;
+      }
+      void refreshSessions();
+    }, PENDING_REFRESH_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [pending, refreshSessions]);
+
   const optimistic = useMemo<AgentSession | undefined>(() => {
     if (pending === null || sessions.some((session) => session.id === pending.id)) {
       return undefined;
@@ -88,10 +127,18 @@ export function ResearchPage() {
   };
 
   const startResearch = (text: string, selection: ComposerSelection): void => {
+    if (creatingRef.current) {
+      return;
+    }
+    creatingRef.current = true;
     const sessionId = crypto.randomUUID();
     saveChatPreferences(sessionId, selection);
     setPending({ id: sessionId, prompt: text });
     navigate(sessionId);
+    // The session row is written by `agent.chat.start`; the first of these
+    // refetches usually lands after that write, the polling effect covers the
+    // rest until the id shows up in the list.
+    void refreshSessions();
   };
 
   return (
@@ -102,17 +149,24 @@ export function ResearchPage() {
         isLoading={sessionsQuery.isLoading}
         error={sessionsQuery.error?.message ?? null}
         onSelect={(id) => {
-          setPending(null);
+          // Clicking the optimistic entry must not drop it before the list
+          // confirms the same session.
+          if (id !== pending?.id) {
+            setPending(null);
+            creatingRef.current = false;
+          }
           navigate(id);
         }}
         onCreate={() => {
           setPending(null);
+          creatingRef.current = false;
           navigate(undefined);
         }}
         onRefresh={sessionsQuery.refetch}
         onDeleted={(id) => {
           if (activeId === id) {
             setPending(null);
+            creatingRef.current = false;
             navigate(undefined);
           }
         }}
