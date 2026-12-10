@@ -154,6 +154,9 @@ export const testRun: ResearchRun = {
   createdAt: NOW,
 };
 
+/** Task returned by the fake research service's `create`; `start_research` links it to run r1. */
+export const testCreatedTask: ResearchTask = { ...testTask, id: 't1' };
+
 export const testArtifact: ResearchArtifact = {
   id: 'ra-1',
   researchId: 'r1',
@@ -344,7 +347,7 @@ export function createFakeServices(overrides: Partial<FakeMcpServices> = {}): Fa
       listBySource: () => [],
     },
     research: {
-      create: async () => testTask,
+      create: async () => testCreatedTask,
       start: async () => ({ ...testTask, status: 'running' }),
       cancel: async () => ({ ...testTask, status: 'cancelled' }),
       get: (id) => (id === testTask.id ? testTask : undefined),
@@ -421,4 +424,10 @@ export const EXPECTED_TOOL_NAMES = [
   'get_research_task',
   'get_research_results',
   'generate_research_report',
+  'start_research',
+  'cancel_research',
+  'get_research_context',
+  'check_research',
+  'note_finding',
+  'finalize_research',
 ] as const;
