@@ -15,6 +15,7 @@ import type {
   CoreContainer,
   ListingRecord,
   OpportunityScoreRecord,
+  ResearchRunServicePort,
   SellerRecord,
   SellerStats,
 } from '@product-scout/core';
@@ -71,6 +72,8 @@ export interface EvidenceRepositoryPort {
 
 export interface ResearchServicePort {
   create(input: ResearchTaskInput): Promise<ResearchTask>;
+  start(taskId: string): Promise<ResearchTask>;
+  cancel(taskId: string): Promise<ResearchTask>;
   get(taskId: string): ResearchTask | undefined;
   steps(taskId: string): ResearchTaskStep[];
   list(input?: ResearchListInput): ResearchTask[];
@@ -94,6 +97,8 @@ export interface McpServices {
   profits: ProfitRepositoryPort;
   evidence: EvidenceRepositoryPort;
   research: ResearchServicePort;
+  /** Research-run blackboard used by the six research-run tools. */
+  runs: ResearchRunServicePort;
   reports: ReportRepositoryPort;
   /** Seller repository is optional so a trimmed deployment can still expose all other tools. */
   sellers?: SellerRepositoryPort;
