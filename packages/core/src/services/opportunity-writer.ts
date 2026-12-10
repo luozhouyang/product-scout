@@ -23,7 +23,7 @@ export interface OpportunityWriteRepositoryPort {
 }
 
 export interface PersistOpportunityScoreDraft {
-  dimension: string;
+  dimension: OpportunityDimension;
   score: number;
   weight?: number | undefined;
   confidence?: number | undefined;
@@ -33,7 +33,7 @@ export interface PersistOpportunityScoreDraft {
 
 export interface PersistOpportunityEvidenceDraft {
   evidenceId: string;
-  dimension: string;
+  dimension: OpportunityDimension;
   weight?: number | undefined;
 }
 
@@ -58,10 +58,10 @@ export interface PersistOpportunityDraft {
 }
 
 /**
- * Discovery tools report a market-level signal rather than one of the five
- * scored dimensions, so the row keeps that label.
+ * Discovery tools report demand signals against the run markets, which maps
+ * to the existing `demand` dimension rather than an out-of-contract label.
  */
-const MARKET_DIMENSION = 'market' as OpportunityDimension;
+const DEMAND_DIMENSION: OpportunityDimension = 'demand';
 
 function isDraft(value: unknown): value is PersistOpportunityDraft {
   if (value === null || typeof value !== 'object') {
@@ -127,7 +127,7 @@ export function createOpportunityWriter(
             ? explicitScores
             : [
                 {
-                  dimension: MARKET_DIMENSION,
+                  dimension: DEMAND_DIMENSION,
                   score: draft.score,
                   ...(draft.confidence === undefined ? {} : { confidence: draft.confidence }),
                   evidenceIds,
@@ -137,7 +137,7 @@ export function createOpportunityWriter(
           repository.saveScore({
             id: newId(),
             opportunityId: draft.id,
-            dimension: score.dimension as OpportunityDimension,
+            dimension: score.dimension,
             score: score.score,
             ...(score.weight === undefined ? {} : { weight: score.weight }),
             ...(score.confidence === undefined ? {} : { confidence: score.confidence }),
@@ -154,13 +154,13 @@ export function createOpportunityWriter(
             ? explicitEvidence
             : evidenceIds.map((evidenceId) => ({
                 evidenceId,
-                dimension: MARKET_DIMENSION,
+                dimension: DEMAND_DIMENSION,
               }));
         for (const link of evidence) {
           repository.addEvidence({
             opportunityId: draft.id,
             evidenceId: link.evidenceId,
-            dimension: link.dimension as OpportunityDimension,
+            dimension: link.dimension,
             ...(link.weight === undefined ? {} : { weight: link.weight }),
           });
         }

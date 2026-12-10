@@ -119,7 +119,10 @@ export function collectEvidenceIds(value: unknown, depth = 0): string[] {
 
 /**
  * Persists a tool's analysis output as a research artifact when the caller
- * supplies a research id. Without one the tool stays a pure read.
+ * supplies a research id and the output carries evidence. Without a research
+ * id the tool stays a pure read; evidence-free output is not recorded because
+ * the critic would flag every such artifact as an unsupported claim, which can
+ * block conclusive publish.
  */
 export async function recordArtifact(
   services: McpServices,
@@ -131,12 +134,16 @@ export async function recordArtifact(
   if (researchId === undefined) {
     return undefined;
   }
+  const evidenceIds = collectEvidenceIds(output);
+  if (evidenceIds.length === 0) {
+    return undefined;
+  }
   return services.runs.recordArtifact({
     researchId,
     kind,
     scope,
     output,
-    evidenceIds: collectEvidenceIds(output),
+    evidenceIds,
     unknowns: [],
   });
 }

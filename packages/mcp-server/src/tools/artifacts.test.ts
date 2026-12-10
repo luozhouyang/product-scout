@@ -16,6 +16,22 @@ describe('artifact persistence', () => {
     expect(services.runs.artifacts[0]?.kind).toBe('competition');
   });
 
+  it('skips artifacts for output without evidence', async () => {
+    const services = createFakeServices({
+      observations: {
+        listByListing: () => [],
+        latestForListing: () => undefined,
+      },
+    });
+    const registry = createToolRegistry(services);
+    await registry.call(
+      'analyze_competition',
+      { query: 'wall art', market: 'US', researchId: 'r1' },
+      {},
+    );
+    expect(services.runs.artifacts).toHaveLength(0);
+  });
+
   it('stays a pure read without researchId', async () => {
     const services = createFakeServices();
     const registry = createToolRegistry(services);

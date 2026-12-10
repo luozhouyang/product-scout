@@ -424,7 +424,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
             status: 'candidate',
             evidence: evidenceIds.map((evidenceId) => ({
               evidenceId,
-              dimension: 'market',
+              dimension: 'demand',
             })),
           }));
         if (drafts.length > 0) {

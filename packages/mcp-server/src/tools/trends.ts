@@ -223,7 +223,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
           score: niche.confidence,
           scores: [
             {
-              dimension: 'market',
+              dimension: 'demand',
               score: niche.confidence,
               confidence: niche.confidence,
               evidenceIds: niche.demandSignals.map((signal) => signal.evidenceId),
@@ -231,7 +231,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
           ],
           evidence: niche.demandSignals.map((signal) => ({
             evidenceId: signal.evidenceId,
-            dimension: 'market',
+            dimension: 'demand',
           })),
         }));
         if (drafts.length > 0) {

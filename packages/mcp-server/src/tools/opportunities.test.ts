@@ -21,5 +21,10 @@ describe('opportunity persistence', () => {
       {},
     );
     expect(services.opportunities.written.length).toBeGreaterThan(0);
+    expect(services.opportunities.scores.length).toBeGreaterThan(0);
+    expect(services.opportunities.scores.every((score) => score.dimension === 'demand')).toBe(true);
+    expect(services.opportunities.evidenceLinks.every((link) => link.dimension === 'demand')).toBe(
+      true,
+    );
   });
 });
