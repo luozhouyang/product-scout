@@ -1,4 +1,8 @@
-import type { ResearchReport, ResearchTask, ResearchTaskStep } from '@product-scout/contracts';
+import type {
+  ResearchReport,
+  ResearchTaskDetail,
+  ResearchTaskStep,
+} from '@product-scout/contracts';
 import { Badge } from '@product-scout/ui/components/badge';
 import { Button } from '@product-scout/ui/components/button';
 import {
@@ -45,17 +49,12 @@ function stepDurationMs(step: ResearchTaskStep): number | undefined {
 }
 
 /**
- * Step records are not part of the current `research.get` output contract.
- * When a future contract adds them this mapper already forwards the fields
- * `TaskMonitor` renders; until then the monitor's honest empty state stands in
- * rather than inventing progress from the task's aggregate status.
+ * `research.get` returns the task row plus its step records. Tasks recorded
+ * before steps existed carry none, so the monitor's honest empty state stands
+ * in rather than inventing progress from the task's aggregate status.
  */
-function readSteps(task: ResearchTask): readonly ResearchTaskStep[] | undefined {
-  const steps = (task as ResearchTask & { steps?: unknown }).steps;
-  if (!Array.isArray(steps)) {
-    return undefined;
-  }
-  return steps as ResearchTaskStep[];
+function readSteps(task: ResearchTaskDetail): readonly ResearchTaskStep[] | undefined {
+  return task.steps;
 }
 
 function monitorStep(step: ResearchTaskStep): TaskMonitorStep {
@@ -70,7 +69,7 @@ function monitorStep(step: ResearchTaskStep): TaskMonitorStep {
   };
 }
 
-function monitorTask(task: ResearchTask) {
+function monitorTask(task: ResearchTaskDetail) {
   const steps = readSteps(task);
   return {
     id: task.id,

@@ -1,3 +1,4 @@
+import { ResearchTaskDetailSchema } from '@product-scout/contracts';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +37,8 @@ const TASK = {
   createdAt: '2026-11-30T00:00:00.000Z',
 };
 
-const DETAIL = {
+/** The real `research.get` IPC shape: the task row plus its step records. */
+const DETAIL = ResearchTaskDetailSchema.parse({
   ...TASK,
   steps: [
     {
@@ -49,7 +51,7 @@ const DETAIL = {
       completedAt: '2026-12-01T00:00:01.200Z',
     },
   ],
-};
+});
 
 const REPORT = {
   id: 'report-1',

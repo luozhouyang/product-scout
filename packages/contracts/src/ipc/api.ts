@@ -183,6 +183,17 @@ export const ResearchIdInputSchema = z.object({
 
 export type ResearchIdInput = z.infer<typeof ResearchIdInputSchema>;
 
+/**
+ * Detail view of a legacy research task. `steps` is optional so older callers
+ * that only know the task row keep validating; the desktop handler fills it so
+ * the legacy dialog can render per-step progress.
+ */
+export const ResearchTaskDetailSchema = ResearchTaskSchema.extend({
+  steps: ResearchTaskStepSchema.array().optional(),
+});
+
+export type ResearchTaskDetail = z.infer<typeof ResearchTaskDetailSchema>;
+
 export const ResearchUpdateInputSchema = z.object({
   id: IdSchema,
   name: z.string().min(1),
@@ -612,7 +623,7 @@ export const IpcMap = {
   },
   'research.create': { input: ResearchTaskInputSchema, output: ResearchTaskSchema },
   'research.list': { input: ResearchListInputSchema, output: z.array(ResearchTaskSchema) },
-  'research.get': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.get': { input: ResearchIdInputSchema, output: ResearchTaskDetailSchema },
   'research.getSummary': {
     input: z.object({ sessionId: IdSchema }),
     output: z

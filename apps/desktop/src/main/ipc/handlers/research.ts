@@ -74,7 +74,12 @@ export function createResearchIpcHandlers({
   return {
     'research.create': async (input) => research.create(input),
     'research.list': async (input) => research.list(input),
-    'research.get': async (input) => requireTask(research, input.id),
+    'research.get': async (input) => {
+      // The router validates against the task row, which has no steps; fold the
+      // step records in here so the legacy dialog's monitor can render them.
+      const task = requireTask(research, input.id);
+      return { ...task, steps: research.steps(task.id) };
+    },
     'research.getSummary': async (input) => {
       const run = runs?.getBySession(input.sessionId);
       if (run === undefined) {

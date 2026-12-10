@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ResearchService } from '@product-scout/core';
-import type { ResearchContext, ResearchRun, ResearchTask } from '@product-scout/contracts';
+import type {
+  ResearchContext,
+  ResearchRun,
+  ResearchTask,
+  ResearchTaskStep,
+} from '@product-scout/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RESEARCH_IPC_CHANNELS, createResearchIpcHandlers } from './research';
@@ -16,6 +21,14 @@ const TASK: ResearchTask = {
   platforms: ['etsy'],
   progress: 0,
   createdAt: '2026-12-07T00:00:00.000Z',
+};
+
+const STEP: ResearchTaskStep = {
+  id: 'step-1',
+  taskId: 'task-1',
+  name: 'Collect listings',
+  status: 'pending',
+  retryCount: 0,
 };
 
 const RUN: ResearchRun = {
@@ -61,6 +74,7 @@ function fakeService(overrides: Partial<Record<string, unknown>> = {}) {
     resume: vi.fn(),
     cancel: vi.fn(),
     rerunStep: vi.fn(),
+    steps: vi.fn(() => [STEP]),
     ...overrides,
   };
 }
@@ -101,6 +115,17 @@ describe('research IPC handlers', () => {
       'research.cancel',
       'research.rerunStep',
     ]);
+  });
+
+  it('returns the task row together with its step records', async () => {
+    const service = fakeService();
+    const handlers = handlersFor(service);
+
+    await expect(handlers['research.get']({ id: 'task-1' })).resolves.toMatchObject({
+      id: 'task-1',
+      steps: [STEP],
+    });
+    expect(service.steps).toHaveBeenCalledWith('task-1');
   });
 
   it('returns a research summary by session id', async () => {
