@@ -10,6 +10,7 @@ class FakeUpdater implements UpdaterLike {
   autoInstallOnAppQuit = true;
   allowPrerelease = true;
   allowDowngrade = true;
+  disableWebInstaller = false;
   readonly listeners = new Map<string, (...args: unknown[]) => void>();
   readonly setFeedURL = vi.fn();
   readonly checkForUpdates = vi.fn(async (): Promise<unknown> => undefined);
@@ -80,6 +81,36 @@ describe('disabled states', () => {
     expect(service.getStatus()).toMatchObject({
       state: 'disabled',
       disabledReason: 'unsupported-platform',
+    });
+  });
+});
+
+describe('updater options', () => {
+  it('takes over the flags electron-updater defaults to the wrong values', () => {
+    const { updater } = createService();
+    expect(updater).toMatchObject({
+      autoDownload: true,
+      // Installing on quit would swap the bundle behind the user's back.
+      autoInstallOnAppQuit: false,
+      // Stable channel: prereleases must stay invisible to shipped clients.
+      allowPrerelease: false,
+      // A manual rollback is done by reinstalling, not by a stale feed entry.
+      allowDowngrade: false,
+      // Every release is a full installer, so the NSIS web-installer path
+      // never applies and only adds a warning per download.
+      disableWebInstaller: true,
+    });
+  });
+
+  it('leaves the updater untouched when updates are disabled', () => {
+    const { updater, service } = createService({ isPackaged: false });
+    expect(service.getStatus().state).toBe('disabled');
+    expect(updater).toMatchObject({
+      autoDownload: false,
+      autoInstallOnAppQuit: true,
+      allowPrerelease: true,
+      allowDowngrade: true,
+      disableWebInstaller: false,
     });
   });
 });

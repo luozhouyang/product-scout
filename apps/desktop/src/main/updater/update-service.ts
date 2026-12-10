@@ -13,6 +13,12 @@ export interface UpdaterLike {
   autoInstallOnAppQuit: boolean;
   allowPrerelease: boolean;
   allowDowngrade: boolean;
+  /**
+   * NSIS only. Every release we ship is a full (offline) installer, so the
+   * web-installer download path never applies; leaving it enabled makes
+   * electron-updater log a warning on every Windows download.
+   */
+  disableWebInstaller: boolean;
   on(event: string, listener: (...args: unknown[]) => void): void;
   off?(event: string, listener: (...args: unknown[]) => void): void;
   checkForUpdates(): Promise<unknown>;
@@ -187,6 +193,7 @@ export class UpdateService {
     options.updater.autoInstallOnAppQuit = false;
     options.updater.allowPrerelease = false;
     options.updater.allowDowngrade = false;
+    options.updater.disableWebInstaller = true;
     this.#bindEvents();
   }
 
