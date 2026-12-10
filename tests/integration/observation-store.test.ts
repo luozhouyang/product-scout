@@ -276,11 +276,13 @@ describe('observation store', () => {
 
     const proposal = harness.matches.listPending()[0];
     expect(proposal).toMatchObject({ matchType: 'similar_product' });
-    expect([proposal?.sourceListingId, proposal?.targetListingId].sort()).toEqual(
+    const byId = (left: string | undefined, right: string | undefined) =>
+      String(left).localeCompare(String(right));
+    expect([proposal?.sourceListingId, proposal?.targetListingId].sort(byId)).toEqual(
       [
         harness.listings.findByPlatformExternalId('etsy', 'etsy-1')?.id,
         harness.listings.findByPlatformExternalId('temu', 'temu-1')?.id,
-      ].sort(),
+      ].sort(byId),
     );
   });
 
