@@ -13,9 +13,7 @@ import { TrendAnalysisPage } from '../routes/market/trend';
 import { NotFoundPage } from '../routes/not-found';
 import { ProfitCalculatorPage } from '../routes/profit';
 import { ReportsPage } from '../routes/reports';
-import { ResearchHistoryPage } from '../routes/research/history';
-import { NewResearchPage } from '../routes/research/new';
-import { RunningResearchPage } from '../routes/research/running';
+import { ResearchPage } from '../routes/research';
 import { AboutSettingsPage } from '../routes/settings/about';
 import { AiProvidersSettingsPage } from '../routes/settings/ai-providers';
 import { DatabaseSettingsPage } from '../routes/settings/database';
@@ -28,14 +26,26 @@ import { SourcingPage } from '../routes/sourcing';
 
 const DEFAULT_PATH = '/dashboard';
 
+/** Legacy research routes redirect to the single conversation shell. */
+function RedirectToResearch() {
+  useEffect(() => {
+    if (window.location.hash !== '#/research') {
+      window.location.hash = '#/research';
+    }
+  }, []);
+  return null;
+}
+
 const ROUTES: Readonly<Record<string, ComponentType>> = {
   [DEFAULT_PATH]: DashboardPage,
   '/discovery/trending': TrendingProductsPage,
   '/discovery/niches': EmergingNichesPage,
   '/discovery/opportunities': OpportunityExplorerPage,
-  '/research/new': NewResearchPage,
-  '/research/running': RunningResearchPage,
-  '/research/history': ResearchHistoryPage,
+  '/research': ResearchPage,
+  // Old bookmarks keep working; the shell owns every research path now.
+  '/research/new': RedirectToResearch,
+  '/research/running': RedirectToResearch,
+  '/research/history': RedirectToResearch,
   '/market/overview': MarketOverviewPage,
   '/market/customer': CustomerAnalysisPage,
   '/market/competition': CompetitionAnalysisPage,

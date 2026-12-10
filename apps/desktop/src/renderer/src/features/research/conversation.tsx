@@ -1,0 +1,142 @@
+import type { AgentSession, AiProvider } from '@product-scout/contracts';
+import { Chat } from '@product-scout/ui/ai-elements/chat';
+import { useEffect, useState } from 'react';
+
+import { AgentChat } from '../agent/agent-chat';
+import { toAgentUiMessages } from '../agent/session-messages';
+import { useIpcQuery } from '../../hooks/use-ipc-query';
+import { useT } from '../../i18n';
+import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
+import { Composer, type ComposerSelection, type ComposerSuggestion } from './composer';
+import { ResearchEmptyState } from './empty-state';
+import { RunHeader } from './run-header';
+
+export interface ConversationProps {
+  sessionId?: string | undefined;
+  /** Rail/optimistic session; the persisted session query wins when it arrives. */
+  session?: AgentSession | undefined;
+  initialPrompt?: string | undefined;
+  providers?: AiProvider[] | undefined;
+  onStart: (text: string, selection: ComposerSelection) => void;
+}
+
+/**
+ * The reading column: a sticky run header over the streaming conversation.
+ * With no session it shows the empty state and the new-research composer; with
+ * a session it hands the persisted history and live stream to `AgentChat`.
+ */
+export function Conversation({
+  sessionId,
+  session,
+  initialPrompt,
+  providers,
+  onStart,
+}: ConversationProps) {
+  const t = useT();
+  const [suggestion, setSuggestion] = useState<ComposerSuggestion | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState(false);
+
+  const sessionQuery = useIpcQuery(
+    'agent.getSession',
+    { sessionId: sessionId ?? '' },
+    { enabled: sessionId !== undefined, retry: false },
+  );
+  const summaryQuery = useIpcQuery(
+    'research.getSummary',
+    { sessionId: sessionId ?? '' },
+    { enabled: sessionId !== undefined, retry: false },
+  );
+  const refreshSummary = summaryQuery.refetch;
+
+  // §8.10: a persisted run change invalidates the header's summary query.
+  useEffect(
+    () =>
+      subscribeIpcEvent('research.run.updated', (run) => {
+        if (run.sessionId === sessionId) {
+          void refreshSummary();
+        }
+      }),
+    [refreshSummary, sessionId],
+  );
+
+  if (sessionId === undefined) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <Chat className="min-h-0 flex-1" contentClassName="p-0">
+          <ResearchEmptyState
+            onPick={(text) => {
+              setSuggestion({ text, nonce: Date.now() });
+            }}
+          />
+        </Chat>
+        <div className="shrink-0 border-t border-border bg-background p-3">
+          <div className="mx-auto w-full max-w-[760px]">
+            <Composer
+              draftKey="new"
+              providers={providers}
+              onSend={onStart}
+              suggestion={suggestion}
+              onSuggestionConsumed={() => {
+                setSuggestion(null);
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const persisted =
+    sessionQuery.data?.session.id === sessionId ? sessionQuery.data.messages : undefined;
+  const effectiveSession = sessionQuery.data?.session ?? session;
+  const summary = summaryQuery.data;
+  const objective = summary?.research.objective ?? effectiveSession?.goal ?? initialPrompt;
+  const historyLoading =
+    initialPrompt === undefined && sessionQuery.isLoading && sessionQuery.data === undefined;
+
+  const stop = (): void => {
+    setStopping(true);
+    setStopError(false);
+    void (async () => {
+      try {
+        const { runId } = await invokeIpc('agent.chat.reconnect', { sessionId });
+        if (runId !== undefined) {
+          await invokeIpc('agent.chat.cancel', { sessionId, runId });
+        }
+      } catch {
+        setStopError(true);
+      } finally {
+        setStopping(false);
+      }
+    })();
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" aria-label={t('research.conversation.aria')}>
+      <RunHeader
+        objective={objective}
+        sessionStatus={effectiveSession?.status}
+        researchStatus={summary?.research.status}
+        startedAt={summary?.research.createdAt ?? effectiveSession?.createdAt}
+        onStop={effectiveSession?.status === 'active' ? stop : undefined}
+        stopping={stopping}
+        stopError={stopError}
+      />
+
+      {historyLoading ? (
+        <p className="p-4 text-sm text-muted-foreground">{t('research.conversation.loading')}</p>
+      ) : (
+        <Chat className="min-h-0 flex-1" contentClassName="p-4">
+          <AgentChat
+            key={sessionId}
+            sessionId={sessionId}
+            providers={providers}
+            {...(persisted === undefined ? {} : { initialMessages: toAgentUiMessages(persisted) })}
+            {...(initialPrompt === undefined ? {} : { initialPrompt })}
+          />
+        </Chat>
+      )}
+    </div>
+  );
+}

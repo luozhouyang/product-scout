@@ -22,7 +22,6 @@ import {
   Info,
   LayoutDashboard,
   LineChart,
-  ListChecks,
   PackageSearch,
   Plug,
   Settings2,
@@ -65,11 +64,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   },
   {
     label: 'common.nav.sections.research',
-    items: [
-      { title: 'common.nav.researchNew', to: '/research/new', icon: FlaskConical },
-      { title: 'common.nav.researchRunning', to: '/research/running', icon: ListChecks },
-      { title: 'common.nav.researchHistory', to: '/research/history', icon: FileBarChart },
-    ],
+    items: [{ title: 'research.nav.title', to: '/research', icon: FlaskConical }],
   },
   {
     label: 'common.nav.sections.market',
