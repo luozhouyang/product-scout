@@ -54,7 +54,7 @@ tools:
 
 - 先调 `get_research_context`：`coverage.listings` 决定样本是否达到 10 条门槛，`coverage.sellers` 决定能否谈卖家集中度。
 - `unknowns` 已有项（如 `seller_concentration`）不要用评论集中度顶替。
-- `gaps[].blocks` 含 `competition` 时先按 `next` 补样本；没有卖家证据就不要输出 head sellers。
+- `gaps[].blocks` 含 `competition` 时读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个补样本；没有卖家证据就不要输出 head sellers。
 - `check_research` 的 `error`（例如把评论集中度写成销售份额）必须修复后再 `finalize_research`；拒绝时按 findings 修正或由用户选择 `allowInconclusive`。
 - 样本边界与排除标准用 `note_finding`（kind=`constraint`）记录。
 

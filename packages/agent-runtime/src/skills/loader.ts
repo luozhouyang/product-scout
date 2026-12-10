@@ -410,7 +410,7 @@ function cloneSkills(skills: readonly Skill[]): Skill[] {
 /** How every skill reads the run context before it acts or publishes. */
 const RUN_STATE_BASICS: readonly string[] = [
   'Call `get_research_context` first: read coverage, unknowns, gaps, artifacts and budget before choosing the next action.',
-  'A gap with `next` is an affordance: call that tool instead of improvising the missing metric.',
+  "Read each gap's `message` and `blocks`, then pick a registered tool yourself instead of improvising the missing metric.",
   'Call `check_research` before `finalize_research`; an error finding blocks publish until the artifact is refreshed.',
 ];
 
@@ -722,7 +722,7 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
         'Two consecutive empty extractions: stop and report EXTRACTION_FAILED.',
       ],
       runState: [
-        '`gaps[].next` usually names the next collection call.',
+        'Read `gaps[].message` and `gaps[].blocks`, then choose the next collection call from the registered tools yourself.',
         'Platform metrics the adapter does not expose stay unknown.',
       ],
     },
@@ -760,7 +760,7 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
         'Two consecutive empty extractions: stop and report EXTRACTION_FAILED.',
       ],
       runState: [
-        '`gaps[].next` usually names the next collection call.',
+        'Read `gaps[].message` and `gaps[].blocks`, then choose the next collection call from the registered tools yourself.',
         'Platform metrics the adapter does not expose stay unknown.',
       ],
     },

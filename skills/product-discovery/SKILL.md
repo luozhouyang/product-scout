@@ -51,7 +51,7 @@ tools:
 ## Reading run state
 
 - 先调 `get_research_context`：`coverage.listings` 与 `coverage.observationPoints` 决定能否谈 Niche 与趋势；`unknowns` 中已列出的维度不要重新编造。
-- `gaps[].blocks` 指出缺口阻塞哪些 artifact；带 `next` 的 gap 直接调用对应工具补齐，不要自行构造替代指标。
+- `gaps[].blocks` 指出缺口阻塞哪些 artifact；读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个补齐，不要自行构造替代指标。
 - `check_research` 的 `error` finding 必须修复（通常是补齐或重跑对应 artifact）；`warning` 可以带进输出，但要写入 unknowns。
 - `finalize_research` 返回 `CONTRACT_REFUSED` 时不要重复提交同一状态：按 gap 补证据；用户要求时可用 `allowInconclusive: true` 发布 inconclusive，并把拒绝原因写入 `nextDataToCollect`。
 - 假设、边界与排除项用 `note_finding` 落成 note，不要只留在对话里。

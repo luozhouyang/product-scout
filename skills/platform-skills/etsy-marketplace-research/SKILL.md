@@ -74,7 +74,7 @@ tools:
 ## Reading run state
 
 - 先调 `get_research_context`：`coverage.listings`、`coverage.sellers`、`coverage.observationPoints` 决定还要采集哪些页面。
-- `gaps` 中带 `next` 的条目通常就是下一步采集调用（关键词、页面或观测），优先执行。
+- `gaps` 的 `message` 与 `blocks` 说明缺什么（关键词、页面或观测）；读完后自己从已注册工具中选择下一步采集调用。
 - `unknowns` 中平台不公开的指标保持 unknown，不要用评论数或排名填补。
 - `check_research` 的 `error`（如缺 `observedAt`、越权指标）必须修复；`finalize_research` 拒绝时按 findings 调整或由用户选择 `allowInconclusive`。
 - 校准日期过期或页面结构变化时，在输出中记录并用 `note_finding`（kind=`constraint`）标注。
@@ -91,7 +91,7 @@ tools:
 - 收到 **401/403**：立即停止并记录状态码，提示用户检查会话或权限。
 - 收到 **429**：立即停止，尊重 `Retry-After`；不得并发重试、切换 IP 或伪造请求头。
 - 页面要求同意额外条款或地区限制：停止并说明原因。
-- 连续两次提取为空：停止该页面，标记选择器可能过期。
+- 连续两次提取为空：停止该页面，返回 `EXTRACTION_FAILED`，标记选择器可能过期。
 
 ## Evidence Rules
 

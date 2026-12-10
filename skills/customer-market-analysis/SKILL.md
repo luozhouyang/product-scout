@@ -52,7 +52,7 @@ tools:
 
 - 先调 `get_research_context`：`coverage.reviews` 决定能否谈评论主题；为 0 时客户画像只能是假设。
 - `unknowns` 已列出的人口统计项保持 unknown，不要用平台均价或姓名反推收入与性别。
-- `gaps` 中与 `customer` 相关的条目（例如 `no_reviews`）按 `next` 补数据；不要用市场整体需求替代客户证据。
+- `gaps` 中与 `customer` 相关的条目（例如 `no_reviews`）：读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个补数据；不要用市场整体需求替代客户证据。
 - `check_research` 的 `error`（如无证据引用的细分）必须修复后再 `finalize_research`；被拒绝时按 findings 调整或按用户要求 `allowInconclusive`。
 - 客户细分与痛点用 `note_finding`（kind=`finding`/`hypothesis`）记录，便于后续复用。
 

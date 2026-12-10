@@ -52,7 +52,7 @@ tools:
 
 - 先调 `get_research_context`：`coverage.listings`、`coverage.priced`、`coverage.observationPoints` 分别决定能否谈供给、价格带与增长；`observationPoints < 2` 时增长必须 unknown。
 - `unknowns` 中已有的 `sales`/`growth` 等项不要用评论数或排名替代。
-- `gaps[].next` 指明的工具优先补齐；`blocks` 含 `market` 的 gap 未解决时不要最终定论。
+- 读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个优先补齐；`blocks` 含 `market` 的 gap 未解决时不要最终定论。
 - `check_research` 的 `error`（例如口径混用、缺时间点）必须先修复；`finalize_research` 拒绝时按 findings 调整，不要重复提交相同指标。
 - 口径决定与时间窗用 `note_finding`（kind=`decision`）记录。
 

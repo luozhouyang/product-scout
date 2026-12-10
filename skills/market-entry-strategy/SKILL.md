@@ -55,7 +55,7 @@ tools:
 
 - 先调 `get_research_context`：`artifacts` 的 kind 与 `status` 决定哪些上游可用；`stale` 需要重算后再引用。
 - `unknowns` 汇总自上游，必须原样传递到方案的 assumptions/unknowns，不得丢弃。
-- `gaps[].blocks` 含 `entry` 时先按 `next` 补上游 artifact；带 `next` 的 gap 是唯一推荐路径。
+- `gaps[].blocks` 含 `entry` 时读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个补上游 artifact，不要另起路径。
 - `check_research` 的 `error`（如引用 stale artifact、无证据的供应商断言）必须修复；`finalize_research` 拒绝时按 findings 调整或征得用户同意后 `allowInconclusive`。
 - 方案假设与不做什么用 `note_finding`（kind=`decision`）记录，供下一轮复用。
 

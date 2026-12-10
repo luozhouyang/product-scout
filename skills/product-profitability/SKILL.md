@@ -53,7 +53,7 @@ tools:
 
 - 先调 `get_research_context`：`coverage.priced` 太低说明价格证据不足，利润结论应降级；`artifacts` 中 `market` 的价格带是定价输入。
 - `unknowns` 中的 `landed_cost`/`platform_fees` 只能用真实输入替换，不能用平台均价或经验值填补。
-- `gaps[].blocks` 含 `profit` 时先按 `next` 补价格或费用数据，再重跑 `profit` artifact。
+- `gaps[].blocks` 含 `profit` 时读 gap 的 `message` 与 `blocks`，自己从已注册工具中选一个补价格或费用数据，再重跑 `profit` artifact。
 - `check_research` 的 `error`（如缺费用生效日期、手算数字）必须修复；`finalize_research` 拒绝时按 findings 重算，不重复提交相同输入。
 - 币种、汇率与假设用 `note_finding`（kind=`constraint`/`decision`）记录。
 
