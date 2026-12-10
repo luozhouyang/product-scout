@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ResearchArtifact, ResearchCoverage } from '@product-scout/contracts';
 
-import { checkPublishable, reviewRun } from './research-run-review.ts';
+import { buildPublishFindings, checkPublishable, reviewRun } from './research-run-review.ts';
 
 const coverage: ResearchCoverage = {
   listings: 30,
@@ -80,5 +80,73 @@ describe('research review', () => {
     const check = checkPublishable({ ...base, allowInconclusive: false });
     expect(check.ok).toBe(true);
     if (check.ok) expect(check.confidence).toBeGreaterThan(0);
+  });
+
+  it('refuses to publish when no listings were collected', () => {
+    const check = checkPublishable({
+      ...base,
+      coverage: { ...coverage, listings: 0 },
+      allowInconclusive: false,
+    });
+    expect(check.ok).toBe(false);
+    if (!check.ok) {
+      expect(check.findings.map((f) => f.code)).toEqual(['no_coverage']);
+      expect(check.findings[0]?.severity).toBe('error');
+      expect(check.findings[0]?.message).toBe(
+        'No listings were collected, so no conclusion can be published.',
+      );
+    }
+  });
+
+  it('allows an inconclusive publish with no listings and keeps the finding', () => {
+    const check = checkPublishable({
+      ...base,
+      coverage: { ...coverage, listings: 0 },
+      allowInconclusive: true,
+    });
+    expect(check.ok).toBe(true);
+    if (check.ok) {
+      expect(check.findings.map((f) => f.code)).toEqual(['no_coverage']);
+      expect(check.unknowns).toContain('listings');
+      expect(check.confidence).toBe(0.3);
+    }
+  });
+
+  it('carries blocking findings on an inconclusive publish', () => {
+    const check = checkPublishable({
+      ...base,
+      artifacts: [artifact({ status: 'stale' }), artifact({ id: 'a2', evidenceIds: [] })],
+      allowInconclusive: true,
+    });
+    expect(check.ok).toBe(true);
+    if (check.ok) {
+      expect(check.findings.map((f) => f.code)).toEqual(['stale_artifact', 'unsupported_claim']);
+      expect(check.unknowns).toContain('stale_artifacts');
+    }
+  });
+
+  it('builds publish findings from only the blocking codes', () => {
+    const findings = buildPublishFindings({
+      ...base,
+      coverage: { ...coverage, listings: 5, observationPoints: 1 },
+      artifacts: [artifact({ status: 'stale' })],
+      notes: [
+        {
+          id: 'n1',
+          researchId: 'r1',
+          kind: 'finding',
+          content: '需求在增长',
+          evidenceIds: [],
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+      ],
+      objective: 'wall art profit',
+    });
+    expect(findings.map((f) => f.code)).toEqual(['stale_artifact', 'contradiction']);
+  });
+
+  it('uses the injected clock for checkedAt', () => {
+    const report = reviewRun({ ...base, now: () => '2026-01-02T03:04:05.000Z' });
+    expect(report.checkedAt).toBe('2026-01-02T03:04:05.000Z');
   });
 });

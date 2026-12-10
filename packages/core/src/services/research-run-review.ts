@@ -1,6 +1,6 @@
 import type {
   ResearchArtifact,
-  ResearchContext,
+  ResearchBudget,
   ResearchCoverage,
   ResearchCriticFinding,
   ResearchCriticReport,
@@ -9,11 +9,7 @@ import type {
 
 import { deriveUnknowns } from './research-run-coverage.ts';
 
-/**
- * Contracts exports the budget as a schema only, so take its shape from the
- * context contract that embeds it instead of restating the fields here.
- */
-type ResearchBudget = ResearchContext['budget'];
+export type { ResearchBudget };
 
 export interface ReviewInput {
   coverage: ResearchCoverage;
@@ -21,12 +17,24 @@ export interface ReviewInput {
   notes: readonly ResearchRunNote[];
   budget: ResearchBudget;
   objective: string;
+  /** Injectable clock so `checkedAt` is deterministic in tests. */
+  now?: () => string;
 }
+export type PublishCheckInput = ReviewInput & { allowInconclusive: boolean };
 export type PublishCheck =
-  | { ok: true; unknowns: string[]; nextDataToCollect: string[]; confidence: number }
+  | {
+      ok: true;
+      unknowns: string[];
+      nextDataToCollect: string[];
+      confidence: number;
+      findings: ResearchCriticFinding[];
+    }
   | { ok: false; findings: ResearchCriticFinding[] };
 
 const GROWTH_WORDS = /增长|上升|rising|growing|growth/i;
+
+/** Findings that block a conclusive publish. */
+const PUBLISH_BLOCKING_CODES = new Set(['stale_artifact', 'unsupported_claim', 'contradiction']);
 
 export function reviewRun(input: ReviewInput): ResearchCriticReport {
   const findings: ResearchCriticFinding[] = [];
@@ -86,25 +94,43 @@ export function reviewRun(input: ReviewInput): ResearchCriticReport {
       message: 'Objective mentions profit but no profit artifact exists.',
     });
   }
-  return { findings, checkedAt: new Date().toISOString() };
+  const now = input.now ?? (() => new Date().toISOString());
+  return { findings, checkedAt: now() };
 }
 
-export function checkPublishable(
-  input: ReviewInput & { allowInconclusive: boolean },
-): PublishCheck {
-  const findings = reviewRun(input).findings.filter(
-    (finding) =>
-      finding.code === 'stale_artifact' ||
-      finding.code === 'unsupported_claim' ||
-      finding.code === 'contradiction',
-  );
-  const blocking = input.allowInconclusive ? [] : findings;
-  if (blocking.length > 0) return { ok: false, findings };
+/**
+ * The review findings that decide whether a report may be published: stale
+ * artifacts, unsupported claims and contradictions. Anything else stays a note
+ * on the report. Built from `reviewRun` so the gate and the report agree.
+ */
+export function buildPublishFindings(input: ReviewInput): ResearchCriticFinding[] {
+  return reviewRun(input).findings.filter((finding) => PUBLISH_BLOCKING_CODES.has(finding.code));
+}
+
+export function checkPublishable(input: PublishCheckInput): PublishCheck {
+  const publishFindings = [
+    ...buildPublishFindings(input),
+    ...(input.coverage.listings === 0
+      ? [
+          {
+            code: 'no_coverage',
+            severity: 'error' as const,
+            message: 'No listings were collected, so no conclusion can be published.',
+          },
+        ]
+      : []),
+  ];
+  const blocking = input.allowInconclusive ? [] : publishFindings;
+  if (blocking.length > 0) return { ok: false, findings: publishFindings };
+
   const unknowns = [
     ...new Set([
       ...deriveUnknowns(input.coverage),
       ...input.artifacts.flatMap((artifact) => artifact.unknowns),
-      ...(input.allowInconclusive && findings.length > 0 ? ['stale_artifacts'] : []),
+      ...(input.allowInconclusive &&
+      publishFindings.some((finding) => finding.code === 'stale_artifact')
+        ? ['stale_artifacts']
+        : []),
     ]),
   ];
   const confidence = input.allowInconclusive ? 0.3 : input.coverage.priced >= 0.9 ? 0.75 : 0.5;
@@ -117,5 +143,6 @@ export function checkPublishable(
         ? ['backfill listing prices']
         : [],
     confidence,
+    findings: publishFindings,
   };
 }
