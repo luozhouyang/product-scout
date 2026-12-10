@@ -23,7 +23,11 @@ export function withResearchRunEvents(
   };
 
   return {
-    create: (input) => service.create(input),
+    create: (input) => {
+      const run = service.create(input);
+      publish(run);
+      return run;
+    },
     getBySession: (sessionId) => service.getBySession(sessionId),
     getContext: (researchId) => service.getContext(researchId),
     updateObjective: (researchId, objective) => {

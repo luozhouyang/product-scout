@@ -8,6 +8,7 @@
  */
 
 export { createInProcessClient, type InProcessMcpClient } from './in-process-client.ts';
+export { scopeRuns, type ScopedResearchRuns } from './scoped-runs.ts';
 export {
   createResearchMcpServer,
   MCP_SERVER_NAME,

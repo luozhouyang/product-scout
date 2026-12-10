@@ -27,7 +27,7 @@ import {
   createAiSdkMcpClient,
   secretKeyFor,
 } from '@product-scout/mcp-client';
-import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
+import { createInProcessClient, scopeRuns, type McpServices } from '@product-scout/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
@@ -381,8 +381,10 @@ async function bootstrap(): Promise<void> {
     profitEngine: container.core.profitEngine,
     reportEngine: container.core.reportEngine,
   };
+  // The approval policy only needs the registry's static definitions. The
+  // research tool set itself is materialized per agent session below, because
+  // `start_research` must stamp the run with that session's id.
   const mcpClient = await createInProcessClient(mcpServices);
-  const researchTools = guardToolSet(await mcpClient.tools());
   const toolApproval = createToolApprovalPolicy(
     new Map(
       mcpClient.definitions.map((definition) => [definition.name, { mutates: definition.mutates }]),
@@ -506,6 +508,16 @@ async function bootstrap(): Promise<void> {
           originalName: origin.originalName,
         });
       }
+
+      // Bind the run service to this chat session: the tools never receive a
+      // session id, yet the run they create must be the one `research.getSummary`
+      // (keyed by session) and the run rail can find.
+      const scopedServices: McpServices = {
+        ...mcpServices,
+        runs: scopeRuns(mcpServices.runs, context.sessionId),
+      };
+      const sessionClient = await createInProcessClient(scopedServices);
+      const researchTools = guardToolSet(await sessionClient.tools());
 
       return createResearchAgent({
         model,

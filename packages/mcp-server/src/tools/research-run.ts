@@ -3,8 +3,10 @@ import {
   ResearchCriticReportSchema,
   ResearchPublishResultSchema,
   ResearchRunNoteSchema,
+  ResearchRunSchema,
   ResearchTaskSchema,
 } from '@product-scout/contracts';
+import type { ResearchRunServicePort } from '@product-scout/core';
 import { AppError } from '@product-scout/shared';
 import { z } from 'zod';
 
@@ -13,6 +15,43 @@ import { defineTool, type McpToolDefinition } from '../tool-registry.ts';
 import { baseResultSchema, resultSchema, uniqueStrings, unsupported } from './helpers.ts';
 
 const idSchema = z.string().min(1);
+
+/** The optional session stamp a scoped run service exposes (`scopeRuns`). */
+type SessionBoundRuns = ResearchRunServicePort & { readonly sessionId?: string | undefined };
+
+/**
+ * Resolves a research run for one tool call and enforces its owner (§7).
+ *
+ * The core service signals a missing run as `INVALID_INPUT`; the tool surface
+ * maps that to `RESEARCH_NOT_FOUND` so a caller can tell "no such run" from a
+ * malformed request. A run bound to another agent session is refused outright:
+ * ids are guessable, and tool output must never leak another session's
+ * blackboard.
+ */
+function requireRunContext(services: McpServices, researchId: string) {
+  let context;
+  try {
+    context = services.runs.getContext(researchId);
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'INVALID_INPUT') {
+      throw new AppError('RESEARCH_NOT_FOUND', `research run not found: ${researchId}`, {
+        context: { researchId },
+      });
+    }
+    throw error;
+  }
+
+  const owner = (services.runs as SessionBoundRuns).sessionId;
+  const runSession = context.research.sessionId;
+  if (owner !== undefined && runSession !== undefined && runSession !== owner) {
+    throw new AppError(
+      'RESEARCH_FORBIDDEN',
+      `research run "${researchId}" belongs to another session`,
+      { context: { researchId } },
+    );
+  }
+  return context;
+}
 
 const researchRunInput = z.object({
   goal: z.string().min(1),
@@ -71,6 +110,19 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
           markets: input.markets ?? [],
           constraints,
         });
+        // A scoped service reuses the session's run; if a previous attempt
+        // already opened its task, return that task instead of dispatching a
+        // second collection under the same run.
+        const existingTaskId = services.runs.listTaskIds(run.id).at(-1);
+        if (existingTaskId !== undefined) {
+          return {
+            status: 'ok' as const,
+            warnings: [],
+            evidenceIds: [],
+            researchId: run.id,
+            taskId: existingTaskId,
+          };
+        }
         const task = await services.research.create({
           goal: input.goal,
           platforms: input.platforms,
@@ -102,7 +154,11 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
       input: z.object({ researchId: idSchema }),
       output: resultSchema({ taskId: idSchema.optional(), task: ResearchTaskSchema.optional() }),
       handler: async (input) => {
-        const taskId = services.runs.listTaskIds(input.researchId)[0];
+        requireRunContext(services, input.researchId);
+        // Newest task wins: a reused run accumulates tasks over retries, and
+        // cancelling an older, already completed one would leave the current
+        // collection running.
+        const taskId = services.runs.listTaskIds(input.researchId).at(-1);
         if (taskId === undefined) {
           return unsupported([
             `no research task is linked to research run "${input.researchId}"; nothing to cancel`,
@@ -127,7 +183,7 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
       input: z.object({ researchId: idSchema }),
       output: resultSchema({ ...ResearchContextSchema.shape }),
       handler: (input) => {
-        const context = services.runs.getContext(input.researchId);
+        const context = requireRunContext(services, input.researchId);
         return {
           status: 'ok' as const,
           warnings: [],
@@ -145,8 +201,8 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
       input: z.object({ researchId: idSchema }),
       output: resultSchema({ ...ResearchCriticReportSchema.shape }),
       handler: (input) => {
+        const context = requireRunContext(services, input.researchId);
         const report = services.runs.review(input.researchId);
-        const context = services.runs.getContext(input.researchId);
         return {
           status: 'ok' as const,
           warnings: [],
@@ -159,16 +215,36 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
     defineTool({
       name: 'note_finding',
       description:
-        'Append a hypothesis, finding, constraint or decision to the research blackboard. This is an automatic run-class tool: it records notes only and never changes external state.',
+        'Append an objective, hypothesis, finding, constraint or decision to the research blackboard. An objective also becomes the run objective. This is an automatic run-class tool: it records notes only and never changes external state.',
       mutates: false,
       input: z.object({
         researchId: idSchema,
-        kind: z.enum(['hypothesis', 'finding', 'constraint', 'decision']),
+        kind: z.enum(['objective', 'hypothesis', 'finding', 'constraint', 'decision']),
         content: z.string().min(1),
         evidenceIds: z.array(idSchema).optional(),
       }),
-      output: resultSchema({ note: ResearchRunNoteSchema }),
+      output: resultSchema({
+        note: ResearchRunNoteSchema.optional(),
+        research: ResearchRunSchema.optional(),
+      }),
       handler: (input) => {
+        requireRunContext(services, input.researchId);
+
+        if (input.kind === 'objective') {
+          // `updateObjective` writes the objective note itself and overwrites
+          // the run row; read the note back so the tool result still carries
+          // the blackboard shape the model expects.
+          const research = services.runs.updateObjective(input.researchId, input.content);
+          const note = services.runs.getContext(input.researchId).notes.at(-1);
+          return {
+            status: 'ok' as const,
+            warnings: [],
+            evidenceIds: note === undefined ? [] : uniqueStrings(note.evidenceIds),
+            ...(note === undefined ? {} : { note }),
+            ...(research === undefined ? {} : { research }),
+          };
+        }
+
         const note = services.runs.note(
           input.researchId,
           input.kind,
@@ -195,6 +271,7 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
       }),
       output: z.union([ResearchPublishResultSchema, baseResultSchema]),
       handler: async (input) => {
+        requireRunContext(services, input.researchId);
         try {
           return await services.runs.finalize(input.researchId, {
             allowInconclusive: input.allowInconclusive ?? false,
