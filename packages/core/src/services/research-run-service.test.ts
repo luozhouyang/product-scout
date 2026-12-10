@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ResearchArtifact } from '@product-scout/contracts';
+import type { ResearchArtifact, ResearchRun } from '@product-scout/contracts';
 import type { SaveResearchArtifactInput } from '@product-scout/database';
+import type { ReportDocument } from '@product-scout/report-engine';
 
 import { ResearchRunService } from './research-run-service.ts';
 
-function createService() {
+function createService(options: { status?: ResearchRun['status'] } = {}) {
   const run = {
     id: 'r1',
     sessionId: 's1',
@@ -13,7 +14,7 @@ function createService() {
     markets: [],
     platforms: ['etsy'],
     constraints: {},
-    status: 'open' as const,
+    status: options.status ?? ('open' as const),
     createdAt: '2026-12-10T00:00:00.000Z',
   };
   const artifacts: ResearchArtifact[] = [];
@@ -66,8 +67,12 @@ function createService() {
     listTaskIds: vi.fn(() => []),
     saveReport: vi.fn(),
   };
+  const writes: { document: ReportDocument; evidenceIds: string[] }[] = [];
   const writer = {
-    write: vi.fn(async () => ({ reportId: 'rep1', filePath: '/reports/rep1.md' })),
+    write: vi.fn(async (input: { document: ReportDocument; evidenceIds: string[] }) => {
+      writes.push(input);
+      return { reportId: 'rep1', filePath: '/reports/rep1.md' };
+    }),
   };
   const service = new ResearchRunService({
     runs: repository as never,
@@ -85,7 +90,7 @@ function createService() {
     now: () => new Date('2026-12-10T00:00:00.000Z'),
     createId: () => 'a1',
   });
-  return { service, repository, writer, run, artifacts };
+  return { service, repository, writer, writes, run, artifacts };
 }
 
 function staleArtifact(): ResearchArtifact {
@@ -103,6 +108,15 @@ function staleArtifact(): ResearchArtifact {
   };
 }
 
+const competitionInput = {
+  researchId: 'r1',
+  kind: 'competition' as const,
+  scope: { query: 'wall art' },
+  output: { ok: true },
+  evidenceIds: ['ev-1'],
+  unknowns: ['growth'],
+};
+
 describe('ResearchRunService', () => {
   it('returns context with coverage and gaps', () => {
     const { service } = createService();
@@ -113,14 +127,7 @@ describe('ResearchRunService', () => {
 
   it('records artifacts only with a research id', () => {
     const { service, repository } = createService();
-    service.recordArtifact({
-      researchId: 'r1',
-      kind: 'competition',
-      scope: { query: 'wall art' },
-      output: { ok: true },
-      evidenceIds: ['ev-1'],
-      unknowns: [],
-    });
+    service.recordArtifact(competitionInput);
     expect(repository.saveArtifact).toHaveBeenCalledOnce();
   });
 
@@ -131,28 +138,76 @@ describe('ResearchRunService', () => {
       id: 'a-old',
       status: 'fresh',
     });
-    service.recordArtifact({
-      researchId: 'r1',
-      kind: 'competition',
-      scope: { query: 'wall art' },
-      output: { ok: true },
-      evidenceIds: ['ev-1'],
-      unknowns: [],
-    });
+    service.recordArtifact(competitionInput);
     expect(artifacts.find((artifact) => artifact.id === 'a-old')?.status).toBe('stale');
   });
 
+  it('reuses the row on a replay with identical evidence', () => {
+    const { service, repository, artifacts } = createService();
+    const first = service.recordArtifact(competitionInput);
+    const second = service.recordArtifact(competitionInput);
+    expect(repository.saveArtifact).toHaveBeenCalledOnce();
+    expect(artifacts).toHaveLength(1);
+    expect(second.id).toBe(first.id);
+  });
+
+  it('writes a new artifact and stales the old one when evidence changes', () => {
+    const { service, repository, artifacts } = createService();
+    const first = service.recordArtifact(competitionInput);
+    const second = service.recordArtifact({
+      ...competitionInput,
+      evidenceIds: ['ev-1', 'ev-2'],
+    });
+    expect(repository.saveArtifact).toHaveBeenCalledTimes(2);
+    expect(artifacts).toHaveLength(2);
+    expect(second.id).not.toBe(first.id);
+    expect(artifacts.find((artifact) => artifact.id === first.id)?.status).toBe('stale');
+    expect(second.status).toBe('fresh');
+  });
+
   it('publishes an inconclusive report when data is stale', async () => {
-    const { service, writer, artifacts } = createService();
+    const { service, repository, writer, artifacts } = createService();
     artifacts.push(staleArtifact());
     const result = await service.finalize('r1', { allowInconclusive: true });
     expect(result.status).toBe('inconclusive');
     expect(writer.write).toHaveBeenCalledOnce();
+    expect(repository.saveReport).toHaveBeenCalledOnce();
+    expect(repository.updateStatus).toHaveBeenCalledWith('r1', 'finalized');
+  });
+
+  it('records the publish outcome and critic findings in the report document', async () => {
+    const { service, writes, artifacts } = createService();
+    artifacts.push(staleArtifact());
+    await service.finalize('r1', { allowInconclusive: true });
+    const risks = writes[0]?.document.risks ?? [];
+    expect(risks.some((line) => line.includes('不确定发布'))).toBe(true);
+    expect(risks.some((line) => line.includes('置信度'))).toBe(true);
+    expect(risks.some((line) => line.includes('stale_artifact'))).toBe(true);
+    expect(writes[0]?.document.executiveSummary).toContain('发布状态');
   });
 
   it('refuses a normal publish when the contract fails', async () => {
-    const { service, artifacts } = createService();
+    const { service, repository, writer, artifacts } = createService();
     artifacts.push(staleArtifact());
     await expect(service.finalize('r1')).rejects.toMatchObject({ code: 'CONTRACT_REFUSED' });
+    expect(writer.write).not.toHaveBeenCalled();
+    expect(repository.saveReport).not.toHaveBeenCalled();
+    expect(repository.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('refuses to finalize a run that is already finalized', async () => {
+    const { service, repository, writer } = createService({ status: 'finalized' });
+    await expect(service.finalize('r1')).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'research run is already finalized',
+    });
+    expect(writer.write).not.toHaveBeenCalled();
+    expect(repository.saveReport).not.toHaveBeenCalled();
+  });
+
+  it('returns whether a task was linked', () => {
+    const { service, repository } = createService();
+    expect(service.linkTask('r1', 'task-1')).toBe(true);
+    expect(repository.linkTask).toHaveBeenCalledWith('r1', 'task-1');
   });
 });

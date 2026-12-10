@@ -291,6 +291,7 @@ export function createFakeRuns(): FakeResearchRuns {
     },
     linkTask: (_researchId, taskId) => {
       taskIds.push(taskId);
+      return true;
     },
     listTaskIds: () => [...taskIds],
     saveReport: (_input: SaveRunReportInput) => undefined,

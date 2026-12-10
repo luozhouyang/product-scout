@@ -18,7 +18,7 @@ export interface ReviewInput {
   budget: ResearchBudget;
   objective: string;
   /** Injectable clock so `checkedAt` is deterministic in tests. */
-  now?: () => string;
+  now?: (() => string) | undefined;
 }
 export type PublishCheckInput = ReviewInput & { allowInconclusive: boolean };
 export type PublishCheck =
@@ -34,10 +34,24 @@ export type PublishCheck =
 const GROWTH_WORDS = /增长|上升|rising|growing|growth/i;
 
 /** Findings that block a conclusive publish. */
-const PUBLISH_BLOCKING_CODES = new Set(['stale_artifact', 'unsupported_claim', 'contradiction']);
+const PUBLISH_BLOCKING_CODES = new Set([
+  'stale_artifact',
+  'unsupported_claim',
+  'contradiction',
+  'no_coverage',
+]);
+
+const NO_COVERAGE_MESSAGE = 'No listings were collected, so no conclusion can be published.';
 
 export function reviewRun(input: ReviewInput): ResearchCriticReport {
   const findings: ResearchCriticFinding[] = [];
+  if (input.coverage.listings === 0) {
+    findings.push({
+      code: 'no_coverage',
+      severity: 'error',
+      message: NO_COVERAGE_MESSAGE,
+    });
+  }
   for (const artifact of input.artifacts) {
     if (artifact.status === 'stale') {
       findings.push({
@@ -71,7 +85,13 @@ export function reviewRun(input: ReviewInput): ResearchCriticReport {
     });
   }
   for (const note of input.notes) {
-    if (input.coverage.observationPoints < 2 && GROWTH_WORDS.test(note.content)) {
+    // Only a conclusion (`finding`) can contradict the data; an observation or
+    // objective note merely records what was seen or asked for.
+    if (
+      note.kind === 'finding' &&
+      input.coverage.observationPoints < 2 &&
+      GROWTH_WORDS.test(note.content)
+    ) {
       findings.push({
         code: 'contradiction',
         severity: 'error',
@@ -100,26 +120,23 @@ export function reviewRun(input: ReviewInput): ResearchCriticReport {
 
 /**
  * The review findings that decide whether a report may be published: stale
- * artifacts, unsupported claims and contradictions. Anything else stays a note
- * on the report. Built from `reviewRun` so the gate and the report agree.
+ * artifacts, unsupported claims, contradictions and missing coverage. Anything
+ * else stays a note on the report. Built from `reviewRun` so the gate and the
+ * report agree.
  */
 export function buildPublishFindings(input: ReviewInput): ResearchCriticFinding[] {
   return reviewRun(input).findings.filter((finding) => PUBLISH_BLOCKING_CODES.has(finding.code));
 }
 
 export function checkPublishable(input: PublishCheckInput): PublishCheck {
-  const publishFindings = [
-    ...buildPublishFindings(input),
-    ...(input.coverage.listings === 0
-      ? [
-          {
-            code: 'no_coverage',
-            severity: 'error' as const,
-            message: 'No listings were collected, so no conclusion can be published.',
-          },
-        ]
-      : []),
-  ];
+  // `reviewRun` owns `no_coverage`; the gate only reads its findings so the
+  // critic report and the publish gate cannot diverge. An inconclusive publish
+  // is allowed to proceed, so that finding is downgraded to a warning.
+  const publishFindings = buildPublishFindings(input).map((finding) =>
+    input.allowInconclusive && finding.code === 'no_coverage'
+      ? { ...finding, severity: 'warning' as const }
+      : finding,
+  );
   const blocking = input.allowInconclusive ? [] : publishFindings;
   if (blocking.length > 0) return { ok: false, findings: publishFindings };
 

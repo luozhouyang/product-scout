@@ -107,9 +107,45 @@ describe('research review', () => {
     expect(check.ok).toBe(true);
     if (check.ok) {
       expect(check.findings.map((f) => f.code)).toEqual(['no_coverage']);
+      expect(check.findings[0]?.severity).toBe('warning');
       expect(check.unknowns).toContain('listings');
       expect(check.confidence).toBe(0.3);
     }
+  });
+
+  it('reports no_coverage from the critic itself, not only the gate', () => {
+    const report = reviewRun({ ...base, coverage: { ...coverage, listings: 0 } });
+    const finding = report.findings.find((entry) => entry.code === 'no_coverage');
+    expect(finding?.severity).toBe('error');
+    expect(
+      buildPublishFindings({ ...base, coverage: { ...coverage, listings: 0 } }),
+    ).toContainEqual(finding);
+  });
+
+  it('does not treat hypotheses or objective notes as contradictory conclusions', () => {
+    const report = reviewRun({
+      ...base,
+      coverage: { ...coverage, observationPoints: 1 },
+      notes: [
+        {
+          id: 'n1',
+          researchId: 'r1',
+          kind: 'hypothesis',
+          content: '销量在增长',
+          evidenceIds: [],
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+        {
+          id: 'n2',
+          researchId: 'r1',
+          kind: 'objective',
+          content: '看看市场是否增长',
+          evidenceIds: [],
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+      ],
+    });
+    expect(report.findings.some((f) => f.code === 'contradiction')).toBe(false);
   });
 
   it('carries blocking findings on an inconclusive publish', () => {

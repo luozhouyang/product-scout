@@ -7,6 +7,7 @@ import type {
   ResearchBudget,
   ResearchContext,
   ResearchCoverage,
+  ResearchCriticFinding,
   ResearchCriticReport,
   ResearchNoteKind,
   ResearchPublishResult,
@@ -30,11 +31,11 @@ import {
 import { checkPublishable, reviewRun } from './research-run-review.ts';
 
 export interface CreateResearchRunInput {
-  sessionId?: string;
+  sessionId?: string | undefined;
   objective: string;
-  markets?: readonly string[];
-  platforms?: readonly string[];
-  constraints?: Record<string, unknown>;
+  markets?: readonly string[] | undefined;
+  platforms?: readonly string[] | undefined;
+  constraints?: Record<string, unknown> | undefined;
 }
 
 export interface RecordArtifactInput {
@@ -42,8 +43,8 @@ export interface RecordArtifactInput {
   kind: ResearchArtifactKind;
   scope: Record<string, unknown>;
   output: unknown;
-  evidenceIds?: readonly string[];
-  unknowns?: readonly string[];
+  evidenceIds?: readonly string[] | undefined;
+  unknowns?: readonly string[] | undefined;
 }
 
 export interface RecordResearchEventInput {
@@ -51,8 +52,8 @@ export interface RecordResearchEventInput {
   tool: string;
   inputHash: string;
   outcome: 'ok' | 'refused' | 'error';
-  durationMs?: number;
-  evidenceIds?: readonly string[];
+  durationMs?: number | undefined;
+  evidenceIds?: readonly string[] | undefined;
 }
 
 export interface ResearchRunServicePort {
@@ -71,14 +72,15 @@ export interface ResearchRunServicePort {
   review(researchId: string): ResearchCriticReport;
   finalize(
     researchId: string,
-    options?: { allowInconclusive?: boolean },
+    options?: { allowInconclusive?: boolean | undefined },
   ): Promise<ResearchPublishResult>;
   persistOpportunities(
     researchId: string,
     opportunities: readonly unknown[],
     evidenceIds: readonly string[],
   ): void;
-  linkTask(researchId: string, taskId: string): void;
+  /** Returns whether the run exists and the task was linked. */
+  linkTask(researchId: string, taskId: string): boolean;
   listTaskIds(researchId: string): string[];
   saveReport(input: SaveRunReportInput): void;
   recordEvent(input: RecordResearchEventInput): void;
@@ -121,9 +123,9 @@ export interface ResearchRunServiceOptions {
   observations: ResearchRunObservationsPort;
   reviews: ResearchRunReviewsPort;
   writer: ReportWriterPort;
-  opportunities?: OpportunityWriterPort;
-  now?: () => Date;
-  createId?: () => string;
+  opportunities?: OpportunityWriterPort | undefined;
+  now?: (() => Date) | undefined;
+  createId?: (() => string) | undefined;
 }
 
 /**
@@ -235,6 +237,11 @@ export class ResearchRunService implements ResearchRunServicePort {
         JSON.stringify({
           scope: input.scope,
           output: input.output,
+          // Evidence and unknowns are inputs too: improved evidence or a
+          // narrower unknown set must produce a new artifact, not replay a
+          // stale conclusion.
+          evidenceIds: input.evidenceIds ?? [],
+          unknowns: input.unknowns ?? [],
           dataset: coverage,
         }),
       )
@@ -294,8 +301,15 @@ export class ResearchRunService implements ResearchRunServicePort {
 
   async finalize(
     researchId: string,
-    options: { allowInconclusive?: boolean } = {},
+    options: { allowInconclusive?: boolean | undefined } = {},
   ): Promise<ResearchPublishResult> {
+    const run = this.requireRun(researchId);
+    if (run.status === 'finalized') {
+      throw new AppError('INVALID_INPUT', 'research run is already finalized', {
+        context: { researchId },
+      });
+    }
+
     const context = this.getContext(researchId);
     const allowInconclusive = options.allowInconclusive ?? false;
     const check = checkPublishable({
@@ -321,12 +335,20 @@ export class ResearchRunService implements ResearchRunServicePort {
       ...context.artifacts.flatMap((artifact) => artifact.evidenceIds),
       ...context.notes.flatMap((note) => note.evidenceIds),
     ]);
+    const status: ResearchPublishResult['status'] = allowInconclusive
+      ? 'inconclusive'
+      : 'published';
     const written = await this.writer.write({
       researchId,
       document: buildReportDocument(
         context,
-        check.unknowns,
-        check.nextDataToCollect,
+        {
+          status,
+          confidence: check.confidence,
+          findings: check.findings,
+          unknowns: check.unknowns,
+          nextDataToCollect: check.nextDataToCollect,
+        },
         evidenceIds,
         generatedAt,
       ),
@@ -346,7 +368,7 @@ export class ResearchRunService implements ResearchRunServicePort {
     this.runs.updateStatus(researchId, 'finalized');
 
     return {
-      status: allowInconclusive ? 'inconclusive' : 'published',
+      status,
       reportId,
       filePath: written.filePath,
       confidence: check.confidence,
@@ -379,8 +401,8 @@ export class ResearchRunService implements ResearchRunServicePort {
     });
   }
 
-  linkTask(researchId: string, taskId: string): void {
-    this.runs.linkTask(researchId, taskId);
+  linkTask(researchId: string, taskId: string): boolean {
+    return this.runs.linkTask(researchId, taskId);
   }
 
   listTaskIds(researchId: string): string[] {
@@ -440,14 +462,23 @@ function budgetFor(events: readonly ResearchEvent[]): ResearchBudget {
   };
 }
 
+interface ReportPublishOutcome {
+  status: ResearchPublishResult['status'];
+  confidence: number;
+  findings: readonly ResearchCriticFinding[];
+  unknowns: readonly string[];
+  nextDataToCollect: readonly string[];
+}
+
 function buildReportDocument(
   context: ResearchContext,
-  unknowns: readonly string[],
-  nextDataToCollect: readonly string[],
+  outcome: ReportPublishOutcome,
   evidenceIds: readonly string[],
   generatedAt: string,
 ): ReportDocument {
   const { research, coverage, artifacts, notes } = context;
+  const publishStatusLine = `- 发布状态：${outcome.status === 'published' ? '已发布' : '不确定发布（inconclusive）'}`;
+  const confidenceLine = `- 置信度：${outcome.confidence.toFixed(2)}`;
   const coverageLines = [
     `- 平台：${research.platforms.length === 0 ? '未指定' : research.platforms.join('、')}`,
     `- 市场：${research.markets.length === 0 ? '未指定' : research.markets.join('、')}`,
@@ -465,17 +496,32 @@ function buildReportDocument(
             `- ${artifact.kind}（${artifact.status}，${artifact.computedAt}）：${summarizeOutput(artifact.output)}`,
         );
   const noteLines = notes.map((note) => `- [${note.kind}] ${note.content}`);
-  const nextDataLines = nextDataToCollect.map((item) => `- ${item}`);
+  const nextDataLines = outcome.nextDataToCollect.map((item) => `- ${item}`);
+  // The persisted report records how it was published and what the critic
+  // objected to, so a reader never sees a conclusion without its caveats.
+  const riskLines = [
+    publishStatusLine,
+    confidenceLine,
+    ...outcome.unknowns.map((unknown) => `未知：${unknown}`),
+    ...outcome.findings.map(
+      (finding) => `[${finding.severity}] ${finding.code}: ${finding.message}`,
+    ),
+  ];
 
   return {
     title: research.objective,
     generatedAt,
-    executiveSummary: [`研究目标：${research.objective}`, ...coverageLines].join('\n'),
+    executiveSummary: [
+      `研究目标：${research.objective}`,
+      ...coverageLines,
+      publishStatusLine,
+      confidenceLine,
+    ].join('\n'),
     market: coverageLines.join('\n'),
     competition: artifactLines.join('\n'),
     opportunity: noteLines.length === 0 ? '无可用数据' : noteLines.join('\n'),
     entryPlan: nextDataLines.length === 0 ? '无可用数据' : nextDataLines.join('\n'),
-    risks: unknowns.map((unknown) => `未知：${unknown}`),
+    risks: riskLines,
     sources: evidenceIds.map((id) => ({ title: id })),
     evidence: evidenceIds.map((id) => ({ id })),
     sectionEvidence: { market: evidenceIds, competition: evidenceIds },
