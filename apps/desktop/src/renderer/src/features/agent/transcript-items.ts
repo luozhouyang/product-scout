@@ -16,6 +16,33 @@ export type TranscriptItem =
   | { type: 'part'; key: string; part: AgentMessagePart };
 
 /**
+ * Research-run tools carry first-class state (coverage, findings, publish
+ * result) and render as inline cards. They are boundaries rather than thinking
+ * steps so the cards stay visible after the run settles.
+ */
+export const RESEARCH_TOOL_NAMES = [
+  'get_research_context',
+  'check_research',
+  'finalize_research',
+  'start_research',
+  'note_finding',
+] as const;
+
+const RESEARCH_TOOL_NAME_SET: ReadonlySet<string> = new Set(RESEARCH_TOOL_NAMES);
+
+/** The exact tool name behind a static or dynamic tool part. */
+export function toolPartName(part: AgentToolPart): string {
+  return part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length);
+}
+
+export function isResearchToolPart(part: AgentMessagePart): part is AgentToolPart {
+  if (part.type !== 'dynamic-tool' && !part.type.startsWith('tool-')) {
+    return false;
+  }
+  return RESEARCH_TOOL_NAME_SET.has(toolPartName(part as AgentToolPart));
+}
+
+/**
  * Parts that render on their own and therefore end the current thinking group.
  * `step-start` is deliberately absent: the AI SDK inserts one per step, so
  * treating it as a boundary would fragment a multi-step run.
@@ -23,7 +50,14 @@ export type TranscriptItem =
  * This is the single source of truth: the transcript builder flushes on these
  * parts and `PartView` refuses to render anything else.
  */
-export const RENDERABLE_PART_TYPES = ['text', 'data-plan', 'data-evidence', 'source-url'] as const;
+export const RENDERABLE_PART_TYPES = [
+  'text',
+  'data-plan',
+  'data-evidence',
+  'data-artifact',
+  'data-collection',
+  'source-url',
+] as const;
 
 const RENDERABLE_PART_TYPE_SET: ReadonlySet<string> = new Set(RENDERABLE_PART_TYPES);
 
@@ -72,9 +106,9 @@ export function partKey(part: AgentMessagePart, messageId: string, index: number
 /**
  * Splits one assistant message into ordered render items. Adjacent reasoning
  * and tool parts collapse into one `thinking` item, including across AI SDK
- * step boundaries. Only renderable parts (text, plan, evidence, sources) are
- * boundaries; step markers, files and unknown parts are skipped without
- * flushing, so they never split a run.
+ * step boundaries. Renderable parts (text, plan, evidence, artifacts, sources)
+ * and the five research tools are boundaries; step markers, files and unknown
+ * parts are skipped without flushing, so they never split a run.
  */
 export function buildTranscriptItems(
   parts: AgentMessagePart[],
@@ -97,6 +131,12 @@ export function buildTranscriptItems(
     const thinkingPart = asThinkingPart(part);
 
     if (thinkingPart !== undefined) {
+      if (isResearchToolPart(part)) {
+        // A research tool is a rendered card, not a folded-away step.
+        flush();
+        items.push({ type: 'part', key: partKey(part, messageId, index), part });
+        return;
+      }
       if (thinking === undefined) {
         thinking = { key: partKey(part, messageId, index), parts: [thinkingPart] };
       } else {

@@ -1,10 +1,19 @@
-import { useMemo } from 'react';
+import { isToolUIPart } from 'ai';
+import { useMemo, type ReactNode } from 'react';
 
+import { ArtifactCard } from '../research/messages/artifact-card';
+import { CollectionCard } from '../research/messages/collection-card';
 import type { ToolApprovalHandler } from './tool-approval';
-import { buildTranscriptItems, isRenderablePart, type TranscriptItem } from './transcript-items';
+import {
+  buildTranscriptItems,
+  isRenderablePart,
+  type AgentToolPart,
+  type TranscriptItem,
+} from './transcript-items';
 import { EvidenceCitations } from './evidence-citations';
 import { PlanTimeline } from './plan-timeline';
 import { ThinkingGroup } from './thinking-group';
+import { ToolStep } from './tool-step';
 import type { AgentUIMessage } from './types';
 
 /** Only schemes the main window can open are rendered as links. */
@@ -44,8 +53,25 @@ function SourceLink({ item }: { item: Extract<TranscriptItem, { type: 'part' }> 
   );
 }
 
-function PartView({ item }: { item: Extract<TranscriptItem, { type: 'part' }> }) {
+function PartView({
+  item,
+  onApprovalResponse,
+  renderToolPart,
+}: {
+  item: Extract<TranscriptItem, { type: 'part' }>;
+  onApprovalResponse?: ToolApprovalHandler | undefined;
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
+}) {
   const part = item.part;
+
+  if (isToolUIPart(part)) {
+    const toolPart = part as AgentToolPart;
+    return renderToolPart === undefined ? (
+      <ToolStep part={toolPart} onApprovalResponse={onApprovalResponse} />
+    ) : (
+      renderToolPart(toolPart)
+    );
+  }
 
   if (!isRenderablePart(part)) {
     return null;
@@ -61,6 +87,14 @@ function PartView({ item }: { item: Extract<TranscriptItem, { type: 'part' }> })
 
   if (part.type === 'data-evidence') {
     return <EvidenceCitations evidence={part.data} />;
+  }
+
+  if (part.type === 'data-artifact') {
+    return <ArtifactCard artifact={part.data} />;
+  }
+
+  if (part.type === 'data-collection') {
+    return <CollectionCard {...part.data} />;
   }
 
   if (part.type === 'source-url') {
@@ -85,10 +119,13 @@ export function MessageParts({
   message,
   onApprovalResponse,
   streaming = true,
+  renderToolPart,
 }: {
   message: AgentUIMessage;
   onApprovalResponse?: ToolApprovalHandler | undefined;
   streaming?: boolean;
+  /** Research tool cards; omitted callers fall back to the generic tool row. */
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
 }) {
   const items = useMemo(
     () => buildTranscriptItems(message.parts, message.id),
@@ -106,7 +143,12 @@ export function MessageParts({
             onApprovalResponse={onApprovalResponse}
           />
         ) : (
-          <PartView key={item.key} item={item} />
+          <PartView
+            key={item.key}
+            item={item}
+            onApprovalResponse={onApprovalResponse}
+            renderToolPart={renderToolPart}
+          />
         ),
       )}
     </div>

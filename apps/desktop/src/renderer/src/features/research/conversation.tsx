@@ -1,8 +1,8 @@
 import type { AgentSession, AiProvider } from '@product-scout/contracts';
 import { Chat } from '@product-scout/ui/ai-elements/chat';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { AgentChat } from '../agent/agent-chat';
+import { AgentChat, type AgentChatComposerApi } from '../agent/agent-chat';
 import { toAgentUiMessages } from '../agent/session-messages';
 import { useIpcQuery } from '../../hooks/use-ipc-query';
 import { useT } from '../../i18n';
@@ -35,6 +35,9 @@ export function Conversation({
 }: ConversationProps) {
   const t = useT();
   const [suggestion, setSuggestion] = useState<ComposerSuggestion | null>(null);
+  // Filled by the composer AgentChat renders; research cards use it to send
+  // their follow-up request through the same path as typed text.
+  const composerApiRef = useRef<AgentChatComposerApi | null>(null);
   const { stopping, stopError, stop } = useRunStop(sessionId);
 
   const sessionQuery = useIpcQuery(
@@ -118,17 +121,36 @@ export function Conversation({
             onStop={stop}
             {...(persisted === undefined ? {} : { initialMessages: toAgentUiMessages(persisted) })}
             {...(initialPrompt === undefined ? {} : { initialPrompt })}
-            renderComposer={(api) => (
-              <Composer
-                draftKey={sessionId}
-                providers={providers}
-                status={api.approvalPending ? 'ready' : api.status}
-                disabled={api.approvalPending || api.noProvider}
-                hint={api.approvalPending ? t('agent.chat.status.approvalPending') : undefined}
-                onSend={(text) => api.send(text)}
-                onStop={api.stop}
-              />
-            )}
+            onComposerSuggestion={(text) => {
+              setSuggestion({ text, nonce: Date.now() });
+            }}
+            onAskAgent={(text) => {
+              const api = composerApiRef.current;
+              if (api === null) {
+                // No composer yet (first render): keep the request as a draft.
+                setSuggestion({ text, nonce: Date.now() });
+                return;
+              }
+              void api.send(text);
+            }}
+            renderComposer={(api) => {
+              composerApiRef.current = api;
+              return (
+                <Composer
+                  draftKey={sessionId}
+                  providers={providers}
+                  status={api.approvalPending ? 'ready' : api.status}
+                  disabled={api.approvalPending || api.noProvider}
+                  hint={api.approvalPending ? t('agent.chat.status.approvalPending') : undefined}
+                  onSend={(text) => api.send(text)}
+                  onStop={api.stop}
+                  suggestion={suggestion}
+                  onSuggestionConsumed={() => {
+                    setSuggestion(null);
+                  }}
+                />
+              );
+            }}
           />
         </Chat>
       )}

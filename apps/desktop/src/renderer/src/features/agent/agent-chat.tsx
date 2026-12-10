@@ -13,10 +13,12 @@ import type { FormEvent, ReactNode } from 'react';
 import { useT, type TranslateFunction } from '../../i18n/hooks';
 import { IpcChatTransport } from '../../lib/chat-transport';
 import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
+import { ResearchToolPart } from '../research/messages/tool-row';
 import { loadChatPreferences, saveChatPreferences } from './chat-preferences';
 import { MessageParts } from './message-parts';
 import { ModelSelector } from './model-selector';
 import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-approval';
+import type { AgentToolPart } from './transcript-items';
 import type { AgentUIMessage } from './types';
 import { useStickToBottom } from './use-stick-to-bottom';
 
@@ -60,11 +62,13 @@ function AgentMessage({
   onApprovalResponse,
   stopped,
   streaming,
+  renderToolPart,
 }: {
   message: AgentUIMessage;
   onApprovalResponse: ToolApprovalHandler;
   stopped: boolean;
   streaming: boolean;
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
 }) {
   const t = useT();
 
@@ -77,6 +81,7 @@ function AgentMessage({
         message={message}
         onApprovalResponse={onApprovalResponse}
         streaming={streaming}
+        {...(renderToolPart === undefined ? {} : { renderToolPart })}
       />
       {stopped ? (
         <p role="status" className="text-xs text-muted-foreground">
@@ -147,6 +152,15 @@ export interface AgentChatProps {
    * stream is always aborted; this closes the persisted run as well.
    */
   onStop?: (() => void) | undefined;
+  /**
+   * Overrides research tool rendering. Routes normally omit it and let the
+   * built-in research cards below render.
+   */
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
+  /** Writes a suggested prompt into the route's composer. */
+  onComposerSuggestion?: ((text: string) => void) | undefined;
+  /** Sends a card's follow-up request; defaults to this chat's own send. */
+  onAskAgent?: ((text: string) => void) | undefined;
 }
 
 /**
@@ -163,6 +177,9 @@ export function AgentChat({
   resume = true,
   renderComposer,
   onStop,
+  renderToolPart,
+  onComposerSuggestion,
+  onAskAgent,
 }: AgentChatProps) {
   const t = useT();
   const [input, setInput] = useState('');
@@ -387,6 +404,23 @@ export function AgentChat({
     }
   };
 
+  // Research cards ask for follow-up work; by default the request goes out
+  // through the same send path as the composer, so no IPC is hand-rolled.
+  const askAgent =
+    onAskAgent ??
+    ((text: string) => {
+      void send(text);
+    });
+  const toolPartView =
+    renderToolPart ??
+    ((part: AgentToolPart) => (
+      <ResearchToolPart
+        part={part}
+        onComposerSuggestion={onComposerSuggestion}
+        onAskAgent={askAgent}
+      />
+    ));
+
   const stop = (): void => {
     if (!busy || approvalPending) {
       return;
@@ -430,6 +464,7 @@ export function AgentChat({
               onApprovalResponse={handleApprovalResponse}
               stopped={stoppedMessageId === message.id}
               streaming={message.id === streamingMessageId}
+              renderToolPart={toolPartView}
             />
           ))
         )}
