@@ -355,7 +355,7 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
     const prompt = JSON.stringify(model.doStreamCalls[0]?.prompt ?? '');
     expect(prompt).toContain('find niches');
     expect(prompt).toContain('search_marketplace_products');
-    expect(prompt).toContain('generate_research_report');
+    expect(prompt).toContain('finalize_research');
   });
 
   it('fences the plan and escapes a hostile goal in the execution prompt', async () => {

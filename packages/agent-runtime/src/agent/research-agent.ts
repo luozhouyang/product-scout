@@ -1,9 +1,9 @@
-import { ToolLoopAgent, hasToolCall, isStepCount } from 'ai';
+import { ToolLoopAgent, isStepCount } from 'ai';
 import type { LanguageModel, ToolLoopAgentSettings, ToolSet } from 'ai';
 
 import type { ReasoningEffort } from '@product-scout/contracts';
 
-import { FINAL_TOOL, tokenBudgetStop } from './stop-conditions.ts';
+import { researchFinalized, tokenBudgetStop } from './stop-conditions.ts';
 
 /**
  * Tool approval configuration accepted by the underlying AI SDK agent.
@@ -33,8 +33,8 @@ export interface ResearchAgentOptions {
 /**
  * Builds the native AI SDK tool-loop agent used for research runs.
  *
- * The loop is bounded three ways: the step count (default 12), the explicit
- * final-report tool call, and the optional token budget.
+ * The loop is bounded three ways: the step count (default 12), a successful
+ * publish (or an explicit inconclusive publish), and the optional token budget.
  */
 export function createResearchAgent(options: ResearchAgentOptions): ToolLoopAgent<never, ToolSet> {
   return new ToolLoopAgent({
@@ -43,7 +43,7 @@ export function createResearchAgent(options: ResearchAgentOptions): ToolLoopAgen
     tools: options.tools,
     stopWhen: [
       isStepCount(Math.max(1, options.maxSteps ?? 12)),
-      hasToolCall(FINAL_TOOL),
+      researchFinalized,
       tokenBudgetStop(options.maxTokens),
     ],
     toolCallConcurrency: 1,

@@ -14,7 +14,7 @@ export {
   type ResearchAgentOptions,
   type ResearchAgentToolApproval,
 } from './agent/research-agent.ts';
-export { FINAL_TOOL, tokenBudgetStop } from './agent/stop-conditions.ts';
+export { FINAL_TOOL, researchFinalized, tokenBudgetStop } from './agent/stop-conditions.ts';
 export { createAgentTools, guardToolSet } from './agent/tools.ts';
 export {
   AgentExecutor,

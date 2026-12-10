@@ -116,7 +116,7 @@ describe('createResearchAgent', () => {
     expect(result.steps).toHaveLength(1);
   });
 
-  it('stops as soon as the final report tool is called', async () => {
+  it('stops after a successful publish', async () => {
     let finalCalls = 0;
     const model = new MockLanguageModelV4({
       doGenerate: [
@@ -135,7 +135,7 @@ describe('createResearchAgent', () => {
           inputSchema: z.unknown(),
           execute: async () => {
             finalCalls += 1;
-            return { ok: true };
+            return { status: 'published' };
           },
         },
         search_marketplace_products: searchTool,
