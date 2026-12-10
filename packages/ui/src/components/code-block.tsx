@@ -109,7 +109,7 @@ function CodeBlockCopyButton({
         onClick={(event) => {
           onClick?.(event);
           navigator.clipboard
-            .writeText(value)
+            ?.writeText(value)
             .then(() => setCopied(true))
             .catch(() => {});
         }}

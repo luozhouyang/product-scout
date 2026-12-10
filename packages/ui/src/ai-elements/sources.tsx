@@ -24,9 +24,7 @@ function sourceLabel(source: Source) {
 }
 
 function Sources({ sources, className }: SourcesProps) {
-  const unique = sources.filter(
-    (source, index, all) => all.findIndex((other) => other.url === source.url) === index,
-  );
+  const unique = Array.from(new Map(sources.map((source) => [source.url, source])).values());
 
   if (unique.length === 0) return null;
 

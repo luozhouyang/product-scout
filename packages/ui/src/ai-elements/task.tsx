@@ -68,21 +68,18 @@ function Task({ title, steps, status, defaultOpen, className }: TaskProps) {
   const taskStatus = aggregateStatus(steps, status);
   const [open, setOpen] = React.useState<boolean | undefined>(defaultOpen);
 
-  const lines = (
-    <Trace>
-      {steps.map((step, index) => {
-        const status = stepTraceStatus(step.status);
-        return (
-          <TraceLine key={index} {...(status === undefined ? {} : { status })}>
-            <TraceIcon>
-              <StepIcon status={step.status} />
-            </TraceIcon>
-            <TraceTitle>{step.title}</TraceTitle>
-          </TraceLine>
-        );
-      })}
-    </Trace>
-  );
+  const lines = steps.map((step, index) => {
+    const lineStatus = stepTraceStatus(step.status);
+    return (
+      <TraceLine key={index} {...(lineStatus === undefined ? {} : { status: lineStatus })}>
+        <TraceIcon>
+          <StepIcon status={step.status} />
+        </TraceIcon>
+        <TraceTitle>{step.title}</TraceTitle>
+      </TraceLine>
+    );
+  });
+  const triggerStatus = stepTraceStatus(taskStatus);
 
   if (title === undefined) {
     return <Trace className={cn('gap-1', className)}>{lines}</Trace>;
@@ -95,19 +92,16 @@ function Task({ title, steps, status, defaultOpen, className }: TaskProps) {
         onOpenChange={(next) => setOpen(next)}
       >
         <TraceCollapsibleTrigger>
-          <TraceLine
-            {...(() => {
-              const status = stepTraceStatus(taskStatus);
-              return status === undefined ? {} : { status };
-            })()}
-          >
+          <TraceLine {...(triggerStatus === undefined ? {} : { status: triggerStatus })}>
             <TraceIcon>
               <StepIcon status={taskStatus} />
             </TraceIcon>
             <TraceTitle>{title}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent keepMounted>{lines}</TraceCollapsibleContent>
+        <TraceCollapsibleContent className="flex flex-col gap-0.5" keepMounted>
+          {lines}
+        </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
   );
