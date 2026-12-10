@@ -57,6 +57,8 @@ publish:
   provider: github
   owner: luozhouyang
   repo: product-scout
-  # Drafts are invisible to `releases.atom`, so a half-built release cannot be
-  # picked up by the updater before every platform asset is uploaded.
-  releaseType: draft
+  # No `releaseType`: the release workflow packages with `--publish never` and
+  # creates the GitHub release with `gh release create` after every platform has
+  # uploaded, so electron-builder's publish mode never runs. Setting `draft`
+  # here would only mislead readers and would make a future `--publish always`
+  # silently publish nothing.
