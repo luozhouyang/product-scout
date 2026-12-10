@@ -1,3 +1,4 @@
+import type { ResearchArtifact, ResearchArtifactKind } from '@product-scout/contracts';
 import type { ListingRecord } from '@product-scout/core';
 import { z } from 'zod';
 
@@ -114,6 +115,30 @@ export function collectEvidenceIds(value: unknown, depth = 0): string[] {
       key === 'evidenceIds' ? [] : collectEvidenceIds(entry, depth + 1),
     ),
   ]);
+}
+
+/**
+ * Persists a tool's analysis output as a research artifact when the caller
+ * supplies a research id. Without one the tool stays a pure read.
+ */
+export async function recordArtifact(
+  services: McpServices,
+  researchId: string | undefined,
+  kind: ResearchArtifactKind,
+  scope: Record<string, unknown>,
+  output: unknown,
+): Promise<ResearchArtifact | undefined> {
+  if (researchId === undefined) {
+    return undefined;
+  }
+  return services.runs.recordArtifact({
+    researchId,
+    kind,
+    scope,
+    output,
+    evidenceIds: collectEvidenceIds(output),
+    unknowns: [],
+  });
 }
 
 /** Case-insensitive substring match used by local supplier/listing filters. */

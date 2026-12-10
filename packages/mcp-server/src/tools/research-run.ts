@@ -159,8 +159,8 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
     defineTool({
       name: 'note_finding',
       description:
-        'Append a hypothesis, finding, constraint or decision to the research blackboard. This mutates application state and must be explicitly confirmed.',
-      mutates: true,
+        'Append a hypothesis, finding, constraint or decision to the research blackboard. This is an automatic run-class tool: it records notes only and never changes external state.',
+      mutates: false,
       input: z.object({
         researchId: idSchema,
         kind: z.enum(['hypothesis', 'finding', 'constraint', 'decision']),

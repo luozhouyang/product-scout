@@ -28,7 +28,7 @@ describe('research run tools', () => {
     expect(result.coverage.listings).toBe(1);
   });
 
-  it('appends a note without requiring destructive approval', async () => {
+  it('appends a note without requiring confirmation', async () => {
     const services = createFakeServices();
     const registry = createToolRegistry(services);
     await registry.call(
@@ -38,7 +38,7 @@ describe('research run tools', () => {
         kind: 'hypothesis',
         content: 'price gap above $30',
       },
-      { confirmed: true },
+      {},
     );
     expect(services.runs.notes).toHaveLength(1);
   });

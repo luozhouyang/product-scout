@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';
 import { defineTool, type McpToolDefinition } from '../tool-registry.ts';
-import { notFound, resultSchema, uniqueStrings } from './helpers.ts';
+import { notFound, recordArtifact, resultSchema, uniqueStrings } from './helpers.ts';
 
 const costProfileInputSchema = z.object({
   productId: z.string().min(1).optional(),
@@ -29,6 +29,7 @@ const economicsObjectSchema = z.object({
   platform: z.string().min(1).optional(),
   market: z.string().min(1).optional(),
   at: z.string().min(1).optional(),
+  researchId: z.string().min(1).optional(),
 });
 
 const economicsInputSchema = economicsObjectSchema.refine(
@@ -152,7 +153,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         feeRule: feeRuleSummarySchema,
         requiresConfiguration: z.boolean(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const feeRule = resolveFeeRule(services, input);
         if ('error' in feeRule) {
           return notFound(`fee rule could not be resolved: ${feeRule.error}`);
@@ -160,7 +161,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         const calculation = services.profitEngine.calculateProfit(
           toCalculationInput(input, feeRule),
         );
-        return {
+        const output = {
           status: 'ok' as const,
           warnings: uniqueStrings(calculation.warnings.map((warning) => warning.message)),
           evidenceIds: [],
@@ -176,6 +177,19 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
           feeRule: toFeeRuleSummary(feeRule),
           requiresConfiguration: calculation.requiresConfiguration,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'profit',
+          {
+            sellingPrice: input.sellingPrice,
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+            ...(input.market === undefined ? {} : { market: input.market }),
+            ...(input.costs.productId === undefined ? {} : { productId: input.costs.productId }),
+          },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -188,23 +202,36 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         platform: z.string().min(1),
         market: z.string().min(1),
         at: z.string().min(1).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         feeRule: feeRuleSummarySchema,
       }),
-      handler: (input) => {
+      handler: async (input) => {
         try {
           const rule = services.profitEngine.resolveFeeRule(
             input.platform,
             input.market,
             input.at ?? nowIso(services),
           );
-          return {
+          const output = {
             status: 'ok' as const,
             warnings: [],
             evidenceIds: [],
             feeRule: toFeeRuleSummary(rule),
           };
+          await recordArtifact(
+            services,
+            input.researchId,
+            'profit',
+            {
+              platform: input.platform,
+              market: input.market,
+              ...(input.at === undefined ? {} : { at: input.at }),
+            },
+            output,
+          );
+          return output;
         } catch (error) {
           return notFound(
             `fee rule could not be resolved: ${error instanceof Error ? error.message : 'unknown error'}`,
@@ -238,7 +265,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         simulation: analysisSchema,
         requiresConfiguration: z.boolean(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const feeRule = resolveFeeRule(services, input);
         if ('error' in feeRule) {
           return notFound(`fee rule could not be resolved: ${feeRule.error}`);
@@ -257,7 +284,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
             ...(input.at === undefined ? {} : { at: input.at }),
             ...(input.temuProfile === undefined ? {} : { temuProfile: input.temuProfile }),
           });
-          return {
+          const output = {
             status: 'ok' as const,
             warnings: uniqueStrings(
               simulation.scenarios.flatMap((scenario) =>
@@ -268,6 +295,19 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
             simulation: simulation as unknown as Record<string, unknown>,
             requiresConfiguration: simulation.requiresConfiguration,
           };
+          await recordArtifact(
+            services,
+            input.researchId,
+            'profit',
+            {
+              ...(input.platform === undefined ? {} : { platform: input.platform }),
+              ...(input.market === undefined ? {} : { market: input.market }),
+              ...(input.markets === undefined ? {} : { markets: input.markets }),
+              ...(input.platforms === undefined ? {} : { platforms: input.platforms }),
+            },
+            output,
+          );
+          return output;
         } catch (error) {
           return notFound(
             `pricing simulation failed: ${error instanceof Error ? error.message : 'unknown error'}`,
@@ -285,11 +325,13 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         platform: z.string().min(1),
         markets: z.array(z.string().min(1)).min(1).max(20),
         at: z.string().min(1).optional(),
+        researchId: z.string().min(1).optional(),
         base: economicsObjectSchema.omit({
           feeRule: true,
           platform: true,
           market: true,
           at: true,
+          researchId: true,
         }),
       }),
       output: resultSchema({
@@ -306,7 +348,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
           }),
         ),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const warnings: string[] = [];
         const comparisons: Array<{
           market: string;
@@ -347,12 +389,24 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
           });
         }
         comparisons.sort((left, right) => right.netProfit - left.netProfit);
-        return {
+        const output = {
           status: comparisons.length > 0 ? ('ok' as const) : ('not_found' as const),
           warnings: uniqueStrings(warnings),
           evidenceIds: [],
           comparisons,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'profit',
+          {
+            platform: input.platform,
+            markets: input.markets,
+            ...(input.at === undefined ? {} : { at: input.at }),
+          },
+          output,
+        );
+        return output;
       },
     }),
   ];

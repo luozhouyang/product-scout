@@ -14,15 +14,20 @@ import type {
   SellerObservation,
 } from '@product-scout/contracts';
 import type {
+  AddOpportunityEvidenceInput,
+  AppendOpportunityScoreInput,
   ListingRecord,
   OpportunityScoreRecord,
+  OpportunityWriterPort,
   RecordResearchEventInput,
   ResearchRunServicePort,
   SellerRecord,
+  UpsertOpportunityInput,
 } from '@product-scout/core';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,
+  createOpportunityWriter,
   calculateBreakEvenPrice,
   calculateProfit,
   discoverProductOpportunities,
@@ -35,7 +40,7 @@ import {
 } from '@product-scout/core';
 import { AppError } from '@product-scout/shared';
 
-import type { McpServices } from './services.ts';
+import type { McpServices, OpportunityRepositoryPort } from './services.ts';
 
 export const NOW = '2026-12-08T00:00:00.000Z';
 
@@ -201,7 +206,64 @@ export interface FakeResearchRuns extends ResearchRunServicePort {
  * Deterministic research-run blackboard: one listing, two observation points
  * and no gaps, so tools can be exercised without a database.
  */
-export function createFakeRuns(): FakeResearchRuns {
+export type FakeOpportunityRepository = OpportunityRepositoryPort & {
+  /** Every upsert input the discovery tools persisted. */
+  written: UpsertOpportunityInput[];
+  scores: AppendOpportunityScoreInput[];
+  evidenceLinks: AddOpportunityEvidenceInput[];
+};
+
+/** In-memory opportunity repository whose writes stay inspectable. */
+export function createFakeOpportunities(): FakeOpportunityRepository {
+  const written: UpsertOpportunityInput[] = [];
+  const scores: AppendOpportunityScoreInput[] = [];
+  const evidenceLinks: AddOpportunityEvidenceInput[] = [];
+
+  return {
+    written,
+    scores,
+    evidenceLinks,
+    findById: (id) => {
+      const match = written.find((opportunity) => opportunity.id === id);
+      if (match === undefined) {
+        return id === testOpportunity.id ? testOpportunity : undefined;
+      }
+      return { ...testOpportunity, ...match, createdAt: match.createdAt ?? NOW };
+    },
+    listByStatus: () => [testOpportunity],
+    listByNiche: () => [testOpportunity],
+    listScores: () => [testScore],
+    listEvidence: () => [
+      { opportunityId: 'op-1', evidenceId: 'ev-score', dimension: 'demand', weight: 1 },
+    ],
+    upsert: (input) => {
+      const existing = written.findIndex((opportunity) => opportunity.id === input.id);
+      if (existing === -1) {
+        written.push(input);
+      } else {
+        written[existing] = input;
+      }
+      return { ...testOpportunity, ...input, createdAt: input.createdAt ?? NOW };
+    },
+    saveScore: (input) => {
+      scores.push(input);
+      return {
+        id: input.id,
+        opportunityId: input.opportunityId,
+        dimension: input.dimension,
+        score: input.score,
+        weight: input.weight ?? 1,
+        evidenceIds: [...(input.evidenceIds ?? [])],
+        createdAt: input.createdAt ?? NOW,
+      };
+    },
+    addEvidence: (input) => {
+      evidenceLinks.push(input);
+    },
+  };
+}
+
+export function createFakeRuns(opportunityWriter?: OpportunityWriterPort): FakeResearchRuns {
   const notes: ResearchRunNote[] = [];
   const artifacts: ResearchArtifact[] = [];
   const opportunities: unknown[] = [];
@@ -289,8 +351,15 @@ export function createFakeRuns(): FakeResearchRuns {
       published.push(result);
       return result;
     },
-    persistOpportunities: (_researchId, items) => {
+    persistOpportunities: (researchId, items, evidenceIds) => {
       opportunities.push(...items);
+      opportunityWriter?.persistOpportunities({
+        researchId,
+        markets: testRun.markets,
+        platforms: testRun.platforms,
+        opportunities: items,
+        evidenceIds,
+      });
     },
     linkTask: (_researchId, taskId) => {
       taskIds.push(taskId);
@@ -307,6 +376,7 @@ export function createFakeRuns(): FakeResearchRuns {
 /** `McpServices` with the fake run service, whose arrays tests can inspect. */
 export interface FakeMcpServices extends McpServices {
   runs: FakeResearchRuns;
+  opportunities: FakeOpportunityRepository;
 }
 
 /**
@@ -316,6 +386,7 @@ export interface FakeMcpServices extends McpServices {
  * and profit engines are the real deterministic implementations.
  */
 export function createFakeServices(overrides: Partial<FakeMcpServices> = {}): FakeMcpServices {
+  const opportunities = createFakeOpportunities();
   const base: FakeMcpServices = {
     listings: {
       findById: (id) => (id === testListing.id ? testListing : undefined),
@@ -327,15 +398,7 @@ export function createFakeServices(overrides: Partial<FakeMcpServices> = {}): Fa
       latestForListing: (listingId) =>
         listingId === testObservation.listingId ? testObservation : undefined,
     },
-    opportunities: {
-      findById: (id) => (id === testOpportunity.id ? testOpportunity : undefined),
-      listByStatus: () => [testOpportunity],
-      listByNiche: () => [testOpportunity],
-      listScores: () => [testScore],
-      listEvidence: () => [
-        { opportunityId: 'op-1', evidenceId: 'ev-score', dimension: 'demand', weight: 1 },
-      ],
-    },
+    opportunities,
     profits: {
       findSupplier: () => undefined,
       listSuppliers: () => [],
@@ -354,7 +417,7 @@ export function createFakeServices(overrides: Partial<FakeMcpServices> = {}): Fa
       steps: () => [testStep],
       list: () => [testTask],
     },
-    runs: createFakeRuns(),
+    runs: createFakeRuns(createOpportunityWriter(opportunities)),
     reports: {
       findReport: (id) => (id === testReport.id ? testReport : undefined),
       listReports: () => [testReport],

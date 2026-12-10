@@ -1,4 +1,5 @@
-import type { ListingRecord } from '@product-scout/core';
+import type { ListingRecord, PersistOpportunityDraft } from '@product-scout/core';
+import { newId } from '@product-scout/shared';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';
@@ -8,6 +9,7 @@ import {
   collectEvidenceIds,
   listingEvidenceIds,
   notFound,
+  recordArtifact,
   resultSchema,
   unsupported,
   uniqueStrings,
@@ -103,12 +105,13 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         limit: z.number().int().positive().max(200).optional(),
         period: z.object({ start: z.string().min(1), end: z.string().min(1) }).optional(),
         currency: z.string().length(3).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         analysis: analysisSchema,
         listingCount: z.number(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listings = searchCorpus(services, input);
         if (listings.length === 0) {
           return notFound(`no persisted listings matched "${input.query}"`);
@@ -143,7 +146,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         if (metrics.estimatedSales === undefined) {
           warnings.push('sales estimates are not available');
         }
-        return {
+        const output = {
           status: 'ok' as const,
           warnings: uniqueStrings(warnings),
           evidenceIds: uniqueStrings([
@@ -153,6 +156,19 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
           analysis: metrics as unknown as Record<string, unknown>,
           listingCount: listings.length,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'market',
+          {
+            query: input.query,
+            market: input.market,
+            ...(input.nicheId === undefined ? {} : { nicheId: input.nicheId }),
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+          },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -165,13 +181,27 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         query: z.string().min(1),
         market: z.string().min(1),
         period: z.object({ start: z.string().min(1), end: z.string().min(1) }).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({}),
-      handler: () =>
-        unsupported([
+      handler: async (input) => {
+        const output = unsupported([
           'growth requires keyword observations at both period endpoints',
           'no keyword observation service is wired; no growth rate was derived',
-        ]),
+        ]);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'competition',
+          {
+            query: input.query,
+            market: input.market,
+            ...(input.period === undefined ? {} : { period: input.period }),
+          },
+          output,
+        );
+        return output;
+      },
     }),
 
     defineTool({
@@ -185,12 +215,13 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         platform: z.string().min(1).optional(),
         nicheId: z.string().min(1).optional(),
         limit: z.number().int().positive().max(200).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         analysis: analysisSchema,
         listingCount: z.number(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listings = searchCorpus(services, input);
         if (listings.length === 0) {
           return notFound(`no persisted listings matched "${input.query}"`);
@@ -204,7 +235,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
           ...(result.warnings ?? []).map((warning) => warning.message),
           'review rows are not available; review volume uses declared observation counts when present',
         ];
-        return {
+        const output = {
           status: 'ok' as const,
           warnings: uniqueStrings(warnings),
           evidenceIds: uniqueStrings([
@@ -215,6 +246,19 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
           analysis: result as unknown as Record<string, unknown>,
           listingCount: listings.length,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'competition',
+          {
+            query: input.query,
+            ...(input.market === undefined ? {} : { market: input.market }),
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+            ...(input.nicheId === undefined ? {} : { nicheId: input.nicheId }),
+          },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -227,11 +271,12 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         query: z.string().min(1),
         platform: z.string().min(1).optional(),
         limit: z.number().int().positive().max(200).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         concentration: sellerConcentrationSchema,
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listings = searchCorpus(services, input);
         if (listings.length === 0) {
           return notFound(`no persisted listings matched "${input.query}"`);
@@ -287,7 +332,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
             evidenceIds: uniqueStrings(seller.evidenceIds),
           };
         });
-        return {
+        const output = {
           status: 'ok' as const,
           warnings: uniqueStrings(warnings),
           evidenceIds: uniqueStrings(sellers.flatMap((seller) => seller.evidenceIds)),
@@ -300,6 +345,17 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
             topShare,
           },
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'competition',
+          {
+            query: input.query,
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+          },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -313,12 +369,14 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         platform: z.string().min(1).optional(),
         nicheId: z.string().min(1).optional(),
         limit: z.number().int().positive().max(200).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         gaps: z.array(z.string()),
         priceDistribution: analysisSchema.optional(),
+        opportunityIds: z.array(z.string().min(1)).optional(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listings = searchCorpus(services, input);
         if (listings.length === 0) {
           return notFound(`no persisted listings matched "${input.query}"`);
@@ -328,20 +386,51 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
           listings: listings.map((listing) => toCompetitionListing(services, listing)),
           evidenceIds: listings.flatMap((listing) => listingEvidenceIds(services, listing.id)),
         });
-        return {
+        const evidenceIds = uniqueStrings([
+          ...result.evidenceIds,
+          ...collectEvidenceIds(result),
+          ...listings.flatMap((listing) => listingEvidenceIds(services, listing.id)),
+        ]);
+        const output = {
           status: 'ok' as const,
           warnings: [
             ...(result.warnings ?? []).map((warning) => warning.message),
             'gaps are deterministic observations from current listing data, not generated recommendations',
           ],
-          evidenceIds: uniqueStrings([
-            ...result.evidenceIds,
-            ...collectEvidenceIds(result),
-            ...listings.flatMap((listing) => listingEvidenceIds(services, listing.id)),
-          ]),
+          evidenceIds,
           gaps: result.differentiationOpportunities,
           priceDistribution: result.priceDistribution as unknown as Record<string, unknown>,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'competition',
+          {
+            query: input.query,
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+            ...(input.nicheId === undefined ? {} : { nicheId: input.nicheId }),
+          },
+          output,
+        );
+        if (input.researchId === undefined) {
+          return output;
+        }
+        const drafts: PersistOpportunityDraft[] = output.gaps
+          .filter((gap) => gap.trim().length > 0)
+          .map((gap) => ({
+            id: newId(),
+            name: gap,
+            description: `Product gap for "${input.query}": ${gap}`,
+            status: 'candidate',
+            evidence: evidenceIds.map((evidenceId) => ({
+              evidenceId,
+              dimension: 'market',
+            })),
+          }));
+        if (drafts.length > 0) {
+          services.runs.persistOpportunities(input.researchId, drafts, evidenceIds);
+        }
+        return { ...output, opportunityIds: drafts.map((draft) => draft.id) };
       },
     }),
   ];

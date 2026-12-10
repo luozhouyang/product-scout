@@ -12,12 +12,15 @@ import type {
   SupplierQuote,
 } from '@product-scout/contracts';
 import type {
+  AddOpportunityEvidenceInput,
+  AppendOpportunityScoreInput,
   CoreContainer,
   ListingRecord,
   OpportunityScoreRecord,
   ResearchRunServicePort,
   SellerRecord,
   SellerStats,
+  UpsertOpportunityInput,
 } from '@product-scout/core';
 
 /**
@@ -56,6 +59,9 @@ export interface OpportunityRepositoryPort {
   listEvidence(
     opportunityId: string,
   ): Array<{ opportunityId: string; evidenceId: string; dimension: string; weight: number }>;
+  upsert(input: UpsertOpportunityInput): Opportunity;
+  saveScore(input: AppendOpportunityScoreInput): OpportunityScoreRecord;
+  addEvidence(input: AddOpportunityEvidenceInput): void;
 }
 
 export interface ProfitRepositoryPort {

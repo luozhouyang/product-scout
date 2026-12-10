@@ -61,6 +61,7 @@ import {
 } from './services/collection-service.ts';
 import { syncPlatformCatalogue } from './services/platform-catalogue.ts';
 import { ResearchService } from './services/research-service.ts';
+import { createOpportunityWriter } from './services/opportunity-writer.ts';
 import { ResearchRunService, type ReportWriterPort } from './services/research-run-service.ts';
 
 /**
@@ -246,6 +247,7 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
       observations: repositories.observations,
       reviews: repositories.reviews,
       writer: reportWriter,
+      opportunities: createOpportunityWriter(repositories.opportunities),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.createId === undefined ? {} : { createId: options.createId }),
     });

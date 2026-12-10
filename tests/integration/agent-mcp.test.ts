@@ -86,7 +86,7 @@ describe('in-process MCP tool set', () => {
     expect(definitions.every((definition) => definition.output !== undefined)).toBe(true);
     expect(
       definitions.filter((definition) => definition.mutates).map((definition) => definition.name),
-    ).toEqual(['create_research_task', 'start_research', 'cancel_research', 'note_finding']);
+    ).toEqual(['create_research_task', 'start_research', 'cancel_research']);
   });
 
   it('rejects invalid input through the same Zod schemas the model sees', async () => {
