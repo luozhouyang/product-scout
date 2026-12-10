@@ -2,7 +2,7 @@ import { AppError } from '@product-scout/shared';
 import { describe, expect, it } from 'vitest';
 
 import { scopeRuns } from '../scoped-runs.ts';
-import { createFakeRuns, createFakeServices, testCreatedTask } from '../testing.ts';
+import { createFakeRuns, createFakeServices, testCreatedTask, testRun } from '../testing.ts';
 import { createToolRegistry } from './index.ts';
 
 describe('research run tools', () => {
@@ -180,6 +180,139 @@ describe('research run tools', () => {
     expect(createCalls).toBe(0);
     expect(result).toMatchObject({ status: 'ok', researchId: 'r1', taskId: 't1' });
     expect(runs.taskIds).toEqual(['t1']);
+  });
+
+  it('reuses the active task instead of dispatching a second collection', async () => {
+    const services = createFakeServices();
+    services.runs.taskIds.push('t-active');
+    const activeTask = { ...testCreatedTask, id: 't-active', status: 'running' as const };
+    services.research.get = (taskId) => (taskId === activeTask.id ? activeTask : undefined);
+    let createCalls = 0;
+    services.research.create = async () => {
+      createCalls += 1;
+      return { ...testCreatedTask, id: 't-second' };
+    };
+    const registry = createToolRegistry(services);
+
+    const result = (await registry.call(
+      'start_research',
+      { goal: 'wall art', platforms: ['etsy'], markets: ['US'] },
+      { confirmed: true },
+    )) as { status: string; researchId: string; taskId: string; warnings: string[] };
+
+    expect(result).toMatchObject({
+      status: 'ok',
+      researchId: 'r1',
+      taskId: 't-active',
+      warnings: [],
+    });
+    expect(createCalls).toBe(0);
+    expect(services.runs.taskIds).toEqual(['t-active']);
+  });
+
+  it('starts a new collection task when the newest linked task has ended', async () => {
+    const services = createFakeServices();
+    services.runs.taskIds.push('t-old');
+    services.research.get = (taskId) =>
+      taskId === 't-old' ? { ...testCreatedTask, id: 't-old', status: 'completed' } : undefined;
+    const started: string[] = [];
+    services.research.create = async () => ({ ...testCreatedTask, id: 't-new' });
+    services.research.start = async (taskId) => {
+      started.push(taskId);
+      return { ...testCreatedTask, id: taskId, status: 'running' };
+    };
+    const registry = createToolRegistry(services);
+
+    const result = (await registry.call(
+      'start_research',
+      { goal: 'wall art', platforms: ['etsy'], markets: ['US'] },
+      { confirmed: true },
+    )) as { status: string; researchId: string; taskId: string; warnings: string[] };
+
+    expect(result).toMatchObject({ status: 'ok', researchId: 'r1', taskId: 't-new' });
+    expect(result.warnings.join(' ')).toContain('t-old');
+    expect(result.warnings.join(' ')).toContain('started a new collection task');
+    expect(started).toEqual(['t-new']);
+    expect(services.runs.taskIds).toEqual(['t-old', 't-new']);
+  });
+
+  it('refuses to start a task on a finalized run', async () => {
+    const services = createFakeServices();
+    services.runs.create = (input) => ({
+      ...testRun,
+      objective: input.objective,
+      status: 'finalized' as const,
+    });
+    let createCalls = 0;
+    services.research.create = async () => {
+      createCalls += 1;
+      return testCreatedTask;
+    };
+    const registry = createToolRegistry(services);
+
+    const result = (await registry.call(
+      'start_research',
+      { goal: 'wall art', platforms: ['etsy'] },
+      { confirmed: true },
+    )) as { status: string; warnings: string[] };
+
+    expect(result.status).toBe('unsupported');
+    expect(result.warnings.join(' ')).toContain('finalized');
+    expect(result.warnings.join(' ')).toContain('new research session');
+    expect(createCalls).toBe(0);
+    expect(services.runs.taskIds).toEqual([]);
+  });
+
+  it('retargets the run objective before starting a new collection task', async () => {
+    const calls: string[] = [];
+    const runs = createFakeRuns();
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
+    const originalCreate = runs.create;
+    runs.create = (input) => {
+      calls.push('create-run');
+      return originalCreate(input);
+    };
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
+    const originalUpdateObjective = runs.updateObjective;
+    runs.updateObjective = (researchId, objective) => {
+      calls.push(`objective:${objective}`);
+      return originalUpdateObjective(researchId, objective);
+    };
+    const services = {
+      ...createFakeServices(),
+      runs: scopeRuns(runs, 'sess-1'),
+    };
+    services.research.create = async (input) => {
+      calls.push(`task:${input.goal}`);
+      return { ...testCreatedTask, id: 't2', input, platforms: input.platforms };
+    };
+    services.research.start = async (taskId) => {
+      calls.push(`start:${taskId}`);
+      return { ...testCreatedTask, id: taskId, status: 'running' };
+    };
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
+    const originalLinkTask = runs.linkTask;
+    runs.linkTask = (researchId, taskId) => {
+      calls.push(`link:${taskId}`);
+      return originalLinkTask(researchId, taskId);
+    };
+    const registry = createToolRegistry(services);
+
+    // The scoped run's objective is "find wall art opportunities".
+    const result = (await registry.call(
+      'start_research',
+      { goal: 'garden wall art', platforms: ['etsy'] },
+      { confirmed: true },
+    )) as { status: string; researchId: string; taskId: string };
+
+    expect(result).toMatchObject({ status: 'ok', researchId: 'r1', taskId: 't2' });
+    expect(calls).toEqual([
+      'objective:garden wall art',
+      'task:garden wall art',
+      'start:t2',
+      'link:t2',
+    ]);
+    expect(runs.taskIds).toEqual(['t2']);
   });
 
   it('inventories 33 tools', () => {

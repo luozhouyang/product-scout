@@ -5,6 +5,7 @@ import {
   ResearchRunNoteSchema,
   ResearchRunSchema,
   ResearchTaskSchema,
+  type ResearchTask,
 } from '@product-scout/contracts';
 import type { ResearchRunServicePort } from '@product-scout/core';
 import { AppError } from '@product-scout/shared';
@@ -64,6 +65,21 @@ const researchRunInput = z.object({
     .optional(),
 });
 
+/**
+ * Task states that still represent a collection in flight.
+ *
+ * Everything else (`completed`, `partial`, `failed`, `cancelled`) has ended:
+ * handing such a task back would report a stale id and drop the new goal.
+ */
+function isActiveTask(task: ResearchTask): boolean {
+  return (
+    task.status === 'pending' ||
+    task.status === 'running' ||
+    task.status === 'waiting_for_browser' ||
+    task.status === 'paused'
+  );
+}
+
 /** Publish refusals carry the blocking findings in the error context. */
 function refusalWarnings(error: AppError): string[] {
   const warnings = [`CONTRACT_REFUSED: ${error.message}`];
@@ -89,10 +105,11 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
     defineTool({
       name: 'start_research',
       description:
-        'Open a research run (markets, platforms, constraints), create and start its persisted research task, and link the two. This mutates application state and must be explicitly confirmed.',
+        'Open a research run (markets, platforms, constraints), create and start its persisted research task, and link the two. Calling it again on an open run reuses that run and its active task; a task that already ended is replaced with a fresh collection task, and a finalized run is refused. This mutates application state and must be explicitly confirmed.',
       mutates: true,
       input: researchRunInput,
-      output: resultSchema({ researchId: idSchema, taskId: idSchema }),
+      // An unsupported result carries no ids: a finalized run starts nothing.
+      output: z.union([resultSchema({ researchId: idSchema, taskId: idSchema }), baseResultSchema]),
       handler: async (input) => {
         const constraints: Record<string, unknown> = {};
         if (input.targetProfitMargin !== undefined) {
@@ -110,18 +127,38 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
           markets: input.markets ?? [],
           constraints,
         });
-        // A scoped service reuses the session's run; if a previous attempt
-        // already opened its task, return that task instead of dispatching a
-        // second collection under the same run.
-        const existingTaskId = services.runs.listTaskIds(run.id).at(-1);
-        if (existingTaskId !== undefined) {
+        // A scoped service reuses the session's run, but a finalized run is
+        // closed: another collection under it would rewrite a published
+        // report's blackboard. Only a new session may collect again.
+        if (run.status === 'finalized') {
+          return unsupported([
+            `research run "${run.id}" is finalized; start a new research session to collect again`,
+          ]);
+        }
+        // A retried call must not dispatch a second collection, but a task that
+        // already ended must not be handed back as if it were still working:
+        // that would report a stale task id and silently drop the new goal.
+        const previousTaskId = services.runs.listTaskIds(run.id).at(-1);
+        const previousTask =
+          previousTaskId === undefined ? undefined : services.research.get(previousTaskId);
+        // An unreadable task is reused rather than duplicated: the link is
+        // still the caller's only handle on the run's current collection.
+        if (
+          previousTaskId !== undefined &&
+          (previousTask === undefined || isActiveTask(previousTask))
+        ) {
           return {
             status: 'ok' as const,
             warnings: [],
             evidenceIds: [],
             researchId: run.id,
-            taskId: existingTaskId,
+            taskId: previousTaskId,
           };
+        }
+        // The previous collection ended, so retarget the run before the new
+        // task records the goal the caller is actually asking for.
+        if (run.objective !== input.goal) {
+          services.runs.updateObjective(run.id, input.goal);
         }
         const task = await services.research.create({
           goal: input.goal,
@@ -136,9 +173,18 @@ export function researchRunTools(services: McpServices): McpToolDefinition[] {
         });
         await services.research.start(task.id);
         const linked = services.runs.linkTask(run.id, task.id);
+        const warnings: string[] = [];
+        if (previousTask !== undefined) {
+          warnings.push(
+            `previous task "${previousTask.id}" is ${previousTask.status}; started a new collection task "${task.id}"`,
+          );
+        }
+        if (!linked) {
+          warnings.push(`research run "${run.id}" was not found; task is unlinked`);
+        }
         return {
           status: 'ok' as const,
-          warnings: linked ? [] : [`research run "${run.id}" was not found; task is unlinked`],
+          warnings,
           evidenceIds: [],
           researchId: run.id,
           taskId: task.id,
