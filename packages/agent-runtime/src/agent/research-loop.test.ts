@@ -68,4 +68,56 @@ describe('research loop stop condition', () => {
     await agent.generate({ prompt: 'research wall art' });
     expect(seen).toEqual(['analyze', 'finalize', 'finalize']);
   });
+
+  it('stops on a publish reported inside an MCP-style result envelope', async () => {
+    const seen: string[] = [];
+    const agent = createResearchAgent({
+      model: modelWith(['analyze', 'finalize-wrapped', 'finalize-extra']),
+      instructions: 'test',
+      tools: {
+        analyze_competition: tool({
+          description: 'analyze',
+          inputSchema: z.object({ query: z.string(), market: z.string() }),
+          execute: async () => {
+            seen.push('analyze');
+            return { status: 'ok' };
+          },
+        }),
+        finalize_research: tool({
+          description: 'publish',
+          inputSchema: z.object({}),
+          execute: async () => {
+            seen.push('finalize');
+            return {
+              content: [{ type: 'text', text: '{"status":"published","reportId":"rep1"}' }],
+            };
+          },
+        }),
+      },
+    });
+
+    await agent.generate({ prompt: 'research wall art' });
+    expect(seen).toEqual(['analyze', 'finalize']);
+  });
+
+  it('stops on a structuredContent publish status', async () => {
+    const seen: string[] = [];
+    const agent = createResearchAgent({
+      model: modelWith(['finalize-structured', 'finalize-extra']),
+      instructions: 'test',
+      tools: {
+        finalize_research: tool({
+          description: 'publish',
+          inputSchema: z.object({}),
+          execute: async () => {
+            seen.push('finalize');
+            return { content: [], structuredContent: { status: 'inconclusive' } };
+          },
+        }),
+      },
+    });
+
+    await agent.generate({ prompt: 'research wall art' });
+    expect(seen).toEqual(['finalize']);
+  });
 });
