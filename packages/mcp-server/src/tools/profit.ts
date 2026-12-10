@@ -180,6 +180,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'calculate_unit_economics',
           'profit',
           {
             sellingPrice: input.sellingPrice,
@@ -223,6 +224,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
           await recordArtifact(
             services,
             input.researchId,
+            'calculate_platform_fees',
             'profit',
             {
               platform: input.platform,
@@ -298,6 +300,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
           await recordArtifact(
             services,
             input.researchId,
+            'simulate_pricing',
             'profit',
             {
               ...(input.platform === undefined ? {} : { platform: input.platform }),
@@ -398,6 +401,7 @@ export function profitTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'compare_market_profitability',
           'profit',
           {
             platform: input.platform,

@@ -127,6 +127,7 @@ export function collectEvidenceIds(value: unknown, depth = 0): string[] {
 export async function recordArtifact(
   services: McpServices,
   researchId: string | undefined,
+  tool: string,
   kind: ResearchArtifactKind,
   scope: Record<string, unknown>,
   output: unknown,
@@ -141,11 +142,29 @@ export async function recordArtifact(
   return services.runs.recordArtifact({
     researchId,
     kind,
-    scope,
+    // The tool name scopes staleness: a newer read from one tool must not
+    // invalidate a different read tool's artifact of the same kind.
+    scope: { tool, ...scope },
     output,
     evidenceIds,
-    unknowns: [],
+    // Missing-data notes are first-class unknowns so the next agent turn
+    // sees what the tool could not read, not only coverage-derived gaps.
+    unknowns: outputWarnings(output),
   });
+}
+
+/** Warning strings a tool attached to its output, used as artifact unknowns. */
+export function outputWarnings(output: unknown): string[] {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) {
+    return [];
+  }
+  const warnings = (output as Record<string, unknown>)['warnings'];
+  if (!Array.isArray(warnings)) {
+    return [];
+  }
+  return uniqueStrings(
+    warnings.filter((warning): warning is string => typeof warning === 'string'),
+  );
 }
 
 /** Case-insensitive substring match used by local supplier/listing filters. */

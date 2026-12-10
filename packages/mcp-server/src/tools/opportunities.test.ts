@@ -26,5 +26,18 @@ describe('opportunity persistence', () => {
     expect(services.opportunities.evidenceLinks.every((link) => link.dimension === 'demand')).toBe(
       true,
     );
+    // Niche confidence is 0–1; persisted scores are 0–100.
+    expect(
+      services.opportunities.written.every(
+        (opportunity) =>
+          opportunity.score !== undefined &&
+          opportunity.score > 0 &&
+          opportunity.score <= 100 &&
+          Number.isInteger(opportunity.score),
+      ),
+    ).toBe(true);
+    expect(
+      services.opportunities.scores.every((score) => score.score > 0 && score.score <= 100),
+    ).toBe(true);
   });
 });

@@ -142,6 +142,54 @@ describe('ResearchRunService', () => {
     expect(artifacts.find((artifact) => artifact.id === 'a-old')?.status).toBe('stale');
   });
 
+  it('keeps artifacts from different read tools of the same kind fresh', () => {
+    const { service, artifacts } = createService();
+    service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'search_marketplace_products', query: 'wall art' },
+      output: { items: 1 },
+      evidenceIds: ['ev-1'],
+    });
+    service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'get_listing_detail', listingId: 'l1' },
+      output: { listing: 'l1' },
+      evidenceIds: ['ev-1'],
+    });
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.map((artifact) => artifact.status)).toEqual(['fresh', 'fresh']);
+  });
+
+  it('stales only the previous artifact from the same read tool', () => {
+    const { service, artifacts } = createService();
+    const first = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'search_marketplace_products', query: 'wall art' },
+      output: { items: 1 },
+      evidenceIds: ['ev-1'],
+    });
+    const other = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'get_listing_detail', listingId: 'l1' },
+      output: { listing: 'l1' },
+      evidenceIds: ['ev-1'],
+    });
+    const rerun = service.recordArtifact({
+      researchId: 'r1',
+      kind: 'market',
+      scope: { tool: 'search_marketplace_products', query: 'wall art' },
+      output: { items: 2 },
+      evidenceIds: ['ev-1'],
+    });
+    expect(artifacts.find((artifact) => artifact.id === first.id)?.status).toBe('stale');
+    expect(artifacts.find((artifact) => artifact.id === other.id)?.status).toBe('fresh');
+    expect(rerun.status).toBe('fresh');
+  });
+
   it('reuses the row on a replay with identical evidence', () => {
     const { service, repository, artifacts } = createService();
     const first = service.recordArtifact(competitionInput);

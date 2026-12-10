@@ -135,6 +135,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'search_marketplace_products',
           'market',
           {
             query: input.query,
@@ -177,6 +178,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'get_listing_detail',
           'market',
           { listingId: input.listingId },
           output,
@@ -227,6 +229,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           await recordArtifact(
             services,
             input.researchId,
+            'get_seller_detail',
             'market',
             {
               ...(input.sellerId === undefined ? {} : { sellerId: input.sellerId }),
@@ -274,7 +277,14 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           },
           observations: observations.map(toSellerObservation),
         };
-        await recordArtifact(services, input.researchId, 'market', { sellerId: seller.id }, output);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_seller_detail',
+          'market',
+          { sellerId: seller.id },
+          output,
+        );
         return output;
       },
     }),
@@ -294,6 +304,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'get_listing_reviews',
           'market',
           { listingId: input.listingId },
           output,
@@ -336,6 +347,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'get_listing_observations',
           'market',
           {
             listingId: input.listingId,

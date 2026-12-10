@@ -159,6 +159,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         await recordArtifact(
           services,
           input.researchId,
+          'estimate_market_demand',
           'market',
           {
             query: input.query,
@@ -192,6 +193,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         await recordArtifact(
           services,
           input.researchId,
+          'analyze_market_growth',
           'competition',
           {
             query: input.query,
@@ -249,6 +251,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         await recordArtifact(
           services,
           input.researchId,
+          'analyze_competition',
           'competition',
           {
             query: input.query,
@@ -348,6 +351,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         await recordArtifact(
           services,
           input.researchId,
+          'analyze_seller_concentration',
           'competition',
           {
             query: input.query,
@@ -404,6 +408,7 @@ export function marketIntelligenceTools(services: McpServices): McpToolDefinitio
         await recordArtifact(
           services,
           input.researchId,
+          'discover_product_gaps',
           'competition',
           {
             query: input.query,

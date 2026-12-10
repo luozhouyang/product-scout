@@ -253,11 +253,13 @@ export class ResearchRunService implements ResearchRunServicePort {
     const duplicate = existing.find(
       (artifact) => artifact.kind === input.kind && artifact.inputHash === inputHash,
     );
+    const incomingTool = scopeTool(input.scope);
     for (const artifact of existing) {
       if (
         artifact.kind === input.kind &&
         artifact.status === 'fresh' &&
-        artifact.inputHash !== inputHash
+        artifact.inputHash !== inputHash &&
+        sameScopeTool(scopeTool(artifact.scope), incomingTool)
       ) {
         this.runs.setArtifactStatus(artifact.id, 'stale');
       }
@@ -545,4 +547,24 @@ function summarizeOutput(output: unknown): string {
 
 function uniqueStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
+}
+
+/**
+ * Read tool recorded in an artifact scope. Older artifacts predate tool
+ * scoping, so an absent value must keep matching for back-compat.
+ */
+function scopeTool(scope: unknown): string | undefined {
+  if (scope === null || typeof scope !== 'object' || Array.isArray(scope)) {
+    return undefined;
+  }
+  const tool = (scope as Record<string, unknown>)['tool'];
+  return typeof tool === 'string' && tool.length > 0 ? tool : undefined;
+}
+
+/**
+ * Artifacts only stale each other when they come from the same read tool.
+ * Different tools of one kind (e.g. two `market` reads) are independent.
+ */
+function sameScopeTool(left: string | undefined, right: string | undefined): boolean {
+  return left === undefined || right === undefined || left === right;
 }

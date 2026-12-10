@@ -63,6 +63,16 @@ export interface PersistOpportunityDraft {
  */
 const DEMAND_DIMENSION: OpportunityDimension = 'demand';
 
+/** Opportunity scores are 0–100; inputs outside the range are clamped. */
+function clampScore(score: number): number {
+  return Math.min(100, Math.max(0, Math.round(score)));
+}
+
+/** Discovery analytics report confidence on 0–1; opportunity scores are 0–100. */
+function scoreFromConfidence(confidence: number): number {
+  return clampScore(confidence * 100);
+}
+
 function isDraft(value: unknown): value is PersistOpportunityDraft {
   if (value === null || typeof value !== 'object') {
     return false;
@@ -109,6 +119,15 @@ export function createOpportunityWriter(
           continue;
         }
         const draft = raw;
+        // A draft may carry a 0–100 score or only a 0–1 confidence. Missing
+        // both (e.g. deterministic product gaps) leaves the score unset
+        // rather than fabricating a zero.
+        const opportunityScore =
+          draft.score !== undefined
+            ? clampScore(draft.score)
+            : draft.confidence === undefined
+              ? undefined
+              : scoreFromConfidence(draft.confidence);
         repository.upsert({
           id: draft.id,
           ...(draft.nicheId === undefined ? {} : { nicheId: draft.nicheId }),
@@ -117,22 +136,24 @@ export function createOpportunityWriter(
           targetMarkets: [...(draft.targetMarkets ?? markets)],
           platforms: [...(draft.platforms ?? platforms)],
           status: draft.status ?? 'candidate',
-          ...(draft.score === undefined ? {} : { score: draft.score }),
+          ...(opportunityScore === undefined ? {} : { score: opportunityScore }),
           ...(draft.confidence === undefined ? {} : { confidence: draft.confidence }),
         });
 
         const explicitScores = Array.isArray(draft.scores) ? draft.scores.filter(isScoreDraft) : [];
         const scores: readonly PersistOpportunityScoreDraft[] =
-          explicitScores.length > 0 || draft.score === undefined
-            ? explicitScores
-            : [
-                {
-                  dimension: DEMAND_DIMENSION,
-                  score: draft.score,
-                  ...(draft.confidence === undefined ? {} : { confidence: draft.confidence }),
-                  evidenceIds,
-                },
-              ];
+          explicitScores.length > 0
+            ? explicitScores.map((score) => ({ ...score, score: clampScore(score.score) }))
+            : opportunityScore === undefined
+              ? []
+              : [
+                  {
+                    dimension: DEMAND_DIMENSION,
+                    score: opportunityScore,
+                    ...(draft.confidence === undefined ? {} : { confidence: draft.confidence }),
+                    evidenceIds,
+                  },
+                ];
         for (const score of scores) {
           repository.saveScore({
             id: newId(),

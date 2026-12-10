@@ -41,6 +41,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'search_trend_keywords',
           'trend',
           {
             query: input.query,
@@ -73,6 +74,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'get_keyword_trends',
           'trend',
           {
             keyword: input.keyword,
@@ -107,6 +109,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'analyze_seasonality',
           'trend',
           {
             keyword: input.keyword,
@@ -204,6 +207,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         await recordArtifact(
           services,
           input.researchId,
+          'discover_emerging_niches',
           'trend',
           {
             query: input.query,
@@ -214,26 +218,31 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         if (input.researchId === undefined) {
           return output;
         }
-        const drafts: PersistOpportunityDraft[] = niches.map((niche) => ({
-          id: newId(),
-          nicheId: niche.nicheId,
-          name: niche.nicheName,
-          description: niche.opportunityHypothesis,
-          status: 'candidate',
-          score: niche.confidence,
-          scores: [
-            {
+        const drafts: PersistOpportunityDraft[] = niches.map((niche) => {
+          // Niche confidence is 0–1; opportunity scores are 0–100.
+          const score = Math.min(100, Math.max(0, Math.round(niche.confidence * 100)));
+          return {
+            id: newId(),
+            nicheId: niche.nicheId,
+            name: niche.nicheName,
+            description: niche.opportunityHypothesis,
+            status: 'candidate',
+            score,
+            confidence: niche.confidence,
+            scores: [
+              {
+                dimension: 'demand',
+                score,
+                confidence: niche.confidence,
+                evidenceIds: niche.demandSignals.map((signal) => signal.evidenceId),
+              },
+            ],
+            evidence: niche.demandSignals.map((signal) => ({
+              evidenceId: signal.evidenceId,
               dimension: 'demand',
-              score: niche.confidence,
-              confidence: niche.confidence,
-              evidenceIds: niche.demandSignals.map((signal) => signal.evidenceId),
-            },
-          ],
-          evidence: niche.demandSignals.map((signal) => ({
-            evidenceId: signal.evidenceId,
-            dimension: 'demand',
-          })),
-        }));
+            })),
+          };
+        });
         if (drafts.length > 0) {
           services.runs.persistOpportunities(input.researchId, drafts, evidenceIds);
         }
