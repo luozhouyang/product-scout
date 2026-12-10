@@ -25,7 +25,7 @@ function coverage(overrides: Partial<ResearchCoverage> = {}): ResearchCoverage {
   return { listings: 2, priced: 1, sellers: 1, observationPoints: 2, reviews: 2, ...overrides };
 }
 
-function artifact(status: ResearchArtifact['status'], id = status): ResearchArtifact {
+function artifact(status: ResearchArtifact['status'], id: string = status): ResearchArtifact {
   return {
     id,
     researchId: 'r1',
