@@ -491,6 +491,12 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
       handler: (input) => research['research.list'](input),
     });
     handlers['research.get'] = fromMap('research.get', (input) => research['research.get'](input));
+    handlers['research.getSummary'] = fromMap('research.getSummary', (input) =>
+      research['research.getSummary'](input),
+    );
+    handlers['research.updateObjective'] = fromMap('research.updateObjective', (input) =>
+      research['research.updateObjective'](input),
+    );
     handlers['research.start'] = fromMap('research.start', (input) =>
       research['research.start'](input),
     );

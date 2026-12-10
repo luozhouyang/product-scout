@@ -28,6 +28,7 @@ import {
   ResearchTaskStepSchema,
   TaskStatusSchema,
 } from '../domain/research.ts';
+import { ResearchContextSchema, ResearchRunSchema } from '../domain/research-run.ts';
 import { ReportFormatSchema, ResearchReportSchema } from '../domain/report.ts';
 import { PricingStrategySchema, SupplierQuoteSchema, SupplierSchema } from '../domain/supplier.ts';
 import {
@@ -601,6 +602,15 @@ export const IpcMap = {
   'research.create': { input: ResearchTaskInputSchema, output: ResearchTaskSchema },
   'research.list': { input: ResearchListInputSchema, output: z.array(ResearchTaskSchema) },
   'research.get': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.getSummary': {
+    input: z.object({ sessionId: IdSchema }),
+    output: z
+      .object({
+        research: ResearchRunSchema,
+        context: ResearchContextSchema,
+      })
+      .optional(),
+  },
   'research.start': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
   'research.pause': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
   'research.resume': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
@@ -611,6 +621,10 @@ export const IpcMap = {
   },
   'research.plan': { input: ResearchPlanInputSchema, output: AgentPlanSchema },
   'research.update': { input: ResearchUpdateInputSchema, output: ResearchTaskSchema },
+  'research.updateObjective': {
+    input: z.object({ sessionId: IdSchema, objective: z.string().min(1) }),
+    output: ResearchRunSchema.optional(),
+  },
   'research.delete': {
     input: ResearchIdInputSchema,
     output: z.object({ deleted: z.boolean() }),

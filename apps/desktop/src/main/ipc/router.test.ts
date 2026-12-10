@@ -323,7 +323,7 @@ describe('createIpcRouter', () => {
       resume: vi.fn(),
       cancel: vi.fn(),
     } as unknown as ResearchService;
-    const router = trustedRouter({ research: createResearchIpcHandlers(research) });
+    const router = trustedRouter({ research: createResearchIpcHandlers({ research }) });
 
     await expect(router.invoke('research.list', FILE_EVENT, undefined)).resolves.toEqual([]);
     expect(list).toHaveBeenCalledWith({});
@@ -649,7 +649,7 @@ describe('createIpcRouter', () => {
     const deleteReport = vi.fn(() => true);
     const openPath = vi.fn(async () => '');
     const router = trustedRouter({
-      research: createResearchIpcHandlers(researchService),
+      research: createResearchIpcHandlers({ research: researchService }),
       platforms: {
         list: () => [platform],
         setEnabled: () => platform,
@@ -898,7 +898,7 @@ describe('registerIpcHandlers', () => {
     const ipcMain = fakeIpcMain();
     registerIpcHandlers(
       ipcMain,
-      { research: createResearchIpcHandlers(research) },
+      { research: createResearchIpcHandlers({ research }) },
       { rendererRoot: RENDERER_ROOT },
     );
 

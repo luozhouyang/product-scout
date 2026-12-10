@@ -1,4 +1,4 @@
-import type { ResearchService } from '@product-scout/core';
+import type { ResearchRunServicePort, ResearchService } from '@product-scout/core';
 import type { IpcInput, IpcOutput } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 
@@ -18,6 +18,8 @@ export const RESEARCH_IPC_CHANNELS = [
   'research.create',
   'research.list',
   'research.get',
+  'research.getSummary',
+  'research.updateObjective',
   'research.update',
   'research.delete',
   'research.start',
@@ -30,12 +32,21 @@ export type ResearchIpcHandlers = {
   [K in ResearchIpcChannel]: (input: IpcInput<K>) => Promise<IpcOutput<K>>;
 };
 
+/** The run-blackboard surface the summary/objective channels need. */
+export type ResearchRunReadPort = Pick<
+  ResearchRunServicePort,
+  'getBySession' | 'getContext' | 'updateObjective'
+>;
+
 export interface ResearchIpcDependencies {
+  research: ResearchService;
+  /** Research run blackboard; omitted deployments report the run channels as unimplemented. */
+  runs?: ResearchRunReadPort | undefined;
   /**
    * Real reports root used to safely remove generated report files. Omitted in
    * focused router tests that never touch report files.
    */
-  reportsDir?: string;
+  reportsDir?: string | undefined;
 }
 
 function requireTask(research: ResearchService, taskId: string) {
@@ -48,14 +59,37 @@ function requireTask(research: ResearchService, taskId: string) {
   return task;
 }
 
-export function createResearchIpcHandlers(
-  research: ResearchService,
-  dependencies: ResearchIpcDependencies = {},
-): ResearchIpcHandlers {
+function requireRuns(runs: ResearchRunReadPort | undefined): ResearchRunReadPort {
+  if (runs === undefined) {
+    throw new AppError('NOT_IMPLEMENTED', 'research run service is not configured');
+  }
+  return runs;
+}
+
+export function createResearchIpcHandlers({
+  research,
+  runs,
+  reportsDir,
+}: ResearchIpcDependencies): ResearchIpcHandlers {
   return {
     'research.create': async (input) => research.create(input),
     'research.list': async (input) => research.list(input),
     'research.get': async (input) => requireTask(research, input.id),
+    'research.getSummary': async (input) => {
+      const run = runs?.getBySession(input.sessionId);
+      if (run === undefined) {
+        return undefined;
+      }
+      return { research: run, context: requireRuns(runs).getContext(run.id) };
+    },
+    'research.updateObjective': async (input) => {
+      const service = requireRuns(runs);
+      const run = service.getBySession(input.sessionId);
+      if (run === undefined) {
+        return undefined;
+      }
+      return service.updateObjective(run.id, input.objective);
+    },
     'research.update': async (input) => {
       const updated = research.update(input.id, input.name);
       if (updated === undefined) {
@@ -66,7 +100,6 @@ export function createResearchIpcHandlers(
       return updated;
     },
     'research.delete': async (input) => {
-      const reportsDir = dependencies.reportsDir;
       // Remove report files before the service deletes the rows, so a failed
       // unlink keeps the task retryable instead of leaving an unreachable
       // file behind. Unsafe/absent paths are skipped by the helper.

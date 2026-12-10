@@ -57,6 +57,8 @@ import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
 import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
+import { ReportService, createReportWriter } from './services/report-service';
+import { withResearchRunEvents } from './services/research-run-events';
 import { UpdateService } from './updater/update-service';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
@@ -240,6 +242,11 @@ async function bootstrap(): Promise<void> {
     send: sendToRenderers,
   });
 
+  // Finalized research documents are persisted as Markdown under the reports
+  // root; the same adapter backs the reports screen, so the writer and the
+  // user-facing exports share one path convention.
+  const reportService = new ReportService({ reportsDir: appPaths.reports });
+
   let container: DesktopContainer;
   try {
     container = createDesktopContainer({
@@ -249,6 +256,7 @@ async function bootstrap(): Promise<void> {
       appVersion: app.getVersion(),
       onStatusChanged: forwardChannelStatus,
       onFocusRequested: () => focusExistingWindow?.(),
+      reportWriter: createReportWriter(reportService),
       ...(channelPortOverride === undefined ? {} : { channelPort: channelPortOverride }),
     });
   } catch (error) {
@@ -356,6 +364,9 @@ async function bootstrap(): Promise<void> {
   // server exposes. Building it from the core container keeps every tool on an
   // application service; the client is in-process, so no extra socket or child
   // process is needed in the normal application mode.
+  // One decorated run service: the MCP tools and the IPC handlers see the same
+  // blackboard and each mutation reaches the renderer as `research.run.updated`.
+  const researchRuns = withResearchRunEvents(container.core.researchRunService, container.events);
   const mcpServices: McpServices = {
     listings: container.core.repositories.listings,
     observations: container.core.repositories.observations,
@@ -363,6 +374,7 @@ async function bootstrap(): Promise<void> {
     profits: container.core.repositories.profits,
     evidence: container.core.repositories.evidence,
     research: container.core.researchService,
+    runs: researchRuns,
     reports: container.core.repositories.research,
     sellers: container.core.repositories.sellers,
     intelligence: container.core.intelligence,
@@ -548,7 +560,9 @@ async function bootstrap(): Promise<void> {
       },
       channel,
       update: updateController,
-      research: createResearchIpcHandlers(container.core.researchService, {
+      research: createResearchIpcHandlers({
+        research: container.core.researchService,
+        runs: researchRuns,
         reportsDir: appPaths.reports,
       }),
       evidence: createEvidenceIpcHandlers({

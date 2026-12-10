@@ -59,6 +59,8 @@ export interface ResearchRunServicePort {
   create(input: CreateResearchRunInput): ResearchRun;
   getBySession(sessionId: string): ResearchRun | undefined;
   getContext(researchId: string): ResearchContext;
+  /** Records the new objective as a note and overwrites the run's objective. */
+  updateObjective(researchId: string, objective: string): ResearchRun | undefined;
   note(
     researchId: string,
     kind: ResearchNoteKind,
@@ -198,6 +200,14 @@ export class ResearchRunService implements ResearchRunServicePort {
       notes,
       budget: budgetFor(this.runs.listEvents(researchId)),
     };
+  }
+
+  updateObjective(researchId: string, objective: string): ResearchRun | undefined {
+    if (this.runs.findById(researchId) === undefined) {
+      return undefined;
+    }
+    this.note(researchId, 'objective', objective);
+    return this.runs.updateObjective(researchId, objective);
   }
 
   note(

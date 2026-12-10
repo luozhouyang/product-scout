@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
+import type { ReportWriterPort } from '@product-scout/core';
 import {
   createCoreContainer,
   type CollectionTransport,
@@ -42,6 +43,8 @@ export interface DesktopContainerOptions {
   runMigrations?: boolean;
   logger?: Logger;
   now?: () => Date;
+  /** Persists finalized research documents (the desktop ReportService adapter). */
+  reportWriter?: ReportWriterPort;
   /** Fixed production port; tests pass 0 for an ephemeral port. */
   channelPort?: number;
   appVersion?: string;
@@ -402,6 +405,7 @@ export function createDesktopContainer(options: DesktopContainerOptions = {}): D
       ? {}
       : { migrationsFolder: options.migrationsFolder }),
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.reportWriter === undefined ? {} : { reportWriter: options.reportWriter }),
     transport,
     marketplaceGateway,
   });
