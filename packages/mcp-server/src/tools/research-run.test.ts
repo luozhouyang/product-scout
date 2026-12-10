@@ -89,6 +89,7 @@ describe('research run tools', () => {
   it('updates the run objective for an objective note', async () => {
     const services = createFakeServices();
     const objectiveCalls: Array<[string, string]> = [];
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
     const originalUpdateObjective = services.runs.updateObjective;
     services.runs.updateObjective = (researchId, objective) => {
       objectiveCalls.push([researchId, objective]);
@@ -135,6 +136,7 @@ describe('research run tools', () => {
   it('stamps the session id on a new run and reuses it afterwards', () => {
     const runs = createFakeRuns();
     let stored: ReturnType<typeof runs.create> | undefined;
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
     const originalCreate = runs.create;
     runs.create = (input) => {
       const run = originalCreate(input);
@@ -155,6 +157,7 @@ describe('research run tools', () => {
   it('reuses an existing scoped run and starts its missing task', async () => {
     const runs = createFakeRuns();
     let createCalls = 0;
+    // eslint-disable-next-line typescript/unbound-method -- fake service methods are plain arrows
     const originalCreate = runs.create;
     runs.create = (input) => {
       createCalls += 1;
