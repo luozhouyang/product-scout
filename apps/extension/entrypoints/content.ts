@@ -492,6 +492,7 @@ export default defineContentScript({
           text: typeof message['message'] === 'string' ? message['message'] : '',
           collectionActive: activeController !== null,
           snapshot: overlaySnapshot,
+          tone: message['tone'] === 'error' ? 'error' : 'success',
         });
         if (!plan.show) {
           console.debug(`[product-scout] quick toast skipped: ${plan.reason}`);

@@ -21,6 +21,18 @@ describe('planQuickToast', () => {
     });
   });
 
+  it('renders failure tones as an error overlay', () => {
+    const plan = planQuickToast({
+      text: '未找到该商品详情，请刷新后重试',
+      collectionActive: false,
+      snapshot: IDLE,
+      tone: 'error',
+    });
+
+    expect(plan.show && plan.patch.status).toBe('error');
+    expect(plan.show && plan.patch.errorCode).toBeUndefined();
+  });
+
   it('clears a stale error code in the toast patch', () => {
     const plan = planQuickToast({
       text: '已加入商品库',

@@ -1,5 +1,8 @@
 export type QuickToastStatus = 'idle' | 'collecting' | 'paused' | 'error' | 'completed';
 
+/** Success reads as a completed overlay; failures must read as errors. */
+export type QuickToastTone = 'success' | 'error';
+
 /** Overlay fields captured before a quick toast is shown. */
 export interface QuickToastSnapshot {
   status: QuickToastStatus;
@@ -11,7 +14,7 @@ export interface QuickToastSnapshot {
 }
 
 export interface QuickToastPatch {
-  status: 'completed';
+  status: 'completed' | 'error';
   message: string;
   errorCode: undefined;
 }
@@ -24,6 +27,8 @@ export interface QuickToastInput {
   text: string;
   collectionActive: boolean;
   snapshot: QuickToastSnapshot;
+  /** Defaults to success so older callers keep their behavior. */
+  tone?: QuickToastTone | undefined;
 }
 
 const MAX_TOAST_LENGTH = 200;
@@ -49,7 +54,11 @@ export function planQuickToast(input: QuickToastInput): QuickToastPlan {
 
   return {
     show: true,
-    patch: { status: 'completed', message: text, errorCode: undefined },
+    patch: {
+      status: input.tone === 'error' ? 'error' : 'completed',
+      message: text,
+      errorCode: undefined,
+    },
     restore: { ...snapshot },
   };
 }

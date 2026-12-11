@@ -153,7 +153,9 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
         </p>
         <div className="flex items-center gap-2 px-3">
           <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[state.status])} />
-          <span className="truncate text-xs font-medium">{t('overlay.productName')}</span>
+          <span className="min-w-0 flex-1 truncate text-xs font-medium" title={state.message}>
+            {state.message ?? t('overlay.productName')}
+          </span>
           <Badge variant={STATUS_BADGE[state.status]} className="shrink-0">
             {state.errorCode ?? statusLabel}
           </Badge>
@@ -240,10 +242,12 @@ function ContentOverlay({ state, actions }: ContentOverlayProps) {
 
         {state.status === 'error' ? (
           <div className="space-y-2 rounded-md bg-destructive/10 p-2">
-            <p className="text-xs text-destructive">
-              {t('overlay.errorCode')}
-              <code className="font-mono">{state.errorCode ?? 'EXTRACTION_FAILED'}</code>
-            </p>
+            {state.errorCode === undefined ? null : (
+              <p className="text-xs text-destructive">
+                {t('overlay.errorCode')}
+                <code className="font-mono">{state.errorCode}</code>
+              </p>
+            )}
             <Button
               size="sm"
               variant="outline"

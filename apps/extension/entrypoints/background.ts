@@ -193,7 +193,7 @@ class ExtensionRuntime {
         features: this.connection.features,
       }),
       extract: (input) => this.extractQuick(input),
-      toast: (tabId, message) => this.toast(tabId, message),
+      toast: (tabId, message, tone) => this.toast(tabId, message, tone),
     });
 
     const cached = await browser.storage.local.get('desktopFeatures');
@@ -796,34 +796,58 @@ class ExtensionRuntime {
     target: QuickTarget;
     targetKind: 'listing' | 'card';
   }): Promise<ExtractionOutcome> {
+    const failure = (message: string): ExtractionOutcome => ({
+      ok: false,
+      errorCode: 'EXTRACTION_FAILED',
+      message,
+      retryable: true,
+      pageUrl: input.target.url,
+      result: {
+        data: [],
+        records: [],
+        warnings: [],
+        sourceUrl: input.target.url,
+        extractedAt: new Date().toISOString(),
+        completeness: 0,
+      },
+    });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return (await browser.tabs.sendMessage(input.tabId, {
-        type: QUICK_EXTRACT_MESSAGE,
-        targetUrl: input.target.url,
-        targetKind: input.targetKind,
-      })) as ExtractionOutcome;
+      // A tab whose content script never answers (missing after an extension
+      // reload, or stuck on a slow document) must fail visibly instead of
+      // leaving the context-menu click pending forever.
+      return await Promise.race([
+        browser.tabs.sendMessage(input.tabId, {
+          type: QUICK_EXTRACT_MESSAGE,
+          targetUrl: input.target.url,
+          targetKind: input.targetKind,
+        }) as Promise<ExtractionOutcome>,
+        new Promise<ExtractionOutcome>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(failure('页面脚本未响应，请刷新页面后重试'));
+          }, 15_000);
+        }),
+      ]);
     } catch (error) {
-      return {
-        ok: false,
-        errorCode: 'EXTRACTION_FAILED',
-        message: error instanceof Error ? error.message : 'Quick add extraction failed',
-        retryable: true,
-        pageUrl: input.target.url,
-        result: {
-          data: [],
-          records: [],
-          warnings: [],
-          sourceUrl: input.target.url,
-          extractedAt: new Date().toISOString(),
-          completeness: 0,
-        },
-      };
+      const detail = error instanceof Error ? error.message : '';
+      return failure(
+        /Receiving end does not exist|Could not establish connection/i.test(detail)
+          ? '页面里没有采集脚本，请刷新页面后重试'
+          : '无法读取当前页面，请刷新后重试',
+      );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
-  private async toast(tabId: number, message: string): Promise<void> {
+  private async toast(
+    tabId: number,
+    message: string,
+    tone: 'success' | 'error' = 'success',
+  ): Promise<void> {
     try {
-      await browser.tabs.sendMessage(tabId, { type: QUICK_TOAST_MESSAGE, message });
+      await browser.tabs.sendMessage(tabId, { type: QUICK_TOAST_MESSAGE, message, tone });
     } catch {
       // The tab may have navigated or closed; the Quick Add row is already safe.
     }

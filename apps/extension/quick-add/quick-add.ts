@@ -11,6 +11,7 @@ import type { TaskRecord } from '../storage/db';
 import type { ResultStore } from '../storage/result-store';
 import type { TaskStore } from '../storage/task-store';
 import { buildQuickCollectPayload, selectCardRecord } from './payload';
+import type { QuickToastTone } from './toast';
 import { resolveQuickTarget, type CachedTarget, type QuickTarget } from './target';
 
 export interface QuickAddPorts {
@@ -23,7 +24,7 @@ export interface QuickAddPorts {
     target: QuickTarget;
     targetKind: 'listing' | 'card';
   }): Promise<ExtractionOutcome>;
-  toast(tabId: number, message: string): Promise<void>;
+  toast(tabId: number, message: string, tone?: QuickToastTone): Promise<void>;
   now?: () => string;
   createId?: () => string;
 }
@@ -61,12 +62,12 @@ export class QuickAddService {
   }): Promise<void> {
     const allowed = this.canRun();
     if (!allowed.ok) {
-      await this.ports.toast(input.tabId, allowed.message);
+      await this.ports.toast(input.tabId, allowed.message, 'error');
       return;
     }
 
     if ((await this.unsyncedCount()) >= MAX_UNSYNCED_QUICK_ADDS) {
-      await this.ports.toast(input.tabId, '待同步记录过多，请先连接桌面应用');
+      await this.ports.toast(input.tabId, '待同步记录过多，请先连接桌面应用', 'error');
       return;
     }
 
@@ -77,7 +78,7 @@ export class QuickAddService {
       now: Date.now(),
     });
     if (target === undefined) {
-      await this.ports.toast(input.tabId, '未识别到商品，请在商品卡片或详情页右键');
+      await this.ports.toast(input.tabId, '未识别到商品，请在商品卡片或详情页右键', 'error');
       return;
     }
 
@@ -94,7 +95,7 @@ export class QuickAddService {
         : 'card';
     const outcome = await this.ports.extract({ tabId: input.tabId, target, targetKind });
     if (!outcome.ok) {
-      await this.ports.toast(input.tabId, outcome.message);
+      await this.ports.toast(input.tabId, outcome.message, 'error');
       return;
     }
 
@@ -111,6 +112,7 @@ export class QuickAddService {
         targetKind === 'card'
           ? '未找到该商品卡片，请打开详情页再添加'
           : '未找到该商品详情，请刷新后重试',
+        'error',
       );
       return;
     }
@@ -131,7 +133,7 @@ export class QuickAddService {
         ...(typeof first.title === 'string' ? { title: first.title } : {}),
       });
     } catch {
-      await this.ports.toast(input.tabId, '采集数据不完整，请重试');
+      await this.ports.toast(input.tabId, '采集数据不完整，请重试', 'error');
       return;
     }
 
@@ -166,7 +168,7 @@ export class QuickAddService {
       warnings: payload.warnings,
     });
     this.ports.send(payload);
-    await this.ports.toast(input.tabId, '已保存，正在同步');
+    await this.ports.toast(input.tabId, '已保存，正在同步', 'success');
   }
 
   async handleAck(payload: QuickCollectAckPayload): Promise<void> {
@@ -188,6 +190,7 @@ export class QuickAddService {
         await this.ports.toast(
           task.sourceTabId,
           payload.status === 'accepted' ? '已加入 ProductScout' : '同步失败，请稍后重试',
+          payload.status === 'accepted' ? 'success' : 'error',
         );
       }
       return;
@@ -203,7 +206,7 @@ export class QuickAddService {
         ackMessage: payload.message ?? 'Quick add sync retries exhausted',
       });
       if (task.sourceTabId !== undefined) {
-        await this.ports.toast(task.sourceTabId, '同步失败，请稍后重试');
+        await this.ports.toast(task.sourceTabId, '同步失败，请稍后重试', 'error');
       }
       return;
     }
