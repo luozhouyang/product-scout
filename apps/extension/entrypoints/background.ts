@@ -30,6 +30,7 @@ import {
 } from '../quick-add/messages';
 import {
   createQuickAddMenu,
+  ensureQuickAddMenu,
   hasQuickAddFeature,
   QUICK_ADD_MENU_ID,
   updateQuickAddMenu,
@@ -916,6 +917,11 @@ function readTaskId(envelope: MessageEnvelope): string | undefined {
 
 export default defineBackground(() => {
   const runtime = new ExtensionRuntime();
+
+  // Chrome drops context menus when the extension is reloaded or toggled, and
+  // those transitions fire neither onInstalled nor onStartup. Re-assert the
+  // item on every worker boot so the menu is always available.
+  ensureQuickAddMenu();
 
   browser.runtime.onInstalled.addListener(createQuickAddMenu);
   browser.runtime.onStartup.addListener(createQuickAddMenu);
