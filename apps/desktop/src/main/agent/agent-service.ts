@@ -327,15 +327,10 @@ export class AgentService {
       });
     }
 
-    // Deliberately not awaited: the IPC handler must return the run id while
-    // the model stream is still open, so agent/model construction is deferred
-    // to a microtask and does not tax the `startChat` round trip. `runChat`
-    // owns its own failure handling; this catch is a last-resort guard so a
-    // bug cannot swallow the error.
     // Deferred one microtask so the IPC round trip returns before model/agent
     // construction starts. The promise is kept so `cancel` can wait for the
     // run's final status write instead of returning before the renderer's
-    // refetch would see it.
+    // refetch would see it; `runChat` owns its own failure handling.
     const completion = Promise.resolve()
       .then(() => this.runChat(runId, input, controller.signal))
       .catch((error: unknown) => {

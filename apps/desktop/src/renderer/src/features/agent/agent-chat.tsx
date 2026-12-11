@@ -424,13 +424,13 @@ export function AgentChat({
       />
     ));
 
-  // Warn the host when a run ends on its own as well as through Stop. Without
-  // this the persisted session status (and the header's Stop button) stays at
-  // its pre-run value until some unrelated refetch happens.
+  // The persisted session status only changes in the main process. Refresh the
+  // host's run state when a run starts and when it settles (naturally or via
+  // Stop); otherwise the header's status and Stop button lag behind.
   const wasBusyRef = useRef(false);
   useEffect(() => {
     const running = status === 'submitted' || status === 'streaming';
-    if (wasBusyRef.current && !running) {
+    if (running !== wasBusyRef.current) {
       onSettled?.();
     }
     wasBusyRef.current = running;
