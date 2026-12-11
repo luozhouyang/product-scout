@@ -767,8 +767,9 @@ describe('AgentChat', () => {
   it('aborts the request when Stop is clicked', async () => {
     const user = userEvent.setup();
     const { transport, signals } = openTransport();
+    const onSettled = vi.fn();
 
-    renderEn(<AgentChat sessionId="session-stop" transport={transport} />);
+    renderEn(<AgentChat sessionId="session-stop" transport={transport} onSettled={onSettled} />);
 
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Research wall art');
     await user.click(screen.getByRole('button', { name: 'Send' }));
@@ -784,6 +785,7 @@ describe('AgentChat', () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+      expect(onSettled).toHaveBeenCalled();
     });
   });
 

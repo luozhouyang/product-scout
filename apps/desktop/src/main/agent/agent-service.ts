@@ -250,6 +250,8 @@ export class AgentService {
 
   /** runId → abort controller for every in-flight run. */
   private readonly controllers = new Map<string, AbortController>();
+  /** runId → the run's settle promise, so cancel can wait for its status write. */
+  private readonly runCompletions = new Map<string, Promise<void>>();
   /** sessionId → the single run allowed to be active for that session. */
   private readonly activeRunBySession = new Map<string, string>();
   /**
@@ -330,27 +332,34 @@ export class AgentService {
     // to a microtask and does not tax the `startChat` round trip. `runChat`
     // owns its own failure handling; this catch is a last-resort guard so a
     // bug cannot swallow the error.
-    queueMicrotask(() => {
-      void this.runChat(runId, input, controller.signal)
-        .catch((error: unknown) => {
-          try {
-            this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
-            this.saveSessionStatus(
-              input.sessionId,
-              controller.signal.aborted ? 'cancelled' : 'failed',
-            );
-          } catch {
-            // A persistence failure here must not become an unhandled rejection.
-          }
-        })
-        .finally(() => {
-          this.releaseRun(runId, input.sessionId);
-          // The run and its last-resort error path have fully settled, so a
-          // tombstone from deleting it can no longer suppress a real write.
-          // Clearing it here keeps `deletedSessions` bounded by in-flight runs
-          // instead of growing for the whole process lifetime.
-          this.deletedSessions.delete(input.sessionId);
-        });
+    // Deferred one microtask so the IPC round trip returns before model/agent
+    // construction starts. The promise is kept so `cancel` can wait for the
+    // run's final status write instead of returning before the renderer's
+    // refetch would see it.
+    const completion = Promise.resolve()
+      .then(() => this.runChat(runId, input, controller.signal))
+      .catch((error: unknown) => {
+        try {
+          this.streams.push(runId, { type: 'error', errorText: this.redactRunError(error) });
+          this.saveSessionStatus(
+            input.sessionId,
+            controller.signal.aborted ? 'cancelled' : 'failed',
+          );
+        } catch {
+          // A persistence failure here must not become an unhandled rejection.
+        }
+      })
+      .finally(() => {
+        this.releaseRun(runId, input.sessionId);
+        // The run and its last-resort error path have fully settled, so a
+        // tombstone from deleting it can no longer suppress a real write.
+        // Clearing it here keeps `deletedSessions` bounded by in-flight runs
+        // instead of growing for the whole process lifetime.
+        this.deletedSessions.delete(input.sessionId);
+      });
+    this.runCompletions.set(runId, completion);
+    void completion.finally(() => {
+      this.runCompletions.delete(runId);
     });
 
     return { runId };
@@ -364,6 +373,10 @@ export class AgentService {
     const controller = this.controllers.get(input.runId);
     if (controller === undefined) return { cancelled: false };
     controller.abort();
+    // Wait for the run to unwind and persist its cancelled/completed status.
+    // Returning earlier makes the renderer refetch the pre-stop row and leaves
+    // the Stop button looking inert.
+    await this.runCompletions.get(input.runId);
     return { cancelled: true };
   }
 

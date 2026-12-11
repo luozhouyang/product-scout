@@ -192,6 +192,7 @@ export function ResearchPage() {
         initialPrompt={pending !== null && pending.id === activeId ? pending.prompt : undefined}
         isPending={pending !== null && pending.id === activeId}
         providers={providersQuery.data}
+        onSettled={refreshSessions}
         onStart={startResearch}
       />
     </div>

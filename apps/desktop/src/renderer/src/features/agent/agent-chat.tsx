@@ -152,6 +152,8 @@ export interface AgentChatProps {
    * stream is always aborted; this closes the persisted run as well.
    */
   onStop?: (() => void) | undefined;
+  /** Fires when a streamed run settles, so the host can refetch run state. */
+  onSettled?: (() => void) | undefined;
   /**
    * Overrides research tool rendering. Routes normally omit it and let the
    * built-in research cards below render.
@@ -177,6 +179,7 @@ export function AgentChat({
   resume = true,
   renderComposer,
   onStop,
+  onSettled,
   renderToolPart,
   onComposerSuggestion,
   onAskAgent,
@@ -421,12 +424,26 @@ export function AgentChat({
       />
     ));
 
-  const stop = (): void => {
-    if (!busy || approvalPending) {
-      return;
+  // Warn the host when a run ends on its own as well as through Stop. Without
+  // this the persisted session status (and the header's Stop button) stays at
+  // its pre-run value until some unrelated refetch happens.
+  const wasBusyRef = useRef(false);
+  useEffect(() => {
+    const running = status === 'submitted' || status === 'streaming';
+    if (wasBusyRef.current && !running) {
+      onSettled?.();
     }
-    setStoppedMessageId(lastAssistantId);
-    void chat.stop();
+    wasBusyRef.current = running;
+  }, [onSettled, status]);
+
+  const stop = (): void => {
+    // Stop is also the host's only way to abort a run it believes is live but
+    // this chat has already settled locally (for example after a reconnect
+    // gap), so the main-process cancel must fire even when `busy` is false.
+    if (busy) {
+      setStoppedMessageId(lastAssistantId);
+      void chat.stop();
+    }
     onStop?.();
   };
 

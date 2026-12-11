@@ -13,7 +13,10 @@ export interface RunStopController {
  * live run id, then cancel ends it. Shared by the header and the composer so
  * both Stop controls drive one request and one busy state.
  */
-export function useRunStop(sessionId: string | undefined): RunStopController {
+export function useRunStop(
+  sessionId: string | undefined,
+  onStopped?: (() => void) | undefined,
+): RunStopController {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState(false);
 
@@ -34,6 +37,9 @@ export function useRunStop(sessionId: string | undefined): RunStopController {
         setStopError(true);
       } finally {
         setStopping(false);
+        // The persisted session status changes on abort; refresh even when the
+        // run had already settled so a stale Stop button disappears.
+        onStopped?.();
       }
     })();
   };

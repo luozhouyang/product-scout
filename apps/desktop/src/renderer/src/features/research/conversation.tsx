@@ -1,6 +1,6 @@
 import type { AgentSession, AiProvider } from '@product-scout/contracts';
 import { Chat } from '@product-scout/ui/ai-elements/chat';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AgentChat, type AgentChatComposerApi } from '../agent/agent-chat';
 import { toAgentUiMessages } from '../agent/session-messages';
@@ -25,6 +25,8 @@ export interface ConversationProps {
   isPending?: boolean | undefined;
   providers?: AiProvider[] | undefined;
   onStart: (text: string, selection: ComposerSelection) => void;
+  /** Called when a run settles or is stopped so the rail/header can refetch. */
+  onSettled?: (() => void) | undefined;
 }
 
 /**
@@ -39,13 +41,13 @@ export function Conversation({
   isPending = false,
   providers,
   onStart,
+  onSettled,
 }: ConversationProps) {
   const t = useT();
   const [suggestion, setSuggestion] = useState<ComposerSuggestion | null>(null);
   // Filled by the composer AgentChat renders; research cards use it to send
   // their follow-up request through the same path as typed text.
   const composerApiRef = useRef<AgentChatComposerApi | null>(null);
-  const { stopping, stopError, stop } = useRunStop(sessionId);
 
   // A pending session has no database row yet: `agent.chat.start` writes it on
   // the first send. Enabling these queries early races that write and surfaces
@@ -62,6 +64,16 @@ export function Conversation({
     { enabled: canQuerySession, retry: false },
   );
   const refreshSummary = summaryQuery.refetch;
+  const refreshSession = sessionQuery.refetch;
+  // A stopped or finished run changes the persisted session status, which the
+  // header and rail read. Nothing else pushes that change to the renderer, so
+  // both the stop action and the chat's settle transition refetch it.
+  const refreshRunState = useCallback(() => {
+    void refreshSession();
+    void refreshSummary();
+    onSettled?.();
+  }, [onSettled, refreshSession, refreshSummary]);
+  const { stopping, stopError, stop } = useRunStop(sessionId, refreshRunState);
 
   // §8.10: a persisted run change invalidates the header's summary query.
   useEffect(
@@ -135,6 +147,7 @@ export function Conversation({
             sessionId={sessionId}
             providers={providers}
             onStop={stop}
+            onSettled={refreshRunState}
             {...(persisted === undefined ? {} : { initialMessages: toAgentUiMessages(persisted) })}
             {...(initialPrompt === undefined ? {} : { initialPrompt })}
             onComposerSuggestion={(text) => {

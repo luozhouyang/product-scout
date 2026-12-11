@@ -1,5 +1,5 @@
 import type { AgentSession, AiProvider } from '@product-scout/contracts';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,6 +130,40 @@ describe('Conversation', () => {
     );
     expect(getSessionCalls).toHaveLength(1);
     expect(getSessionCalls[0]?.[2]).toMatchObject({ enabled: false });
+  });
+
+  it('cancels the active run from the header stop button and refreshes run state', async () => {
+    const user = userEvent.setup();
+    const onSettled = vi.fn();
+    invokeIpcMock.mockImplementation(async (channel: string) => {
+      if (channel === 'agent.chat.reconnect') {
+        return { runId: 'run-1', chunks: [] };
+      }
+      if (channel === 'agent.chat.cancel') {
+        return { cancelled: true };
+      }
+      return undefined;
+    });
+
+    renderEn(
+      <Conversation
+        sessionId="s1"
+        session={SESSION}
+        providers={[PROVIDER]}
+        onStart={vi.fn()}
+        onSettled={onSettled}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+
+    await waitFor(() => {
+      expect(invokeIpcMock).toHaveBeenCalledWith('agent.chat.cancel', {
+        sessionId: 's1',
+        runId: 'run-1',
+      });
+      expect(onSettled).toHaveBeenCalled();
+    });
   });
 
   it('does not fetch a session row the rail has not confirmed', () => {
