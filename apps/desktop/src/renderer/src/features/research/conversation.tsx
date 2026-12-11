@@ -17,6 +17,12 @@ export interface ConversationProps {
   /** Rail/optimistic session; the persisted session query wins when it arrives. */
   session?: AgentSession | undefined;
   initialPrompt?: string | undefined;
+  /**
+   * True for the optimistic session created by the first composer send. The
+   * row is only written when `agent.chat.start` runs, so querying it before
+   * that would fail with INVALID_INPUT.
+   */
+  isPending?: boolean | undefined;
   providers?: AiProvider[] | undefined;
   onStart: (text: string, selection: ComposerSelection) => void;
 }
@@ -30,6 +36,7 @@ export function Conversation({
   sessionId,
   session,
   initialPrompt,
+  isPending = false,
   providers,
   onStart,
 }: ConversationProps) {
@@ -40,15 +47,19 @@ export function Conversation({
   const composerApiRef = useRef<AgentChatComposerApi | null>(null);
   const { stopping, stopError, stop } = useRunStop(sessionId);
 
+  // A pending session has no database row yet: `agent.chat.start` writes it on
+  // the first send. Enabling these queries early races that write and surfaces
+  // INVALID_INPUT for a session the user just asked for.
+  const canQuerySession = sessionId !== undefined && !isPending && session !== undefined;
   const sessionQuery = useIpcQuery(
     'agent.getSession',
     { sessionId: sessionId ?? '' },
-    { enabled: sessionId !== undefined, retry: false },
+    { enabled: canQuerySession, retry: false },
   );
   const summaryQuery = useIpcQuery(
     'research.getSummary',
     { sessionId: sessionId ?? '' },
-    { enabled: sessionId !== undefined, retry: false },
+    { enabled: canQuerySession, retry: false },
   );
   const refreshSummary = summaryQuery.refetch;
 
@@ -95,8 +106,13 @@ export function Conversation({
   const effectiveSession = sessionQuery.data?.session ?? session;
   const summary = summaryQuery.data;
   const objective = summary?.research.objective ?? effectiveSession?.goal ?? initialPrompt;
+  // Keep the chat mounted while a known/optimistic session finishes loading
+  // its persisted history: unmounting it would drop a live stream.
   const historyLoading =
-    initialPrompt === undefined && sessionQuery.isLoading && sessionQuery.data === undefined;
+    initialPrompt === undefined &&
+    session === undefined &&
+    sessionQuery.isLoading &&
+    sessionQuery.data === undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-label={t('research.conversation.aria')}>

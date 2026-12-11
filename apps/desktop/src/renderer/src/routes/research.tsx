@@ -126,6 +126,21 @@ export function ResearchPage() {
     }
   };
 
+  // A deep link or a reload can point at a session that was never persisted
+  // (for example an optimistic id from a closed window). Drop it once the rail
+  // has the real list instead of querying a row that does not exist.
+  useEffect(() => {
+    if (selectedId === undefined || sessionsQuery.data === undefined) {
+      return;
+    }
+    if (pending?.id === selectedId || sessions.some((session) => session.id === selectedId)) {
+      return;
+    }
+    creatingRef.current = false;
+    setPending(null);
+    window.location.hash = '#/research';
+  }, [pending, selectedId, sessions, sessionsQuery.data]);
+
   const startResearch = (text: string, selection: ComposerSelection): void => {
     if (creatingRef.current) {
       return;
@@ -175,6 +190,7 @@ export function ResearchPage() {
         sessionId={activeId}
         session={activeSession}
         initialPrompt={pending !== null && pending.id === activeId ? pending.prompt : undefined}
+        isPending={pending !== null && pending.id === activeId}
         providers={providersQuery.data}
         onStart={startResearch}
       />

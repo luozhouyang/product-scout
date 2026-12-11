@@ -115,6 +115,33 @@ describe('Conversation', () => {
     expect(sendMock).toHaveBeenCalledWith('Find more niches');
   });
 
+  it('does not fetch a session that is still being created', () => {
+    renderEn(
+      <Conversation
+        sessionId="pending-1"
+        initialPrompt="Find wall art"
+        isPending
+        onStart={vi.fn()}
+      />,
+    );
+
+    const getSessionCalls = useIpcQueryMock.mock.calls.filter(
+      ([channel]) => channel === 'agent.getSession',
+    );
+    expect(getSessionCalls).toHaveLength(1);
+    expect(getSessionCalls[0]?.[2]).toMatchObject({ enabled: false });
+  });
+
+  it('does not fetch a session row the rail has not confirmed', () => {
+    renderEn(<Conversation sessionId="unknown-1" onStart={vi.fn()} />);
+
+    const getSessionCalls = useIpcQueryMock.mock.calls.filter(
+      ([channel]) => channel === 'agent.getSession',
+    );
+    expect(getSessionCalls).toHaveLength(1);
+    expect(getSessionCalls[0]?.[2]).toMatchObject({ enabled: false });
+  });
+
   it('disables sending and explains an approval wait in a selected session', () => {
     composerState.approvalPending = true;
     renderEn(

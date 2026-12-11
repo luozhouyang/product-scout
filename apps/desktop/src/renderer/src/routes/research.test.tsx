@@ -1,5 +1,5 @@
 import type { AgentSession, AiProvider } from '@product-scout/contracts';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -148,6 +148,21 @@ describe('ResearchPage', () => {
 
     expect(composer).toHaveValue('第一行\n第二行');
     expect(screen.queryByTestId('agent-chat')).not.toBeInTheDocument();
+  });
+
+  it('drops a deep link whose session no longer exists', async () => {
+    window.location.hash = '#/research?session=deleted-session';
+    render(<ResearchPage />);
+
+    const getSession = useIpcQueryMock.mock.calls.find(
+      ([channel, input]) =>
+        channel === 'agent.getSession' &&
+        (input as { sessionId?: string } | undefined)?.sessionId === 'deleted-session',
+    );
+    expect((getSession?.[2] as { enabled?: boolean } | undefined)?.enabled).toBe(false);
+    await waitFor(() => {
+      expect(window.location.hash).toBe('#/research');
+    });
   });
 
   it('starts a session from Enter and hands the prompt to its transport', async () => {
