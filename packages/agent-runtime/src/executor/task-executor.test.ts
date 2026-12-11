@@ -267,9 +267,10 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
     );
   });
 
-  it('completes when the model calls the final report tool', async () => {
+  it('completes and stops when the model publishes through the final report tool', async () => {
     const model = scriptedModel([toolCallStep(FINAL_TOOL, 'r1', '{"summary":"done"}')]);
     const executor = new AgentExecutor({ model, maxSteps: 4 });
+    const call = vi.fn(async (_tool: string) => ({ status: 'published' }));
     const tools: ToolProvider = {
       names: ['search_marketplace_products', FINAL_TOOL],
       definitions: new Map([
@@ -283,13 +284,17 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
           },
         ],
       ]),
-      call: async () => ({ ok: true }),
+      call,
     };
 
     const events = await collect(executor.run(plan, tools, { sessionId: 'session-1' }));
 
     expect(events.at(-1)?.type).toBe('completed');
     expect(events.filter((event) => event.type === 'completed')).toHaveLength(1);
+    // The published result stops the loop instead of replaying to the step cap.
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0]?.[0]).toBe(FINAL_TOOL);
+    expect(model.doStreamCalls).toHaveLength(1);
   });
 
   it('enforces maxToolCalls as a per-call budget', async () => {
@@ -355,7 +360,7 @@ describe('AgentExecutor (AI SDK tool loop)', () => {
     const prompt = JSON.stringify(model.doStreamCalls[0]?.prompt ?? '');
     expect(prompt).toContain('find niches');
     expect(prompt).toContain('search_marketplace_products');
-    expect(prompt).toContain('generate_research_report');
+    expect(prompt).toContain('finalize_research');
   });
 
   it('fences the plan and escapes a hostile goal in the execution prompt', async () => {

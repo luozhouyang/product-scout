@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ResearchService } from '@product-scout/core';
-import type { ResearchTask } from '@product-scout/contracts';
+import type {
+  ResearchContext,
+  ResearchRun,
+  ResearchTask,
+  ResearchTaskStep,
+} from '@product-scout/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RESEARCH_IPC_CHANNELS, createResearchIpcHandlers } from './research';
@@ -16,6 +21,35 @@ const TASK: ResearchTask = {
   platforms: ['etsy'],
   progress: 0,
   createdAt: '2026-12-07T00:00:00.000Z',
+};
+
+const STEP: ResearchTaskStep = {
+  id: 'step-1',
+  taskId: 'task-1',
+  name: 'Collect listings',
+  status: 'pending',
+  retryCount: 0,
+};
+
+const RUN: ResearchRun = {
+  id: 'r1',
+  sessionId: 's1',
+  objective: 'wall art',
+  markets: [],
+  platforms: ['etsy'],
+  constraints: {},
+  status: 'open',
+  createdAt: '2026-12-10T00:00:00.000Z',
+};
+
+const CONTEXT: ResearchContext = {
+  research: RUN,
+  coverage: { listings: 1, priced: 1, sellers: 1, observationPoints: 1, reviews: 0 },
+  unknowns: [],
+  gaps: [],
+  artifacts: [],
+  notes: [],
+  budget: { toolCalls: 0, collections: 0, elapsedMs: 0 },
 };
 
 let reportsDir: string;
@@ -40,12 +74,16 @@ function fakeService(overrides: Partial<Record<string, unknown>> = {}) {
     resume: vi.fn(),
     cancel: vi.fn(),
     rerunStep: vi.fn(),
+    steps: vi.fn(() => [STEP]),
     ...overrides,
   };
 }
 
 function handlersFor(service: ReturnType<typeof fakeService>) {
-  return createResearchIpcHandlers(service as unknown as ResearchService, { reportsDir });
+  return createResearchIpcHandlers({
+    research: service as unknown as ResearchService,
+    reportsDir,
+  });
 }
 
 type RemoveReportFiles = (filePaths: readonly string[]) => Promise<void>;
@@ -67,6 +105,8 @@ describe('research IPC handlers', () => {
       'research.create',
       'research.list',
       'research.get',
+      'research.getSummary',
+      'research.updateObjective',
       'research.update',
       'research.delete',
       'research.start',
@@ -75,6 +115,68 @@ describe('research IPC handlers', () => {
       'research.cancel',
       'research.rerunStep',
     ]);
+  });
+
+  it('returns the task row together with its step records', async () => {
+    const service = fakeService();
+    const handlers = handlersFor(service);
+
+    await expect(handlers['research.get']({ id: 'task-1' })).resolves.toMatchObject({
+      id: 'task-1',
+      steps: [STEP],
+    });
+    expect(service.steps).toHaveBeenCalledWith('task-1');
+  });
+
+  it('returns a research summary by session id', async () => {
+    const updateObjective = vi.fn();
+    const handlers = createResearchIpcHandlers({
+      research: fakeService() as unknown as ResearchService,
+      runs: {
+        getBySession: (sessionId: string) => (sessionId === 's1' ? RUN : undefined),
+        getContext: () => CONTEXT,
+        updateObjective,
+      },
+    });
+
+    const result = await handlers['research.getSummary']({ sessionId: 's1' });
+
+    expect(result?.research.id).toBe('r1');
+    expect(result?.context.coverage.listings).toBe(1);
+    expect(updateObjective).not.toHaveBeenCalled();
+  });
+
+  it('returns no summary when the session has no research run', async () => {
+    const handlers = createResearchIpcHandlers({
+      research: fakeService() as unknown as ResearchService,
+      runs: {
+        getBySession: () => undefined,
+        getContext: vi.fn(),
+        updateObjective: vi.fn(),
+      },
+    });
+
+    await expect(
+      handlers['research.getSummary']({ sessionId: 'missing' }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('updates the run objective through the run service', async () => {
+    const updated = { ...RUN, objective: 'garden wall art' };
+    const updateObjective = vi.fn(() => updated);
+    const handlers = createResearchIpcHandlers({
+      research: fakeService() as unknown as ResearchService,
+      runs: {
+        getBySession: (sessionId: string) => (sessionId === 's1' ? RUN : undefined),
+        getContext: () => CONTEXT,
+        updateObjective,
+      },
+    });
+
+    await expect(
+      handlers['research.updateObjective']({ sessionId: 's1', objective: 'garden wall art' }),
+    ).resolves.toEqual(updated);
+    expect(updateObjective).toHaveBeenCalledWith('r1', 'garden wall art');
   });
 
   it('renames a task and returns the updated row', async () => {

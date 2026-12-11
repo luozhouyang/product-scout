@@ -27,7 +27,7 @@ import {
   createAiSdkMcpClient,
   secretKeyFor,
 } from '@product-scout/mcp-client';
-import { createInProcessClient, type McpServices } from '@product-scout/mcp-server';
+import { createInProcessClient, scopeRuns, type McpServices } from '@product-scout/mcp-server';
 
 import { AgentService } from './agent/agent-service';
 import { AgentStreamRegistry } from './agent/stream-registry';
@@ -57,12 +57,15 @@ import { installNavigationGuard } from './security/navigation';
 import { installPermissionHandlers } from './security/permissions';
 import { acquireSingleInstanceLock } from './single-instance';
 import { createDesktopContainer, type DesktopContainer } from './services/container';
+import { ReportService, createReportWriter } from './services/report-service';
+import { withResearchRunEvents } from './services/research-run-events';
 import { UpdateService } from './updater/update-service';
 import { AiProviderService } from './services/ai-provider-service';
 import { AiProviderSettingsStore, toProviderSettingsPort } from './services/ai-provider-settings';
 import { McpSettingsStore } from './services/mcp-settings-store';
 import { SkillCatalog } from './services/skill-catalog';
 import { SkillSettingsStore } from './services/skill-settings-store';
+import { ToolsetSettingsStore } from './services/toolset-settings-store';
 import { createDatabaseService, resolveMigrationsFolder } from './services/database-service';
 import { SecretStore } from './services/secret-store';
 import { createMainWindow, getRendererRoot, loadMainWindow } from './windows/main-window';
@@ -240,6 +243,11 @@ async function bootstrap(): Promise<void> {
     send: sendToRenderers,
   });
 
+  // Finalized research documents are persisted as Markdown under the reports
+  // root; the same adapter backs the reports screen, so the writer and the
+  // user-facing exports share one path convention.
+  const reportService = new ReportService({ reportsDir: appPaths.reports });
+
   let container: DesktopContainer;
   try {
     container = createDesktopContainer({
@@ -249,6 +257,7 @@ async function bootstrap(): Promise<void> {
       appVersion: app.getVersion(),
       onStatusChanged: forwardChannelStatus,
       onFocusRequested: () => focusExistingWindow?.(),
+      reportWriter: createReportWriter(reportService),
       ...(channelPortOverride === undefined ? {} : { channelPort: channelPortOverride }),
     });
   } catch (error) {
@@ -356,6 +365,9 @@ async function bootstrap(): Promise<void> {
   // server exposes. Building it from the core container keeps every tool on an
   // application service; the client is in-process, so no extra socket or child
   // process is needed in the normal application mode.
+  // One decorated run service: the MCP tools and the IPC handlers see the same
+  // blackboard and each mutation reaches the renderer as `research.run.updated`.
+  const researchRuns = withResearchRunEvents(container.core.researchRunService, container.events);
   const mcpServices: McpServices = {
     listings: container.core.repositories.listings,
     observations: container.core.repositories.observations,
@@ -363,14 +375,17 @@ async function bootstrap(): Promise<void> {
     profits: container.core.repositories.profits,
     evidence: container.core.repositories.evidence,
     research: container.core.researchService,
+    runs: researchRuns,
     reports: container.core.repositories.research,
     sellers: container.core.repositories.sellers,
     intelligence: container.core.intelligence,
     profitEngine: container.core.profitEngine,
     reportEngine: container.core.reportEngine,
   };
+  // The approval policy only needs the registry's static definitions. The
+  // research tool set itself is materialized per agent session below, because
+  // `start_research` must stamp the run with that session's id.
   const mcpClient = await createInProcessClient(mcpServices);
-  const researchTools = guardToolSet(await mcpClient.tools());
   const toolApproval = createToolApprovalPolicy(
     new Map(
       mcpClient.definitions.map((definition) => [definition.name, { mutates: definition.mutates }]),
@@ -386,6 +401,9 @@ async function bootstrap(): Promise<void> {
   });
   const skillSettings = new SkillSettingsStore({
     filePath: join(appPaths.userData, 'skill-settings.json'),
+  });
+  const toolsetSettings = new ToolsetSettingsStore({
+    filePath: join(appPaths.userData, 'toolset.json'),
   });
   const skillCatalog = new SkillCatalog({ settings: skillSettings });
   const mcpManager = new McpConnectionManager({ createClient: createAiSdkMcpClient });
@@ -495,6 +513,19 @@ async function bootstrap(): Promise<void> {
         });
       }
 
+      // Bind the run service to this chat session: the tools never receive a
+      // session id, yet the run they create must be the one `research.getSummary`
+      // (keyed by session) and the run rail can find.
+      const scopedServices: McpServices = {
+        ...mcpServices,
+        runs: scopeRuns(mcpServices.runs, context.sessionId),
+      };
+      // Read the budget per run: toggling the setting takes effect on the next
+      // chat turn without restarting the app or rebuilding the approval policy.
+      const { toolset } = await toolsetSettings.get();
+      const sessionClient = await createInProcessClient(scopedServices, { toolset });
+      const researchTools = guardToolSet(await sessionClient.tools());
+
       return createResearchAgent({
         model,
         // `researchTools` are already fenced by `guardToolSet`; fence only the
@@ -547,8 +578,11 @@ async function bootstrap(): Promise<void> {
         }),
       },
       channel,
+      toolsetSettings,
       update: updateController,
-      research: createResearchIpcHandlers(container.core.researchService, {
+      research: createResearchIpcHandlers({
+        research: container.core.researchService,
+        runs: researchRuns,
         reportsDir: appPaths.reports,
       }),
       evidence: createEvidenceIpcHandlers({

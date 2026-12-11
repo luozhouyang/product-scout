@@ -1,3 +1,5 @@
+import type { PersistOpportunityDraft } from '@product-scout/core';
+import { newId } from '@product-scout/shared';
 import { z } from 'zod';
 
 import type { McpServices } from '../services.ts';
@@ -5,6 +7,7 @@ import { defineTool, type McpToolDefinition } from '../tool-registry.ts';
 import {
   clampLimit,
   listingEvidenceIds,
+  recordArtifact,
   resultSchema,
   unsupported,
   uniqueStrings,
@@ -27,13 +30,27 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         query: z.string().min(1),
         market: z.string().optional(),
         limit: z.number().int().positive().max(100).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({}),
-      handler: () =>
-        unsupported([
+      handler: async (input) => {
+        const output = unsupported([
           'keyword trend provider is not wired',
           'no keyword search-volume series was read or synthesized',
-        ]),
+        ]);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'search_trend_keywords',
+          'trend',
+          {
+            query: input.query,
+            ...(input.market === undefined ? {} : { market: input.market }),
+          },
+          output,
+        );
+        return output;
+      },
     }),
 
     defineTool({
@@ -46,13 +63,29 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         market: z.string().optional(),
         from: z.string().optional(),
         to: z.string().optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({}),
-      handler: () =>
-        unsupported([
+      handler: async (input) => {
+        const output = unsupported([
           'keyword trend observation store is not exposed as an MCP application service',
           'no trend points were read or synthesized',
-        ]),
+        ]);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_keyword_trends',
+          'trend',
+          {
+            keyword: input.keyword,
+            ...(input.market === undefined ? {} : { market: input.market }),
+            ...(input.from === undefined ? {} : { from: input.from }),
+            ...(input.to === undefined ? {} : { to: input.to }),
+          },
+          output,
+        );
+        return output;
+      },
     }),
 
     defineTool({
@@ -65,13 +98,29 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         market: z.string().optional(),
         from: z.string().optional(),
         to: z.string().optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({}),
-      handler: () =>
-        unsupported([
+      handler: async (input) => {
+        const output = unsupported([
           'seasonality needs a keyword observation series, but no trend service is wired',
           'no seasonal index was computed',
-        ]),
+        ]);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'analyze_seasonality',
+          'trend',
+          {
+            keyword: input.keyword,
+            ...(input.market === undefined ? {} : { market: input.market }),
+            ...(input.from === undefined ? {} : { from: input.from }),
+            ...(input.to === undefined ? {} : { to: input.to }),
+          },
+          output,
+        );
+        return output;
+      },
     }),
 
     defineTool({
@@ -83,6 +132,7 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         query: z.string().min(1),
         limit: z.number().int().positive().max(200).optional(),
         minClusterSize: z.number().int().min(2).max(20).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         niches: z.array(
@@ -97,8 +147,9 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
             demandSignals: z.array(evidenceReferenceSchema),
           }),
         ),
+        opportunityIds: z.array(z.string().min(1)).optional(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const limit = clampLimit(input.limit, 100, 200);
         const listings = services.listings.search(input.query, limit);
         if (listings.length === 0) {
@@ -147,12 +198,55 @@ export function trendTools(services: McpServices): McpToolDefinition[] {
         if (evidenceIds.length === 0) {
           warnings.push('cluster results have no observation evidence');
         }
-        return {
+        const output = {
           status: niches.length > 0 ? ('ok' as const) : ('not_found' as const),
           warnings,
           evidenceIds,
           niches,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'discover_emerging_niches',
+          'trend',
+          {
+            query: input.query,
+            ...(input.minClusterSize === undefined ? {} : { minClusterSize: input.minClusterSize }),
+          },
+          output,
+        );
+        if (input.researchId === undefined) {
+          return output;
+        }
+        const drafts: PersistOpportunityDraft[] = niches.map((niche) => {
+          // Niche confidence is 0–1; opportunity scores are 0–100.
+          const score = Math.min(100, Math.max(0, Math.round(niche.confidence * 100)));
+          return {
+            id: newId(),
+            nicheId: niche.nicheId,
+            name: niche.nicheName,
+            description: niche.opportunityHypothesis,
+            status: 'candidate',
+            score,
+            confidence: niche.confidence,
+            scores: [
+              {
+                dimension: 'demand',
+                score,
+                confidence: niche.confidence,
+                evidenceIds: niche.demandSignals.map((signal) => signal.evidenceId),
+              },
+            ],
+            evidence: niche.demandSignals.map((signal) => ({
+              evidenceId: signal.evidenceId,
+              dimension: 'demand',
+            })),
+          };
+        });
+        if (drafts.length > 0) {
+          services.runs.persistOpportunities(input.researchId, drafts, evidenceIds);
+        }
+        return { ...output, opportunityIds: drafts.map((draft) => draft.id) };
       },
     }),
   ];

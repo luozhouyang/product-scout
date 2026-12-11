@@ -28,6 +28,7 @@ import {
   ResearchTaskStepSchema,
   TaskStatusSchema,
 } from '../domain/research.ts';
+import { ResearchContextSchema, ResearchRunSchema } from '../domain/research-run.ts';
 import { ReportFormatSchema, ResearchReportSchema } from '../domain/report.ts';
 import { PricingStrategySchema, SupplierQuoteSchema, SupplierSchema } from '../domain/supplier.ts';
 import {
@@ -71,6 +72,15 @@ export type AppSettings = z.infer<typeof AppSettingsSchema>;
 export const AppSettingsUpdateSchema = AppSettingsSchema.partial();
 
 export type AppSettingsUpdate = z.infer<typeof AppSettingsUpdateSchema>;
+
+/** Tool-surface budget exposed to the research agent (§5.4). */
+export const ToolsetSchema = z.enum(['core', 'full']);
+
+export type Toolset = z.infer<typeof ToolsetSchema>;
+
+export const ToolsetSettingSchema = z.object({ toolset: ToolsetSchema });
+
+export type ToolsetSetting = z.infer<typeof ToolsetSettingSchema>;
 
 export const ExtensionStatusSchema = z.object({
   installed: z.boolean(),
@@ -172,6 +182,17 @@ export const ResearchIdInputSchema = z.object({
 });
 
 export type ResearchIdInput = z.infer<typeof ResearchIdInputSchema>;
+
+/**
+ * Detail view of a legacy research task. `steps` is optional so older callers
+ * that only know the task row keep validating; the desktop handler fills it so
+ * the legacy dialog can render per-step progress.
+ */
+export const ResearchTaskDetailSchema = ResearchTaskSchema.extend({
+  steps: ResearchTaskStepSchema.array().optional(),
+});
+
+export type ResearchTaskDetail = z.infer<typeof ResearchTaskDetailSchema>;
 
 export const ResearchUpdateInputSchema = z.object({
   id: IdSchema,
@@ -570,6 +591,8 @@ export const IpcMap = {
   'app.getInfo': { input: z.undefined(), output: AppInfoSchema },
   'settings.get': { input: z.undefined(), output: AppSettingsSchema },
   'settings.update': { input: AppSettingsUpdateSchema, output: AppSettingsSchema },
+  'settings.getToolset': { input: z.undefined(), output: ToolsetSettingSchema },
+  'settings.updateToolset': { input: ToolsetSettingSchema, output: ToolsetSettingSchema },
   'extension.getStatus': { input: z.undefined(), output: ExtensionStatusSchema },
   'extension.revokePairing': { input: z.undefined(), output: RevokePairingResultSchema },
   'extension.respondPairing': {
@@ -600,7 +623,16 @@ export const IpcMap = {
   },
   'research.create': { input: ResearchTaskInputSchema, output: ResearchTaskSchema },
   'research.list': { input: ResearchListInputSchema, output: z.array(ResearchTaskSchema) },
-  'research.get': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
+  'research.get': { input: ResearchIdInputSchema, output: ResearchTaskDetailSchema },
+  'research.getSummary': {
+    input: z.object({ sessionId: IdSchema }),
+    output: z
+      .object({
+        research: ResearchRunSchema,
+        context: ResearchContextSchema,
+      })
+      .optional(),
+  },
   'research.start': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
   'research.pause': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
   'research.resume': { input: ResearchIdInputSchema, output: ResearchTaskSchema },
@@ -611,6 +643,10 @@ export const IpcMap = {
   },
   'research.plan': { input: ResearchPlanInputSchema, output: AgentPlanSchema },
   'research.update': { input: ResearchUpdateInputSchema, output: ResearchTaskSchema },
+  'research.updateObjective': {
+    input: z.object({ sessionId: IdSchema, objective: z.string().min(1) }),
+    output: ResearchRunSchema.optional(),
+  },
   'research.delete': {
     input: ResearchIdInputSchema,
     output: z.object({ deleted: z.boolean() }),

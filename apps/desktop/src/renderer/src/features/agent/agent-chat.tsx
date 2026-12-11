@@ -4,19 +4,21 @@ import { resolveReasoningEffort } from '@product-scout/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@product-scout/ui/components/alert';
 import { Button } from '@product-scout/ui/components/button';
 import { Textarea } from '@product-scout/ui/components/textarea';
-import type { ChatTransport } from 'ai';
+import type { ChatStatus, ChatTransport } from 'ai';
 import { isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
 import { CircleAlert, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import { useT, type TranslateFunction } from '../../i18n/hooks';
 import { IpcChatTransport } from '../../lib/chat-transport';
 import { invokeIpc, subscribeIpcEvent } from '../../lib/ipc';
+import { ResearchToolPart } from '../research/messages/tool-row';
 import { loadChatPreferences, saveChatPreferences } from './chat-preferences';
 import { MessageParts } from './message-parts';
 import { ModelSelector } from './model-selector';
 import type { ToolApprovalHandler, ToolApprovalResponse } from './tool-approval';
+import type { AgentToolPart } from './transcript-items';
 import type { AgentUIMessage } from './types';
 import { useStickToBottom } from './use-stick-to-bottom';
 
@@ -60,11 +62,13 @@ function AgentMessage({
   onApprovalResponse,
   stopped,
   streaming,
+  renderToolPart,
 }: {
   message: AgentUIMessage;
   onApprovalResponse: ToolApprovalHandler;
   stopped: boolean;
   streaming: boolean;
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
 }) {
   const t = useT();
 
@@ -77,6 +81,7 @@ function AgentMessage({
         message={message}
         onApprovalResponse={onApprovalResponse}
         streaming={streaming}
+        {...(renderToolPart === undefined ? {} : { renderToolPart })}
       />
       {stopped ? (
         <p role="status" className="text-xs text-muted-foreground">
@@ -85,6 +90,22 @@ function AgentMessage({
       ) : null}
     </article>
   );
+}
+
+/** Imperative surface handed to a caller-supplied composer. */
+export interface AgentChatComposerApi {
+  /** Raw chat status, for the composer's submit/stop affordance. */
+  status: ChatStatus;
+  /** A request is submitted or streaming. */
+  busy: boolean;
+  /** A tool call waits for the user's approval. */
+  approvalPending: boolean;
+  /** The provider list is present but has no enabled entry. */
+  noProvider: boolean;
+  /** Sends one message; resolves true on success and false when rejected. */
+  send: (text: string) => Promise<boolean>;
+  /** Aborts the local stream and cancels the run on the main process. */
+  stop: () => void;
 }
 
 export interface AgentChatProps {
@@ -120,6 +141,26 @@ export interface AgentChatProps {
    * `false`.
    */
   resume?: boolean;
+  /**
+   * Replaces the built-in composer with a caller-rendered one. Routes use this
+   * to share one AI Elements composer between the empty state and an existing
+   * session; omit it to keep the built-in textarea (tests, legacy callers).
+   */
+  renderComposer?: ((api: AgentChatComposerApi) => ReactNode) | undefined;
+  /**
+   * Cancels the active run on the main process when Stop is clicked. The local
+   * stream is always aborted; this closes the persisted run as well.
+   */
+  onStop?: (() => void) | undefined;
+  /**
+   * Overrides research tool rendering. Routes normally omit it and let the
+   * built-in research cards below render.
+   */
+  renderToolPart?: ((part: AgentToolPart) => ReactNode) | undefined;
+  /** Writes a suggested prompt into the route's composer. */
+  onComposerSuggestion?: ((text: string) => void) | undefined;
+  /** Sends a card's follow-up request; defaults to this chat's own send. */
+  onAskAgent?: ((text: string) => void) | undefined;
 }
 
 /**
@@ -134,6 +175,11 @@ export function AgentChat({
   providers,
   transport,
   resume = true,
+  renderComposer,
+  onStop,
+  renderToolPart,
+  onComposerSuggestion,
+  onAskAgent,
 }: AgentChatProps) {
   const t = useT();
   const [input, setInput] = useState('');
@@ -313,11 +359,31 @@ export function AgentChat({
   // empty list means the user has no enabled provider to run.
   const noProvider = providers !== undefined && enabledProviders.length === 0;
 
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    const text = input.trim();
-    if (text === '' || busy || approvalPending || noProvider || sendingRef.current) {
-      return;
+  // A caller-rendered composer can run its own model picker; preferences are
+  // therefore read at send time so the body matches the latest selection
+  // instead of the one captured at mount.
+  const readSelection = (): typeof selection => {
+    const current = loadChatPreferences(sessionId);
+    const provider =
+      enabledProviders.find((candidate) => candidate.id === current.providerId) ??
+      enabledProviders[0];
+    const reasoning =
+      provider === undefined ? undefined : resolveReasoningEffort(provider.kind, current.reasoning);
+    return {
+      ...(provider === undefined ? {} : { providerId: provider.id }),
+      ...(reasoning === undefined ? {} : { reasoning }),
+    };
+  };
+
+  /**
+   * Sends one message and reports whether it went out. The synchronous guard
+   * mirrors the built-in form: a second call in the same tick is rejected
+   * before the status update lands.
+   */
+  const send = async (text: string): Promise<boolean> => {
+    const trimmed = text.trim();
+    if (trimmed === '' || busy || approvalPending || noProvider || sendingRef.current) {
+      return false;
     }
 
     sendingRef.current = true;
@@ -325,24 +391,59 @@ export function AgentChat({
     setStoppedMessageId(undefined);
     sendFailedRef.current = false;
 
+    try {
+      await chat.sendMessage({ text: trimmed }, { body: readSelection() });
+      // The hook reports transport failures through its error callback, so a
+      // resolved promise alone is not success.
+      return !sendFailedRef.current;
+    } catch {
+      return false;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
+  // Research cards ask for follow-up work; by default the request goes out
+  // through the same send path as the composer, so no IPC is hand-rolled.
+  const askAgent =
+    onAskAgent ??
+    ((text: string) => {
+      void send(text);
+    });
+  const toolPartView =
+    renderToolPart ??
+    ((part: AgentToolPart) => (
+      <ResearchToolPart
+        part={part}
+        onComposerSuggestion={onComposerSuggestion}
+        onAskAgent={askAgent}
+      />
+    ));
+
+  const stop = (): void => {
+    if (!busy || approvalPending) {
+      return;
+    }
+    setStoppedMessageId(lastAssistantId);
+    void chat.stop();
+    onStop?.();
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const text = input.trim();
+    if (text === '') {
+      return;
+    }
+
     // Keep the composer text while the request is in flight; it is cleared
-    // only once the exchange succeeds and restored/kept when it fails.
-    void chat
-      .sendMessage({ text }, { body: selection })
-      .then(() => {
-        if (sendFailedRef.current) {
-          setInput((current) => (current === '' ? text : current));
-        } else {
-          setInput('');
-        }
-      })
-      .catch(() => {
-        setInput((current) => (current === '' ? text : current));
-      })
-      .finally(() => {
-        sendingRef.current = false;
-        setSending(false);
-      });
+    // only once the exchange succeeds.
+    void send(text).then((sent) => {
+      if (sent) {
+        setInput('');
+      }
+    });
   };
 
   return (
@@ -363,6 +464,7 @@ export function AgentChat({
               onApprovalResponse={handleApprovalResponse}
               stopped={stoppedMessageId === message.id}
               streaming={message.id === streamingMessageId}
+              renderToolPart={toolPartView}
             />
           ))
         )}
@@ -390,65 +492,61 @@ export function AgentChat({
         </Alert>
       )}
 
-      <form
-        className="flex flex-col gap-2 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
-        onSubmit={submit}
-      >
-        <Textarea
-          aria-label={t('agent.chat.composer.label')}
-          placeholder={t('agent.chat.composer.placeholder')}
-          value={input}
-          disabled={busy || sending || approvalPending}
-          onChange={(event) => {
-            setInput(event.target.value);
-          }}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p role="status" className="text-xs text-muted-foreground">
-            {statusHint(status, approvalPending, noProvider, t)}
-          </p>
-          <div className="flex items-center gap-2">
-            {providers === undefined ? null : (
-              <ModelSelector
-                providers={providers}
-                providerId={selectedProvider?.id}
-                reasoning={preferences.reasoning}
-                onProviderChange={(next) => {
-                  const nextPreferences = { ...preferences, providerId: next };
-                  setPreferences(nextPreferences);
-                  saveChatPreferences(sessionId, nextPreferences);
-                }}
-                onReasoningChange={(next: ReasoningEffort) => {
-                  const nextPreferences = { ...preferences, reasoning: next };
-                  setPreferences(nextPreferences);
-                  saveChatPreferences(sessionId, nextPreferences);
-                }}
-              />
-            )}
-            {busy && !approvalPending ? (
+      {renderComposer === undefined ? (
+        <form
+          className="flex flex-col gap-2 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+          onSubmit={submit}
+        >
+          <Textarea
+            aria-label={t('agent.chat.composer.label')}
+            placeholder={t('agent.chat.composer.placeholder')}
+            value={input}
+            disabled={busy || sending || approvalPending}
+            onChange={(event) => {
+              setInput(event.target.value);
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status" className="text-xs text-muted-foreground">
+              {statusHint(status, approvalPending, noProvider, t)}
+            </p>
+            <div className="flex items-center gap-2">
+              {providers === undefined ? null : (
+                <ModelSelector
+                  providers={providers}
+                  providerId={selectedProvider?.id}
+                  reasoning={preferences.reasoning}
+                  onProviderChange={(next) => {
+                    const nextPreferences = { ...preferences, providerId: next };
+                    setPreferences(nextPreferences);
+                    saveChatPreferences(sessionId, nextPreferences);
+                  }}
+                  onReasoningChange={(next: ReasoningEffort) => {
+                    const nextPreferences = { ...preferences, reasoning: next };
+                    setPreferences(nextPreferences);
+                    saveChatPreferences(sessionId, nextPreferences);
+                  }}
+                />
+              )}
+              {busy && !approvalPending ? (
+                <Button type="button" variant="outline" size="sm" onClick={stop}>
+                  <Square aria-hidden="true" />
+                  {t('agent.chat.stop')}
+                </Button>
+              ) : null}
               <Button
-                type="button"
-                variant="outline"
+                type="submit"
                 size="sm"
-                onClick={() => {
-                  setStoppedMessageId(lastAssistantId);
-                  void chat.stop();
-                }}
+                disabled={busy || sending || approvalPending || noProvider || input.trim() === ''}
               >
-                <Square aria-hidden="true" />
-                {t('agent.chat.stop')}
+                {t('agent.chat.send')}
               </Button>
-            ) : null}
-            <Button
-              type="submit"
-              size="sm"
-              disabled={busy || sending || approvalPending || noProvider || input.trim() === ''}
-            >
-              {t('agent.chat.send')}
-            </Button>
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      ) : (
+        renderComposer({ status, busy, approvalPending, noProvider, send, stop })
+      )}
     </section>
   );
 }

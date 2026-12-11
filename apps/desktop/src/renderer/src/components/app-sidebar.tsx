@@ -22,7 +22,6 @@ import {
   Info,
   LayoutDashboard,
   LineChart,
-  ListChecks,
   PackageSearch,
   Plug,
   Settings2,
@@ -30,6 +29,7 @@ import {
   Swords,
   TrendingUp,
   Users,
+  Wrench,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -65,11 +65,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   },
   {
     label: 'common.nav.sections.research',
-    items: [
-      { title: 'common.nav.researchNew', to: '/research/new', icon: FlaskConical },
-      { title: 'common.nav.researchRunning', to: '/research/running', icon: ListChecks },
-      { title: 'common.nav.researchHistory', to: '/research/history', icon: FileBarChart },
-    ],
+    items: [{ title: 'research.nav.title', to: '/research', icon: FlaskConical }],
   },
   {
     label: 'common.nav.sections.market',
@@ -95,6 +91,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { title: 'common.nav.dataSources', to: '/settings/data-sources', icon: Database },
       { title: 'common.nav.extension', to: '/settings/extension', icon: Plug },
       { title: 'common.nav.aiProviders', to: '/settings/ai-providers', icon: Brain },
+      { title: 'common.nav.agent', to: '/settings/agent', icon: Wrench },
       { title: 'common.nav.mcpServers', to: '/settings/mcp-servers', icon: Plug },
       { title: 'common.nav.skills', to: '/settings/skills', icon: Sparkles },
       { title: 'common.nav.database', to: '/settings/database', icon: Database },

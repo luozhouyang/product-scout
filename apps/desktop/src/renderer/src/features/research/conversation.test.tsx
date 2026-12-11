@@ -1,0 +1,130 @@
+import type { AgentSession, AiProvider } from '@product-scout/contracts';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { invokeIpcMock, useIpcQueryMock, sendMock, stopMock, composerState } = vi.hoisted(() => ({
+  invokeIpcMock: vi.fn(),
+  useIpcQueryMock: vi.fn(),
+  sendMock: vi.fn(async () => true),
+  stopMock: vi.fn(),
+  composerState: {
+    approvalPending: false,
+    noProvider: false,
+  },
+}));
+
+vi.mock('../../hooks/use-ipc-query', () => ({
+  useIpcQuery: (...args: unknown[]) => useIpcQueryMock(...args),
+}));
+
+vi.mock('../../lib/ipc', () => ({
+  invokeIpc: (...args: unknown[]) => invokeIpcMock(...args),
+  subscribeIpcEvent: () => () => {},
+}));
+
+interface MockComposerApi {
+  status: 'ready' | 'submitted' | 'streaming' | 'error';
+  busy: boolean;
+  approvalPending: boolean;
+  noProvider: boolean;
+  send: (text: string) => Promise<boolean>;
+  stop: () => void;
+}
+
+vi.mock('../agent/agent-chat', () => ({
+  AgentChat: ({
+    sessionId,
+    renderComposer,
+  }: {
+    sessionId: string;
+    renderComposer?: ((api: MockComposerApi) => ReactNode) | undefined;
+  }) => (
+    <div data-testid="agent-chat" data-session-id={sessionId}>
+      {renderComposer?.({
+        status: 'ready',
+        busy: false,
+        approvalPending: composerState.approvalPending,
+        noProvider: composerState.noProvider,
+        send: sendMock,
+        stop: stopMock,
+      })}
+    </div>
+  ),
+}));
+
+import { I18nProvider } from '../../i18n';
+import { Conversation } from './conversation';
+
+const SESSION: AgentSession = {
+  id: 's1',
+  goal: 'Wall art niches',
+  status: 'active',
+  createdAt: '2026-12-10T00:00:00.000Z',
+  metadata: {},
+};
+
+const PROVIDER: AiProvider = {
+  id: 'p1',
+  name: 'OpenAI',
+  kind: 'openai',
+  model: 'gpt-5',
+  enabled: true,
+  hasApiKey: true,
+};
+
+function renderEn(ui: ReactNode) {
+  return render(<I18nProvider initialLocale="en">{ui}</I18nProvider>);
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.location.hash = '';
+  invokeIpcMock.mockReset();
+  sendMock.mockClear();
+  stopMock.mockClear();
+  composerState.approvalPending = false;
+  composerState.noProvider = false;
+  useIpcQueryMock.mockImplementation((channel: string) => {
+    const fallback = { data: undefined, isLoading: false, error: null, refetch: vi.fn() };
+    if (channel === 'agent.getSession') {
+      return { ...fallback, data: { session: SESSION, messages: [] } };
+    }
+    return fallback;
+  });
+});
+
+describe('Conversation', () => {
+  it('renders the AI Elements composer for a selected session', async () => {
+    const user = userEvent.setup();
+    renderEn(
+      <Conversation sessionId="s1" session={SESSION} providers={[PROVIDER]} onStart={vi.fn()} />,
+    );
+
+    expect(screen.getByTestId('agent-chat')).toHaveAttribute('data-session-id', 's1');
+
+    // The empty-state composer is not shown; the session uses the same
+    // AI Elements composer through AgentChat's renderComposer.
+    const composer = screen.getByRole('textbox', { name: 'Research question or goal' });
+    expect(composer).toBeInTheDocument();
+
+    await user.type(composer, 'Find more niches');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(sendMock).toHaveBeenCalledWith('Find more niches');
+  });
+
+  it('disables sending and explains an approval wait in a selected session', () => {
+    composerState.approvalPending = true;
+    renderEn(
+      <Conversation sessionId="s1" session={SESSION} providers={[PROVIDER]} onStart={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Research question or goal' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(
+      screen.getByText('Approve or deny the tool call above to continue.'),
+    ).toBeInTheDocument();
+  });
+});

@@ -10,5 +10,6 @@ export * from './platform.ts';
 export * from './product.ts';
 export * from './profit.ts';
 export * from './research.ts';
+export * from './research-run.ts';
 export * from './review.ts';
 export * from './seller.ts';

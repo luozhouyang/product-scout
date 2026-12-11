@@ -17,6 +17,7 @@ import {
   PlatformRepository,
   ProfitRepository,
   ResearchRepository,
+  ResearchRunRepository,
   ReviewRepository,
   SellerRepository,
   type DatabaseHandle,
@@ -60,6 +61,8 @@ import {
 } from './services/collection-service.ts';
 import { syncPlatformCatalogue } from './services/platform-catalogue.ts';
 import { ResearchService } from './services/research-service.ts';
+import { createOpportunityWriter } from './services/opportunity-writer.ts';
+import { ResearchRunService, type ReportWriterPort } from './services/research-run-service.ts';
 
 /**
  * Composition root for the non-Electron application services.
@@ -86,6 +89,8 @@ export interface CoreContainerOptions {
   now?: () => Date;
   createId?: () => string;
   pipeline?: CollectionServiceOptions['pipeline'];
+  /** Persists finalized research documents; defaults to a throwing stub. */
+  reportWriter?: ReportWriterPort;
 }
 
 export type {
@@ -156,6 +161,7 @@ export interface CoreContainer {
   taskExecutor: TaskExecutor;
   collectionService: CollectionService;
   researchService: ResearchService;
+  researchRunService: ResearchRunService;
   dataEngine: {
     runPipeline: typeof runDataPipeline;
     normalizeListing: typeof normalizeListing;
@@ -230,6 +236,22 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
       collection: collectionService,
     });
 
+    const reportWriter: ReportWriterPort = options.reportWriter ?? {
+      async write() {
+        throw new AppError('NOT_IMPLEMENTED', 'Report writer is not configured');
+      },
+    };
+    const researchRunService = new ResearchRunService({
+      runs: new ResearchRunRepository(database.db),
+      listings: repositories.listings,
+      observations: repositories.observations,
+      reviews: repositories.reviews,
+      writer: reportWriter,
+      opportunities: createOpportunityWriter(repositories.opportunities),
+      ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.createId === undefined ? {} : { createId: options.createId }),
+    });
+
     return {
       database,
       ownsDatabase,
@@ -241,6 +263,7 @@ export function createCoreContainer(options: CoreContainerOptions = {}): CoreCon
       taskExecutor,
       collectionService,
       researchService,
+      researchRunService,
       dataEngine: {
         runPipeline: runDataPipeline,
         normalizeListing,

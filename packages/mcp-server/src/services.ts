@@ -12,11 +12,15 @@ import type {
   SupplierQuote,
 } from '@product-scout/contracts';
 import type {
+  AddOpportunityEvidenceInput,
+  AppendOpportunityScoreInput,
   CoreContainer,
   ListingRecord,
   OpportunityScoreRecord,
+  ResearchRunServicePort,
   SellerRecord,
   SellerStats,
+  UpsertOpportunityInput,
 } from '@product-scout/core';
 
 /**
@@ -55,6 +59,9 @@ export interface OpportunityRepositoryPort {
   listEvidence(
     opportunityId: string,
   ): Array<{ opportunityId: string; evidenceId: string; dimension: string; weight: number }>;
+  upsert(input: UpsertOpportunityInput): Opportunity;
+  saveScore(input: AppendOpportunityScoreInput): OpportunityScoreRecord;
+  addEvidence(input: AddOpportunityEvidenceInput): void;
 }
 
 export interface ProfitRepositoryPort {
@@ -71,6 +78,8 @@ export interface EvidenceRepositoryPort {
 
 export interface ResearchServicePort {
   create(input: ResearchTaskInput): Promise<ResearchTask>;
+  start(taskId: string): Promise<ResearchTask>;
+  cancel(taskId: string): Promise<ResearchTask>;
   get(taskId: string): ResearchTask | undefined;
   steps(taskId: string): ResearchTaskStep[];
   list(input?: ResearchListInput): ResearchTask[];
@@ -94,6 +103,8 @@ export interface McpServices {
   profits: ProfitRepositoryPort;
   evidence: EvidenceRepositoryPort;
   research: ResearchServicePort;
+  /** Research-run blackboard used by the six research-run tools. */
+  runs: ResearchRunServicePort;
   reports: ReportRepositoryPort;
   /** Seller repository is optional so a trimmed deployment can still expose all other tools. */
   sellers?: SellerRepositoryPort;

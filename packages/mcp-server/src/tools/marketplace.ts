@@ -7,6 +7,7 @@ import {
   clampLimit,
   listingEvidenceIds,
   notFound,
+  recordArtifact,
   resultSchema,
   toListingSummary,
   unsupported,
@@ -99,12 +100,13 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         query: z.string().min(1),
         platform: z.string().min(1).optional(),
         limit: z.number().int().positive().max(100).optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         items: z.array(listingSummarySchema.extend({ evidenceIds: z.array(z.string().min(1)) })),
         total: z.number(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const limit = clampLimit(input.limit, 20, 100);
         const platform = input.platform?.trim().toLowerCase();
         const warnings: string[] = [];
@@ -123,13 +125,25 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           }
           return { ...toListingSummary(listing), evidenceIds };
         });
-        return {
+        const output = {
           status: items.length > 0 ? ('ok' as const) : ('not_found' as const),
           warnings,
           evidenceIds: uniqueStrings(items.flatMap((item) => item.evidenceIds)),
           items,
           total: filtered.length,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'search_marketplace_products',
+          'market',
+          {
+            query: input.query,
+            ...(input.platform === undefined ? {} : { platform: input.platform }),
+          },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -138,13 +152,13 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
       description:
         'Load one persisted listing, its latest observation snapshot, and the observation evidence ids behind it.',
       mutates: false,
-      input: z.object({ listingId: z.string().min(1) }),
+      input: z.object({ listingId: z.string().min(1), researchId: z.string().min(1).optional() }),
       output: resultSchema({
         listing: listingSummarySchema,
         latestObservation: observationSchema.optional(),
         observationCount: z.number(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listing = services.listings.findById(input.listingId);
         if (listing === undefined) {
           return notFound(`listing not found: ${input.listingId}`);
@@ -152,7 +166,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         const observations = services.observations.listByListing(listing.id);
         const latest = services.observations.latestForListing(listing.id);
         const evidenceIds = uniqueStrings(observations.map((entry) => entry.evidenceId));
-        return {
+        const output = {
           status: 'ok' as const,
           warnings:
             evidenceIds.length === 0 ? [`listing ${listing.id} has no observation evidence`] : [],
@@ -161,6 +175,15 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           ...(latest === undefined ? {} : { latestObservation: toObservation(latest) }),
           observationCount: observations.length,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_listing_detail',
+          'market',
+          { listingId: input.listingId },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -174,6 +197,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           sellerId: z.string().min(1).optional(),
           platform: z.string().min(1).optional(),
           externalId: z.string().min(1).optional(),
+          researchId: z.string().min(1).optional(),
         })
         .refine(
           (input) =>
@@ -199,9 +223,22 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         }),
         observations: z.array(sellerObservationSchema),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         if (services.sellers === undefined) {
-          return unsupported(['seller repository is not available in this deployment']);
+          const output = unsupported(['seller repository is not available in this deployment']);
+          await recordArtifact(
+            services,
+            input.researchId,
+            'get_seller_detail',
+            'market',
+            {
+              ...(input.sellerId === undefined ? {} : { sellerId: input.sellerId }),
+              ...(input.platform === undefined ? {} : { platform: input.platform }),
+              ...(input.externalId === undefined ? {} : { externalId: input.externalId }),
+            },
+            output,
+          );
+          return output;
         }
         const seller =
           input.sellerId !== undefined
@@ -218,7 +255,7 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         const stats = services.sellers.statsForSeller(seller.id);
         const observations = services.sellers.listObservations(seller.id);
         const evidenceIds = uniqueStrings(observations.map((entry) => entry.evidenceId));
-        return {
+        const output = {
           status: 'ok' as const,
           warnings:
             evidenceIds.length === 0 ? [`seller ${seller.id} has no observation evidence`] : [],
@@ -240,6 +277,15 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           },
           observations: observations.map(toSellerObservation),
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_seller_detail',
+          'market',
+          { sellerId: seller.id },
+          output,
+        );
+        return output;
       },
     }),
 
@@ -248,13 +294,23 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
       description:
         'Return persisted reviews for one listing. Reviews are not exposed through an application service yet.',
       mutates: false,
-      input: z.object({ listingId: z.string().min(1) }),
+      input: z.object({ listingId: z.string().min(1), researchId: z.string().min(1).optional() }),
       output: resultSchema({}),
-      handler: () =>
-        unsupported([
+      handler: async (input) => {
+        const output = unsupported([
           'review repository is not exposed as an MCP application service',
           'no review rows were read or synthesized',
-        ]),
+        ]);
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_listing_reviews',
+          'market',
+          { listingId: input.listingId },
+          output,
+        );
+        return output;
+      },
     }),
 
     defineTool({
@@ -266,12 +322,13 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
         listingId: z.string().min(1),
         from: z.string().optional(),
         to: z.string().optional(),
+        researchId: z.string().min(1).optional(),
       }),
       output: resultSchema({
         observations: z.array(observationSchema),
         count: z.number(),
       }),
-      handler: (input) => {
+      handler: async (input) => {
         const listing = services.listings.findById(input.listingId);
         if (listing === undefined) {
           return notFound(`listing not found: ${input.listingId}`);
@@ -280,13 +337,26 @@ export function marketplaceTools(services: McpServices): McpToolDefinition[] {
           ...(input.from === undefined ? {} : { from: input.from }),
           ...(input.to === undefined ? {} : { to: input.to }),
         });
-        return {
+        const output = {
           status: 'ok' as const,
           warnings: observations.length === 0 ? [`listing ${listing.id} has no observations`] : [],
           evidenceIds: uniqueStrings(observations.map((entry) => entry.evidenceId)),
           observations: observations.map(toObservation),
           count: observations.length,
         };
+        await recordArtifact(
+          services,
+          input.researchId,
+          'get_listing_observations',
+          'market',
+          {
+            listingId: input.listingId,
+            ...(input.from === undefined ? {} : { from: input.from }),
+            ...(input.to === undefined ? {} : { to: input.to }),
+          },
+          output,
+        );
+        return output;
       },
     }),
   ];

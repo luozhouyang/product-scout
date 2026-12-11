@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, resolve, sep } from 'node:path';
 
+import type { ReportWriterPort } from '@product-scout/core';
 import {
   ResearchReportSchema,
   type ReportFormat,
@@ -250,6 +251,24 @@ export class ReportService {
       evidenceIds,
     });
   }
+}
+
+/**
+ * Adapts the run service's report writer to this service. The run document is
+ * format-neutral; the desktop persists it as Markdown and lets the user export
+ * another format later from the reports screen.
+ */
+export function createReportWriter(reportService: ReportService): ReportWriterPort {
+  return {
+    async write({ researchId, document, evidenceIds }) {
+      const report = await reportService.export('markdown', {
+        ...document,
+        taskId: researchId,
+        evidenceIds,
+      });
+      return { reportId: report.id, filePath: report.filePath };
+    },
+  };
 }
 
 /** Functional wrapper matching the brief's `exportReport(format, data, destination)`. */

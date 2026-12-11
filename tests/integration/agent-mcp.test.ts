@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   EXPECTED_TOOL_NAMES,
   createFakeServices,
+  testCreatedTask,
   testListing,
-  testTask,
 } from '../../packages/mcp-server/src/testing.ts';
 
 interface ExecutableTool {
@@ -76,17 +76,17 @@ async function callTool(
 }
 
 describe('in-process MCP tool set', () => {
-  it('exposes exactly the 27 research tools through the AI SDK adapter', async () => {
+  it('exposes exactly the 33 research tools through the AI SDK adapter', async () => {
     const { definitions, toolSet } = await createClient();
 
     expect(definitions.map((definition) => definition.name)).toEqual([...EXPECTED_TOOL_NAMES]);
     expect(Object.keys(toolSet)).toEqual([...EXPECTED_TOOL_NAMES]);
-    expect(new Set(definitions.map((definition) => definition.name)).size).toBe(27);
+    expect(new Set(definitions.map((definition) => definition.name)).size).toBe(33);
     expect(definitions.every((definition) => definition.input !== undefined)).toBe(true);
     expect(definitions.every((definition) => definition.output !== undefined)).toBe(true);
     expect(
       definitions.filter((definition) => definition.mutates).map((definition) => definition.name),
-    ).toEqual(['create_research_task']);
+    ).toEqual(['create_research_task', 'start_research', 'cancel_research']);
   });
 
   it('rejects invalid input through the same Zod schemas the model sees', async () => {
@@ -174,7 +174,7 @@ describe('in-process MCP tool set', () => {
       platforms: ['etsy'],
     })) as { status: string; task: { id: string } };
     expect(created.status).toBe('ok');
-    expect(created.task.id).toBe(testTask.id);
+    expect(created.task.id).toBe(testCreatedTask.id);
 
     const registry = createToolRegistry(createFakeServices());
     await expect(
@@ -187,7 +187,7 @@ describe('in-process MCP tool set', () => {
       { confirmed: true },
     )) as { status: string; task: { id: string } };
     expect(confirmed.status).toBe('ok');
-    expect(confirmed.task.id).toBe(testTask.id);
+    expect(confirmed.task.id).toBe(testCreatedTask.id);
   });
 
   it('rejects unknown tools and sanitizes unknown failures', async () => {

@@ -45,6 +45,40 @@ tools:
 - 平台推荐算法、流量分配与个性化定价规则。
 - 任何需要登录、下单或调用私有接口才能获得的数据。
 
+## Default plan
+
+1. 先判定页面类型（search / product / store / review），再决定可提取字段。
+2. 用 `search_marketplace_products` 取搜索结果，筛出候选商品。
+3. 用 `get_listing_detail`、`get_seller_detail` 与 `get_listing_reviews` 补齐详情、公开店铺与评论。
+4. 用 `get_listing_observations` 重复观测需要的商品，保留 `observedAt` 形成时间点。
+5. 输出 `PlatformEvidence`，把平台不公开的指标列入 `unavailableMetrics`。
+
+**偏离**：评论页不可用时跳过评论，保留商品与店铺层面证据；搜索结果已覆盖目标价格带时，不逐条打开商品详情。
+
+**提前停止**：已覆盖研究目标所需的关键词与价格带时停止翻页；遇到阻断按 Stop Rules 立即停止该页面。
+
+## Decision policies
+
+- only public pages.
+- selector failures → `EXTRACTION_FAILED`.
+- never bypass controls.
+- observations carry `observedAt`.
+
+此外：折扣展示价只是观测时点价格，不得视为长期成交价；评论数不得换算为销量或订单数。
+
+## Stop conditions
+
+- 阻断条件（验证码、登录墙、401/403/429、额外条款）以 **Stop Rules** 为准：触发任一条即停止该页面，保留部分证据与 `stopReason`，不再重试。
+- 新增页面只重复已有字段与价格区间：停止采集，转入输出。
+
+## Reading run state
+
+- 先调 `get_research_context`：`coverage.listings`、`coverage.sellers`、`coverage.observationPoints` 决定还要采集哪些页面。
+- `gaps` 的 `message` 与 `blocks` 说明缺什么（关键词、页面或观测）；读完后自己从已注册工具中选择下一步采集调用。
+- `unknowns` 中平台不公开的指标保持 unknown，不要用折扣强度或评论数填补。
+- `check_research` 的 `error`（如缺 `observedAt`、越权指标）必须修复；`finalize_research` 拒绝时按 findings 调整或由用户选择 `allowInconclusive`。
+- 校准日期过期或页面结构变化时，在输出中记录并用 `note_finding`（kind=`constraint`）标注。
+
 ## Selector Calibration
 
 - 选择器校准日期：**2026-12-08**。
@@ -57,12 +91,11 @@ tools:
 - 收到 **401/403**：立即停止并记录状态码，提示用户检查会话或权限。
 - 收到 **429**：立即停止，尊重 `Retry-After`；不得并发重试、切换 IP 或伪造请求头。
 - 页面要求同意额外条款或地区限制：停止并说明原因。
-- 连续两次提取为空：停止该页面，标记选择器可能过期。
+- 连续两次提取为空：停止该页面，返回 `EXTRACTION_FAILED`，标记选择器可能过期。
 
 ## Evidence Rules
 
 - 折扣展示价是观测时点价格，不得视为长期成交价。
-- 评论数只能作为公开互动指标，不得换算为销量或订单数。
 - 搜索结果排名是观测时点快照，不得解释为平台流量分配结论。
 - 页面未展示的字段一律 `unknown`；不得从图片、标题或店铺名推断。
 - 每个平台结论引用具体页面类型与观测时间。

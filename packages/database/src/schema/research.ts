@@ -4,6 +4,7 @@ export const researchTasks = sqliteTable(
   'research_tasks',
   {
     id: text('id').primaryKey(),
+    runId: text('run_id'),
     name: text('name').notNull(),
     status: text('status').notNull(),
     inputJson: text('input_json').notNull().default('{}'),
@@ -44,6 +45,7 @@ export const researchReports = sqliteTable(
   'research_reports',
   {
     id: text('id').primaryKey(),
+    runId: text('run_id'),
     taskId: text('task_id').notNull(),
     opportunityIdsJson: text('opportunity_ids_json').notNull().default('[]'),
     format: text('format').notNull(),

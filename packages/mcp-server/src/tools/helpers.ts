@@ -1,3 +1,4 @@
+import type { ResearchArtifact, ResearchArtifactKind } from '@product-scout/contracts';
 import type { ListingRecord } from '@product-scout/core';
 import { z } from 'zod';
 
@@ -114,6 +115,56 @@ export function collectEvidenceIds(value: unknown, depth = 0): string[] {
       key === 'evidenceIds' ? [] : collectEvidenceIds(entry, depth + 1),
     ),
   ]);
+}
+
+/**
+ * Persists a tool's analysis output as a research artifact when the caller
+ * supplies a research id and the output carries evidence. Without a research
+ * id the tool stays a pure read; evidence-free output is not recorded because
+ * the critic would flag every such artifact as an unsupported claim, which can
+ * block conclusive publish.
+ */
+export async function recordArtifact(
+  services: McpServices,
+  researchId: string | undefined,
+  tool: string,
+  kind: ResearchArtifactKind,
+  scope: Record<string, unknown>,
+  output: unknown,
+): Promise<ResearchArtifact | undefined> {
+  if (researchId === undefined) {
+    return undefined;
+  }
+  const evidenceIds = collectEvidenceIds(output);
+  if (evidenceIds.length === 0) {
+    return undefined;
+  }
+  return services.runs.recordArtifact({
+    researchId,
+    kind,
+    // The tool name scopes staleness: a newer read from one tool must not
+    // invalidate a different read tool's artifact of the same kind.
+    scope: { tool, ...scope },
+    output,
+    evidenceIds,
+    // Missing-data notes are first-class unknowns so the next agent turn
+    // sees what the tool could not read, not only coverage-derived gaps.
+    unknowns: outputWarnings(output),
+  });
+}
+
+/** Warning strings a tool attached to its output, used as artifact unknowns. */
+export function outputWarnings(output: unknown): string[] {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) {
+    return [];
+  }
+  const warnings = (output as Record<string, unknown>)['warnings'];
+  if (!Array.isArray(warnings)) {
+    return [];
+  }
+  return uniqueStrings(
+    warnings.filter((warning): warning is string => typeof warning === 'string'),
+  );
 }
 
 /** Case-insensitive substring match used by local supplier/listing filters. */

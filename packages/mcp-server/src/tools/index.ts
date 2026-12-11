@@ -1,29 +1,52 @@
 import type { McpServices } from '../services.ts';
-import { ToolRegistry } from '../tool-registry.ts';
+import { ToolRegistry, type McpToolDefinition } from '../tool-registry.ts';
+import { resolveToolset, type ToolsetName } from '../toolset.ts';
 import { entryStrategyTools } from './entry-strategy.ts';
 import { marketIntelligenceTools } from './market-intelligence.ts';
 import { marketplaceTools } from './marketplace.ts';
 import { profitTools } from './profit.ts';
 import { researchManagementTools } from './research-management.ts';
+import { researchRunTools } from './research-run.ts';
 import { trendTools } from './trends.ts';
 
-/** The 27 §13.3 tools, in their canonical group order. */
-export function registerResearchTools(registry: ToolRegistry, services: McpServices): ToolRegistry {
-  for (const definition of [
+export interface ToolRegistryOptions {
+  /** Which tool-surface budget to expose; defaults to the full 33-tool set. */
+  toolset?: ToolsetName;
+}
+
+/** The 33 §13.3 tools, in their canonical group order. */
+export function createResearchToolDefinitions(services: McpServices): McpToolDefinition[] {
+  return [
     ...marketplaceTools(services),
     ...trendTools(services),
     ...marketIntelligenceTools(services),
     ...profitTools(services),
     ...entryStrategyTools(services),
     ...researchManagementTools(services),
-  ]) {
+    ...researchRunTools(services),
+  ];
+}
+
+export function registerResearchTools(
+  registry: ToolRegistry,
+  services: McpServices,
+  options: ToolRegistryOptions = {},
+): ToolRegistry {
+  const definitions = resolveToolset(
+    options.toolset ?? 'full',
+    createResearchToolDefinitions(services),
+  );
+  for (const definition of definitions) {
     registry.register(definition);
   }
   return registry;
 }
 
-export function createToolRegistry(services: McpServices): ToolRegistry {
-  return registerResearchTools(new ToolRegistry(), services);
+export function createToolRegistry(
+  services: McpServices,
+  options: ToolRegistryOptions = {},
+): ToolRegistry {
+  return registerResearchTools(new ToolRegistry(), services, options);
 }
 
 export {
@@ -32,6 +55,7 @@ export {
   marketplaceTools,
   profitTools,
   researchManagementTools,
+  researchRunTools,
   trendTools,
 };
 export { ToolRegistry } from '../tool-registry.ts';

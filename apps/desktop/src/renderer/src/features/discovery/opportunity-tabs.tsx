@@ -422,7 +422,7 @@ function EntryStrategyTab({
         className="border-0 px-0 py-4"
       />
       <a
-        href="#/research/new"
+        href="#/research"
         className="w-fit text-sm font-medium text-primary underline-offset-4 hover:underline"
       >
         {t('discovery.entryStrategy.planResearch')}

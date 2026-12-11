@@ -14,5 +14,6 @@ export * from './repositories/opportunity-repository.ts';
 export * from './repositories/platform-repository.ts';
 export * from './repositories/profit-repository.ts';
 export * from './repositories/research-repository.ts';
+export * from './repositories/research-run-repository.ts';
 export * from './repositories/review-repository.ts';
 export * from './repositories/seller-repository.ts';

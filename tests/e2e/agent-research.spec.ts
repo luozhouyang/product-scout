@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { CORE_TOOL_NAMES } from '../../packages/mcp-server/src/toolset.ts';
 import {
   MOCK_ANSWER,
   startMockOpenAIServer,
@@ -19,9 +20,10 @@ import { switchToEnglish } from './locale.ts';
  * `AgentService`, an OpenAI-compatible stub streams the answer, and the session
  * is read back from history after the run.
  *
- * The desktop now wires the in-process MCP client, so the request advertises
- * the full 27-tool registry. A pass-through proxy captures that request body
- * and asserts the advertised tools without depending on a live LLM. Tool-call
+ * The desktop now wires the in-process MCP client with the default core budget,
+ * so the request advertises the 15 core tools plus the in-process `load_skill`.
+ * A pass-through proxy captures that request body and asserts the advertised
+ * tools without depending on a live LLM. Tool-call
  * cards and the plan timeline still need a stub that returns a tool call; that
  * is deliberately left to a dedicated test rather than simulated here.
  */
@@ -290,41 +292,47 @@ test('streams a research answer and keeps the session in history', async () => {
     }
 
     await page.evaluate(() => {
-      window.location.hash = '#/research/new';
+      window.location.hash = '#/research';
     });
-    await expect(page.getByRole('heading', { name: 'New Research' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Research sessions' })).toBeVisible();
+    await expect(page.getByLabel('Research question or goal')).toBeVisible();
 
-    await page.getByLabel('Research goal').fill(GOAL);
-    await page.getByRole('button', { name: 'Start research' }).click();
+    await page.getByLabel('Research question or goal').fill(GOAL);
+    await page.getByLabel('Research question or goal').press('Enter');
 
     // The text answer is the only success signal available without tools.
     await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(GOAL, { exact: false }).first()).toBeVisible();
 
-    // Reload-independent history: navigate away and reopen the persisted run.
-    await page.evaluate(() => {
-      window.location.hash = '#/research/history';
-    });
-    await expect(page.getByRole('heading', { name: 'Research History' })).toBeVisible();
+    // Reload-independent history: the deep link resumes the run, then the rail
+    // reopens it after an explicit new-research reset.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
 
-    await page
-      .getByRole('button', { name: new RegExp(escapeRegExp(GOAL)) })
-      .first()
-      .click();
+    await page.getByRole('button', { name: 'New research', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    const historyItem = page.getByRole('button', { name: new RegExp(escapeRegExp(GOAL)) });
+    await expect(historyItem.first()).toBeVisible({ timeout: 30_000 });
+
+    await historyItem.first().click();
     await expect(page.getByText(GOAL, { exact: false }).first()).toBeVisible();
     await expect(page.getByText(MOCK_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });
 
-    // The request carries the same 27 definitions the in-process MCP client
-    // exposes; no live model or tool call is required to verify the wiring.
+    // A fresh user-data directory means the default core budget: the 15 core
+    // definitions plus `load_skill`, which the desktop adds beside the client's
+    // tools. No live model or tool call is required to verify the wiring. The
+    // full 33-tool surface is covered by `toolset.test.ts`; flipping this run to
+    // it would duplicate the whole launch harness for one assertion.
     const advertised = advertisedToolNames(proxy.lastRequest());
-    expect(advertised).toHaveLength(27);
-    expect(advertised).toEqual(
-      expect.arrayContaining([
-        'search_marketplace_products',
-        'analyze_competition',
-        'create_research_task',
-        'generate_research_report',
-      ]),
+    expect(advertised).toHaveLength(CORE_TOOL_NAMES.length + 1);
+    expect(advertised).toEqual(expect.arrayContaining([...CORE_TOOL_NAMES, 'load_skill']));
+    expect(advertised).not.toEqual(
+      expect.arrayContaining(['create_research_task', 'generate_research_report']),
     );
 
     // Tool cards and the plan timeline still need a stub that emits a tool

@@ -2,15 +2,32 @@ import type {
   Evidence,
   ListingObservation,
   Opportunity,
+  ResearchArtifact,
+  ResearchContext,
+  ResearchCriticReport,
+  ResearchPublishResult,
   ResearchReport,
+  ResearchRun,
+  ResearchRunNote,
   ResearchTask,
   ResearchTaskStep,
   SellerObservation,
 } from '@product-scout/contracts';
-import type { ListingRecord, OpportunityScoreRecord, SellerRecord } from '@product-scout/core';
+import type {
+  AddOpportunityEvidenceInput,
+  AppendOpportunityScoreInput,
+  ListingRecord,
+  OpportunityScoreRecord,
+  OpportunityWriterPort,
+  RecordResearchEventInput,
+  ResearchRunServicePort,
+  SellerRecord,
+  UpsertOpportunityInput,
+} from '@product-scout/core';
 import {
   analyzeCompetition,
   analyzeCustomerSegments,
+  createOpportunityWriter,
   calculateBreakEvenPrice,
   calculateProfit,
   discoverProductOpportunities,
@@ -21,8 +38,9 @@ import {
   simulateProfit,
   validateMarket,
 } from '@product-scout/core';
+import { AppError } from '@product-scout/shared';
 
-import type { McpServices } from './services.ts';
+import type { McpServices, OpportunityRepositoryPort } from './services.ts';
 
 export const NOW = '2026-12-08T00:00:00.000Z';
 
@@ -130,6 +148,33 @@ export const testReport: ResearchReport = {
   evidenceIds: ['ev-1'],
 };
 
+export const testRun: ResearchRun = {
+  id: 'r1',
+  sessionId: 'sess-1',
+  objective: 'find wall art opportunities',
+  markets: ['US'],
+  platforms: ['etsy'],
+  constraints: {},
+  status: 'open',
+  createdAt: NOW,
+};
+
+/** Task returned by the fake research service's `create`; `start_research` links it to run r1. */
+export const testCreatedTask: ResearchTask = { ...testTask, id: 't1' };
+
+export const testArtifact: ResearchArtifact = {
+  id: 'ra-1',
+  researchId: 'r1',
+  kind: 'market',
+  scope: {},
+  output: { demand: 'high' },
+  evidenceIds: ['ev-1'],
+  unknowns: [],
+  inputHash: 'hash-1',
+  status: 'fresh',
+  computedAt: NOW,
+};
+
 export const testEvidence: Evidence = {
   id: 'ev-1',
   sourceType: 'marketplace',
@@ -145,14 +190,204 @@ export const testEvidence: Evidence = {
   metadata: {},
 };
 
+type SaveRunReportInput = Parameters<ResearchRunServicePort['saveReport']>[0];
+
+/** Fake research-run service that exposes the arrays it mutates to tests. */
+export interface FakeResearchRuns extends ResearchRunServicePort {
+  notes: ResearchRunNote[];
+  artifacts: ResearchArtifact[];
+  opportunities: unknown[];
+  events: RecordResearchEventInput[];
+  taskIds: string[];
+  published: ResearchPublishResult[];
+}
+
+/**
+ * Deterministic research-run blackboard: one listing, two observation points
+ * and no gaps, so tools can be exercised without a database.
+ */
+export type FakeOpportunityRepository = OpportunityRepositoryPort & {
+  /** Every upsert input the discovery tools persisted. */
+  written: UpsertOpportunityInput[];
+  scores: AppendOpportunityScoreInput[];
+  evidenceLinks: AddOpportunityEvidenceInput[];
+};
+
+/** In-memory opportunity repository whose writes stay inspectable. */
+export function createFakeOpportunities(): FakeOpportunityRepository {
+  const written: UpsertOpportunityInput[] = [];
+  const scores: AppendOpportunityScoreInput[] = [];
+  const evidenceLinks: AddOpportunityEvidenceInput[] = [];
+
+  return {
+    written,
+    scores,
+    evidenceLinks,
+    findById: (id) => {
+      const match = written.find((opportunity) => opportunity.id === id);
+      if (match === undefined) {
+        return id === testOpportunity.id ? testOpportunity : undefined;
+      }
+      return { ...testOpportunity, ...match, createdAt: match.createdAt ?? NOW };
+    },
+    listByStatus: () => [testOpportunity],
+    listByNiche: () => [testOpportunity],
+    listScores: () => [testScore],
+    listEvidence: () => [
+      { opportunityId: 'op-1', evidenceId: 'ev-score', dimension: 'demand', weight: 1 },
+    ],
+    upsert: (input) => {
+      const existing = written.findIndex((opportunity) => opportunity.id === input.id);
+      if (existing === -1) {
+        written.push(input);
+      } else {
+        written[existing] = input;
+      }
+      return { ...testOpportunity, ...input, createdAt: input.createdAt ?? NOW };
+    },
+    saveScore: (input) => {
+      scores.push(input);
+      return {
+        id: input.id,
+        opportunityId: input.opportunityId,
+        dimension: input.dimension,
+        score: input.score,
+        weight: input.weight ?? 1,
+        evidenceIds: [...(input.evidenceIds ?? [])],
+        createdAt: input.createdAt ?? NOW,
+      };
+    },
+    addEvidence: (input) => {
+      evidenceLinks.push(input);
+    },
+  };
+}
+
+export function createFakeRuns(opportunityWriter?: OpportunityWriterPort): FakeResearchRuns {
+  const notes: ResearchRunNote[] = [];
+  const artifacts: ResearchArtifact[] = [];
+  const opportunities: unknown[] = [];
+  const events: RecordResearchEventInput[] = [];
+  const taskIds: string[] = [];
+  const published: ResearchPublishResult[] = [];
+
+  return {
+    notes,
+    artifacts,
+    opportunities,
+    events,
+    taskIds,
+    published,
+    create: (input) => ({
+      ...testRun,
+      objective: input.objective,
+      markets: [...(input.markets ?? [])],
+      platforms: [...(input.platforms ?? [])],
+      ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+    }),
+    getBySession: (sessionId) => (sessionId === testRun.sessionId ? testRun : undefined),
+    updateObjective: (researchId, objective) => {
+      notes.push({
+        id: 'rn-' + (notes.length + 1),
+        researchId,
+        kind: 'objective',
+        content: objective,
+        evidenceIds: [],
+        createdAt: NOW,
+      });
+      return { ...testRun, id: researchId, objective };
+    },
+    getContext: (researchId): ResearchContext => ({
+      research: { ...testRun, id: researchId },
+      coverage: { listings: 1, priced: 1, sellers: 1, observationPoints: 2, reviews: 1 },
+      unknowns: [],
+      gaps: [],
+      artifacts: [...artifacts],
+      notes: [...notes],
+      budget: { toolCalls: events.length, collections: 0, elapsedMs: 0 },
+    }),
+    note: (researchId, kind, content, evidenceIds = []) => {
+      const note: ResearchRunNote = {
+        id: 'rn-' + (notes.length + 1),
+        researchId,
+        kind,
+        content,
+        evidenceIds: [...evidenceIds],
+        createdAt: NOW,
+      };
+      notes.push(note);
+      return note;
+    },
+    recordArtifact: (input) => {
+      const artifact: ResearchArtifact = {
+        id: 'ra-' + (artifacts.length + 1),
+        researchId: input.researchId,
+        kind: input.kind,
+        scope: input.scope as ResearchArtifact['scope'],
+        output: input.output,
+        evidenceIds: [...(input.evidenceIds ?? [])],
+        unknowns: [...(input.unknowns ?? [])],
+        inputHash: 'hash-' + (artifacts.length + 1),
+        status: 'fresh',
+        computedAt: NOW,
+      };
+      artifacts.push(artifact);
+      return artifact;
+    },
+    review: (): ResearchCriticReport => ({ findings: [], checkedAt: NOW }),
+    finalize: async (_researchId, options = {}) => {
+      if (options.allowInconclusive !== true) {
+        throw new AppError('CONTRACT_REFUSED', 'stale artifact');
+      }
+      const result: ResearchPublishResult = {
+        status: 'inconclusive',
+        reportId: 'rp-1',
+        filePath: '/tmp/rp-1.md',
+        confidence: 0.5,
+        unknowns: [],
+        nextDataToCollect: [],
+        findings: [],
+      };
+      published.push(result);
+      return result;
+    },
+    persistOpportunities: (researchId, items, evidenceIds) => {
+      opportunities.push(...items);
+      opportunityWriter?.persistOpportunities({
+        researchId,
+        markets: testRun.markets,
+        platforms: testRun.platforms,
+        opportunities: items,
+        evidenceIds,
+      });
+    },
+    linkTask: (_researchId, taskId) => {
+      taskIds.push(taskId);
+      return true;
+    },
+    listTaskIds: () => [...taskIds],
+    saveReport: (_input: SaveRunReportInput) => undefined,
+    recordEvent: (input) => {
+      events.push(input);
+    },
+  };
+}
+
+/** `McpServices` with the fake run service, whose arrays tests can inspect. */
+export interface FakeMcpServices extends McpServices {
+  runs: FakeResearchRuns;
+  opportunities: FakeOpportunityRepository;
+}
+
 /**
  * Network- and database-free services for tests.
  *
  * Repositories return one deterministic listing/seller/task; the intelligence
  * and profit engines are the real deterministic implementations.
  */
-export function createFakeServices(overrides: Partial<McpServices> = {}): McpServices {
-  const base: McpServices = {
+export function createFakeServices(overrides: Partial<FakeMcpServices> = {}): FakeMcpServices {
+  const opportunities = createFakeOpportunities();
+  const base: FakeMcpServices = {
     listings: {
       findById: (id) => (id === testListing.id ? testListing : undefined),
       search: (_query, limit = 20) => [testListing].slice(0, limit),
@@ -163,15 +398,7 @@ export function createFakeServices(overrides: Partial<McpServices> = {}): McpSer
       latestForListing: (listingId) =>
         listingId === testObservation.listingId ? testObservation : undefined,
     },
-    opportunities: {
-      findById: (id) => (id === testOpportunity.id ? testOpportunity : undefined),
-      listByStatus: () => [testOpportunity],
-      listByNiche: () => [testOpportunity],
-      listScores: () => [testScore],
-      listEvidence: () => [
-        { opportunityId: 'op-1', evidenceId: 'ev-score', dimension: 'demand', weight: 1 },
-      ],
-    },
+    opportunities,
     profits: {
       findSupplier: () => undefined,
       listSuppliers: () => [],
@@ -183,11 +410,14 @@ export function createFakeServices(overrides: Partial<McpServices> = {}): McpSer
       listBySource: () => [],
     },
     research: {
-      create: async () => testTask,
+      create: async () => testCreatedTask,
+      start: async () => ({ ...testTask, status: 'running' }),
+      cancel: async () => ({ ...testTask, status: 'cancelled' }),
       get: (id) => (id === testTask.id ? testTask : undefined),
       steps: () => [testStep],
       list: () => [testTask],
     },
+    runs: createFakeRuns(createOpportunityWriter(opportunities)),
     reports: {
       findReport: (id) => (id === testReport.id ? testReport : undefined),
       listReports: () => [testReport],
@@ -257,4 +487,10 @@ export const EXPECTED_TOOL_NAMES = [
   'get_research_task',
   'get_research_results',
   'generate_research_report',
+  'start_research',
+  'cancel_research',
+  'get_research_context',
+  'check_research',
+  'note_finding',
+  'finalize_research',
 ] as const;

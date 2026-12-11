@@ -1028,6 +1028,96 @@ describe('AgentChat', () => {
     expect(JSON.stringify(sendMessages.mock.calls[1]?.[0]?.messages)).toContain('Second goal');
   });
 
+  it('renders a caller-supplied composer instead of the built-in one', async () => {
+    const user = userEvent.setup();
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+    let result: boolean | undefined;
+
+    renderEn(
+      <AgentChat
+        sessionId="session-custom-composer"
+        transport={transport}
+        resume={false}
+        renderComposer={(api) => (
+          <button
+            type="button"
+            onClick={() => {
+              void api.send('Research wall art').then((sent) => {
+                result = sent;
+              });
+            }}
+          >
+            Custom send
+          </button>
+        )}
+      />,
+    );
+
+    // The built-in textarea and its Send button are replaced, not duplicated.
+    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Custom send' }));
+
+    await waitFor(() => {
+      expect(sendMessages).toHaveBeenCalledTimes(1);
+    });
+    expect(JSON.stringify(sendMessages.mock.calls[0]?.[0]?.messages)).toContain(
+      'Research wall art',
+    );
+    await waitFor(() => {
+      expect(result).toBe(true);
+    });
+  });
+
+  it('rejects a custom composer send when no provider is configured', async () => {
+    const user = userEvent.setup();
+    const sendMessages = vi.fn(
+      async (_options: Parameters<ChatTransport<AgentUIMessage>['sendMessages']>[0]) =>
+        closedStream(),
+    );
+    const transport: ChatTransport<AgentUIMessage> = {
+      sendMessages,
+      reconnectToStream: async () => null,
+    };
+    let result: boolean | undefined;
+
+    renderEn(
+      <AgentChat
+        sessionId="session-custom-no-provider"
+        transport={transport}
+        providers={[]}
+        resume={false}
+        renderComposer={(api) => (
+          <button
+            type="button"
+            onClick={() => {
+              void api.send('Research wall art').then((sent) => {
+                result = sent;
+              });
+            }}
+          >
+            Custom send
+          </button>
+        )}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Custom send' }));
+
+    await waitFor(() => {
+      expect(result).toBe(false);
+    });
+    expect(sendMessages).not.toHaveBeenCalled();
+  });
+
   it('shows the destructive error banner and keeps the prompt', async () => {
     const user = userEvent.setup();
     const transport: ChatTransport<AgentUIMessage> = {

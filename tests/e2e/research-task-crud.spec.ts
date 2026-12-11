@@ -8,13 +8,13 @@ import { dirname, join } from 'node:path';
 import { seedDesktopUserData } from './seed-desktop.ts';
 
 /**
- * Research task CRUD over the built desktop app.
+ * Legacy research task view over the built desktop app.
  *
- * The seeded user-data directory owns one completed task and one generated
- * report file. This spec renames the task through the running/detail controls,
- * reloads to prove the rename persisted, then deletes it with the two-step
- * confirmation. A deleted task must become unavailable and its report file must
- * disappear from disk.
+ * The seeded user-data directory owns one completed collection task and one
+ * generated report file. The old running/detail pages were replaced by the
+ * single #/research shell, so this spec opens the read-only legacy dialog from
+ * the rail and checks that the task detail and its generated report render
+ * without inventing step records the IPC contract does not expose.
  *
  * The spec skips (never fails) when the desktop build output or the Electron
  * binary is unavailable, matching the other Electron E2E specs.
@@ -25,7 +25,6 @@ const MAIN_ENTRY = join(PROJECT_ROOT, 'apps', 'desktop', 'out', 'main', 'index.j
 const RENDERER_ENTRY = join(PROJECT_ROOT, 'apps', 'desktop', 'out', 'renderer', 'index.html');
 
 const SEEDED_TASK_NAME = 'Botanical wall art validation';
-const RENAMED_TASK_NAME = 'Botanical wall art validation renamed';
 
 function desktopRequire(): NodeJS.Require {
   return createRequire(join(PROJECT_ROOT, 'apps', 'desktop', 'package.json'));
@@ -118,7 +117,7 @@ async function switchToEnglish(page: Page): Promise<void> {
   await expect(english).toHaveAttribute('aria-pressed', 'true');
 }
 
-test('renames and deletes a seeded research task with confirmation', async () => {
+test('shows a seeded legacy research task and its report in the read-only dialog', async () => {
   test.setTimeout(120_000);
 
   if (!existsSync(MAIN_ENTRY) || !existsSync(RENDERER_ENTRY)) {
@@ -173,57 +172,33 @@ test('renames and deletes a seeded research task with confirmation', async () =>
     await expect(page).toHaveTitle('Product Intelligence', { timeout: 30_000 });
     await switchToEnglish(page);
 
-    // The seeded task is completed, so the detail route renders its persisted
-    // diagnostics plus the rename/delete controls.
-    const taskHash = `#/research/running?taskId=${seed.ids.task}`;
-    await goTo(page, taskHash);
-    await expect(page.getByRole('heading', { name: SEEDED_TASK_NAME, exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
+    // The old running/detail pages are gone: #/research is the only research
+    // shell, and legacy collection tasks live in the read-only rail dialog.
+    await goTo(page, '#/research');
+    await expect(
+      page.getByRole('heading', { name: 'Start with a research question' }),
+    ).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Research sessions' })).toBeVisible();
 
-    // Rename through the running controls, then reload to prove persistence.
-    await page.getByRole('button', { name: `Rename ${SEEDED_TASK_NAME}`, exact: true }).click();
-    const nameInput = page.getByLabel('Task name', { exact: true });
-    await expect(nameInput).toHaveValue(SEEDED_TASK_NAME);
-    await nameInput.fill(RENAMED_TASK_NAME);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Research task renamed.', { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByRole('heading', { name: RENAMED_TASK_NAME, exact: true })).toBeVisible();
-
-    await goTo(page, taskHash);
-    await expect(page.getByRole('heading', { name: RENAMED_TASK_NAME, exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByRole('heading', { name: SEEDED_TASK_NAME, exact: true })).toHaveCount(0);
-
-    // Delete with the two-step confirmation. The detail query must then fail,
-    // and the task's generated report file must be gone from disk.
-    await page.getByRole('button', { name: `Delete ${RENAMED_TASK_NAME}`, exact: true }).click();
-    const dialog = page.getByRole('alertdialog', { name: 'Delete research task?', exact: true });
+    await page.getByRole('button', { name: 'Legacy collection tasks', exact: true }).click();
+    const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Confirm delete', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: 'Legacy collection tasks' })).toBeVisible();
+    await expect(dialog.getByText('Select a task', { exact: true })).toBeVisible();
 
-    await expect(page.getByText('Task details unavailable', { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    expect(existsSync(seed.reportPath)).toBe(false);
+    await dialog.getByRole('button', { name: new RegExp(SEEDED_TASK_NAME) }).click();
+    await expect(
+      dialog.getByText('Goal: Validate botanical wall art demand on Etsy and Temu', {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(dialog.getByText('Completed', { exact: true }).first()).toBeVisible();
 
-    // A fresh load of the same deep link stays unavailable instead of showing
-    // cached rows, and an empty list no longer offers a fallback task.
-    await goTo(page, taskHash);
-    await expect(page.getByText('Task details unavailable', { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByRole('heading', { name: RENAMED_TASK_NAME, exact: true })).toHaveCount(
-      0,
-    );
-
-    await goTo(page, '#/research/running');
-    await expect(page.getByText('No research task selected', { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
+    // `research.get` carries no step records today, so the monitor states that
+    // honestly instead of inventing progress from the task status.
+    await expect(dialog.getByText('No step records yet.', { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/markdown · generated/i)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Open report', exact: true })).toBeVisible();
 
     expect(pageErrors, `Uncaught renderer errors:\n${pageErrors.join('\n')}`).toEqual([]);
   } finally {

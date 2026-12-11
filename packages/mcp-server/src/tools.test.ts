@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import { createToolRegistry } from './tools/index.ts';
-import { EXPECTED_TOOL_NAMES, createFakeServices, testListing, testTask } from './testing.ts';
+import {
+  EXPECTED_TOOL_NAMES,
+  createFakeServices,
+  testCreatedTask,
+  testListing,
+  testTask,
+} from './testing.ts';
 
 const now = { now: () => new Date('2026-12-08T00:00:00.000Z') };
 
 describe('research tool definitions', () => {
-  it('registers exactly the 27 §13.3 tools', () => {
+  it('registers exactly the 33 §13.3 tools', () => {
     const registry = createToolRegistry(createFakeServices());
     expect(registry.names).toEqual([...EXPECTED_TOOL_NAMES]);
-    expect(new Set(registry.names).size).toBe(27);
+    expect(new Set(registry.names).size).toBe(33);
   });
 
   it('returns listing evidence from marketplace search', async () => {
@@ -100,7 +106,7 @@ describe('research tool definitions', () => {
     )) as { status: string; task: { id: string } };
 
     expect(result.status).toBe('ok');
-    expect(result.task.id).toBe(testTask.id);
+    expect(result.task.id).toBe(testCreatedTask.id);
   });
 
   it('renders a persisted task report without inventing sections', async () => {
