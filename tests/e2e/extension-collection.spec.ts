@@ -86,6 +86,11 @@ function resolveFixtureRoute(url: URL): FixtureRoute | undefined {
     if (path === '/search' || path.startsWith('/search/')) {
       return { platform: 'etsy', name: 'search' };
     }
+    // Etsy also renders listing grids on curated pages; the fixture mirrors a
+    // grid whose container is not the search-results wrapper.
+    if (path.includes('/r/curated/')) {
+      return { platform: 'etsy', name: 'search' };
+    }
   }
 
   if (host === 'www.temu.com' || host === 'temu.com') {
@@ -138,6 +143,13 @@ async function routeMarketplaceRequest(
   }
 
   const response = await context.request.get(fixtures.pageUrl(fixture.platform, fixture.name));
+  if (requestUrl.pathname.includes('/r/curated/')) {
+    // Keep the cards but drop the search-results marker so the page is a true
+    // "unknown page type with listing links" case.
+    const html = (await response.text()).replace(/data-search-results=""/gu, '');
+    await route.fulfill({ status: response.status(), contentType: 'text/html', body: html });
+    return;
+  }
   await route.fulfill({ response });
 }
 
@@ -308,6 +320,133 @@ test('extension extracts a fixture Etsy search page and updates its overlay', as
     await expect(panel).toContainText('已完成');
     await expect(panel).toContainText('已采集');
     await expect(panel).toContainText('6');
+  } finally {
+    await context?.close().catch(() => undefined);
+    await fixtures?.close().catch(() => undefined);
+    await rm(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('quick add reconstructs a card from its listing URL on an unknown page type', async () => {
+  test.setTimeout(90_000);
+
+  if (!existsSync(join(EXTENSION_DIR, 'manifest.json'))) {
+    test.skip(
+      true,
+      'Extension build is missing. Run `pnpm --filter @product-scout/extension build` first.',
+    );
+    return;
+  }
+  if (!chromiumAvailable()) {
+    test.skip(
+      true,
+      'Playwright Chromium is not installed; skipping the extension E2E instead of downloading a browser.',
+    );
+    return;
+  }
+
+  const userDataDir = await mkdtemp(join(tmpdir(), 'product-intelligence-curated-e2e-'));
+  let context: BrowserContext | undefined;
+  let fixtures: FixtureServer | undefined;
+
+  try {
+    fixtures = await startFixtureServer();
+    const fixtureServer = fixtures;
+
+    try {
+      context = await chromium.launchPersistentContext(userDataDir, {
+        headless: false,
+        args: [
+          `--disable-extensions-except=${EXTENSION_DIR}`,
+          `--load-extension=${EXTENSION_DIR}`,
+          '--no-first-run',
+          '--no-default-browser-check',
+        ],
+      });
+    } catch (error) {
+      if (isUnavailableLaunchError(error)) {
+        test.skip(
+          true,
+          `Chromium could not launch in this environment: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return;
+      }
+      throw error;
+    }
+
+    const browserContext = context;
+    await browserContext.route(/^https?:\/\//, (route) =>
+      routeMarketplaceRequest(route, browserContext, fixtureServer),
+    );
+
+    const page = await browserContext.newPage();
+    await page.goto('https://www.etsy.com/sg-en/r/curated/fresh-garden-finds', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForSelector('[data-listing-id="8123456001"] a.listing-link', {
+      timeout: 20_000,
+    });
+    // The fixture deliberately has no search-results wrapper, so the adapter
+    // cannot classify the page even though it renders listing cards.
+    expect(await page.locator('[data-search-results]').count()).toBe(0);
+
+    const worker =
+      browserContext.serviceWorkers()[0] ??
+      (await browserContext.waitForEvent('serviceworker', { timeout: 20_000 }));
+    const extensionId = new URL(worker.url()).host;
+
+    const popup = await browserContext.newPage();
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await popup.waitForLoadState('domcontentloaded');
+
+    await page
+      .locator('[data-listing-id="8123456001"] a.listing-link')
+      .first()
+      .dispatchEvent('contextmenu');
+
+    const quickTarget = await popup.evaluate(async () => {
+      const chromeApi = (globalThis as unknown as { chrome?: ChromeApi }).chrome;
+      if (chromeApi === undefined) return { error: 'chrome API is unavailable' };
+      const tabs = await chromeApi.tabs.query({ url: 'https://www.etsy.com/*' });
+      const tab = tabs.find((candidate) => typeof candidate.id === 'number');
+      if (tab?.id === undefined) return { error: 'no fixture tab was found' };
+      return chromeApi.tabs.sendMessage(tab.id, { type: 'ps.quick-target' });
+    });
+
+    expect(quickTarget).toMatchObject({
+      target: { url: 'https://www.etsy.com/listing/8123456001' },
+    });
+
+    const quickOutcome = await popup.evaluate(async () => {
+      const chromeApi = (globalThis as unknown as { chrome?: ChromeApi }).chrome;
+      if (chromeApi === undefined) return { error: 'chrome API is unavailable' };
+      const tabs = await chromeApi.tabs.query({ url: 'https://www.etsy.com/*' });
+      const tab = tabs.find((candidate) => typeof candidate.id === 'number');
+      if (tab?.id === undefined) return { error: 'no fixture tab was found' };
+      return chromeApi.tabs.sendMessage(tab.id, {
+        type: 'ps.quick-extract',
+        targetUrl: 'https://www.etsy.com/listing/8123456001',
+        targetKind: 'card',
+      });
+    });
+
+    expect(quickOutcome).toMatchObject({
+      ok: true,
+      action: 'search',
+      result: {
+        data: [
+          expect.objectContaining({
+            externalId: '8123456001',
+            title: 'Botanical Wall Art Print',
+          }),
+        ],
+      },
+    });
+    expect(quickOutcome).toMatchObject({
+      result: { warnings: ['页面结构未完全识别，已使用 URL 与基础信息保存'] },
+    });
   } finally {
     await context?.close().catch(() => undefined);
     await fixtures?.close().catch(() => undefined);

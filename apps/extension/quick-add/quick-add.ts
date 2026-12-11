@@ -23,6 +23,9 @@ export interface QuickAddPorts {
     tabId: number;
     target: QuickTarget;
     targetKind: 'listing' | 'card';
+    /** Page URL/title from the tab, used if the content script is unreachable. */
+    documentUrl?: string | undefined;
+    pageTitle?: string | undefined;
   }): Promise<ExtractionOutcome>;
   toast(tabId: number, message: string, tone?: QuickToastTone): Promise<void>;
   now?: () => string;
@@ -59,6 +62,7 @@ export class QuickAddService {
     linkUrl?: string;
     cached?: CachedTarget;
     documentUrl: string;
+    pageTitle?: string | undefined;
   }): Promise<void> {
     const allowed = this.canRun();
     if (!allowed.ok) {
@@ -93,7 +97,13 @@ export class QuickAddService {
       parseMarketplaceListing(input.documentUrl)?.externalId === target.externalId
         ? 'listing'
         : 'card';
-    const outcome = await this.ports.extract({ tabId: input.tabId, target, targetKind });
+    const outcome = await this.ports.extract({
+      tabId: input.tabId,
+      target,
+      targetKind,
+      documentUrl: input.documentUrl,
+      ...(input.pageTitle === undefined ? {} : { pageTitle: input.pageTitle }),
+    });
     if (!outcome.ok) {
       await this.ports.toast(input.tabId, outcome.message, 'error');
       return;

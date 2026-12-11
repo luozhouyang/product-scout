@@ -2,12 +2,14 @@ import {
   CollectTaskPayloadSchema,
   DESKTOP_FOCUS_ENVELOPE_TYPE,
   QuickCollectAckPayloadSchema,
+  parseMarketplaceListing,
   type MessageEnvelope,
 } from '@product-scout/contracts';
 import { AppError } from '@product-scout/shared';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 
+import type { PlatformAdapter } from '../adapters/base/adapter';
 import type { ExtractionOutcome } from '../extractors/extraction-runtime';
 import { EventRouter } from '../messaging/event-router';
 import {
@@ -28,6 +30,7 @@ import {
   QUICK_TARGET_MESSAGE,
   QUICK_TOAST_MESSAGE,
 } from '../quick-add/messages';
+import { buildFallbackQuickRecord } from '../quick-add/fallback';
 import {
   createQuickAddMenu,
   ensureQuickAddMenu,
@@ -755,7 +758,9 @@ class ExtensionRuntime {
       linkUrl?: string;
       frameId?: number;
     },
-    tab: { id?: number | undefined; url?: string | undefined } | undefined,
+    tab:
+      | { id?: number | undefined; url?: string | undefined; title?: string | undefined }
+      | undefined,
   ): Promise<void> {
     await this.start();
     if (String(info.menuItemId) !== QUICK_ADD_MENU_ID) {
@@ -769,6 +774,7 @@ class ExtensionRuntime {
     await this.quickAdd.add({
       tabId,
       documentUrl: tab?.url ?? '',
+      ...(tab?.title === undefined ? {} : { pageTitle: tab.title }),
       ...(info.linkUrl === undefined ? {} : { linkUrl: info.linkUrl }),
       ...(cached === undefined ? {} : { cached }),
     });
@@ -791,10 +797,56 @@ class ExtensionRuntime {
     }
   }
 
+  private quickFallbackOutcome(input: {
+    target: QuickTarget;
+    documentUrl?: string | undefined;
+    pageTitle?: string | undefined;
+  }): ExtractionOutcome | undefined {
+    const documentUrl = input.documentUrl;
+    if (documentUrl === undefined) {
+      return undefined;
+    }
+    const page = parseMarketplaceListing(documentUrl);
+    if (page === undefined || page.externalId !== input.target.externalId) {
+      return undefined;
+    }
+    const { record, warning } = buildFallbackQuickRecord({
+      platform: input.target.platform,
+      externalId: input.target.externalId,
+      url: input.target.url,
+      candidates: [{ title: input.pageTitle }],
+    });
+    const extractedAt = new Date().toISOString();
+    return {
+      ok: true,
+      // The URL fallback has no adapter instance; quick add only reads the
+      // result and page fields, never the adapter.
+      adapter: { platform: input.target.platform } as unknown as PlatformAdapter,
+      page: {
+        platform: input.target.platform,
+        url: documentUrl,
+        pageType: 'listing',
+        detectedAt: extractedAt,
+      },
+      action: 'listing_detail',
+      pageUrl: documentUrl,
+      durationMs: 0,
+      result: {
+        data: [record],
+        sourceUrl: documentUrl,
+        extractedAt,
+        completeness: 0.25,
+        warnings: [warning],
+      },
+    };
+  }
+
   private async extractQuick(input: {
     tabId: number;
     target: QuickTarget;
     targetKind: 'listing' | 'card';
+    documentUrl?: string | undefined;
+    pageTitle?: string | undefined;
   }): Promise<ExtractionOutcome> {
     const failure = (message: string): ExtractionOutcome => ({
       ok: false,
@@ -825,16 +877,21 @@ class ExtensionRuntime {
         }) as Promise<ExtractionOutcome>,
         new Promise<ExtractionOutcome>((resolve) => {
           timer = setTimeout(() => {
-            resolve(failure('页面脚本未响应，请刷新页面后重试'));
+            resolve(
+              this.quickFallbackOutcome(input) ?? failure('页面脚本未响应，请刷新页面后重试'),
+            );
           }, 15_000);
         }),
       ]);
     } catch (error) {
       const detail = error instanceof Error ? error.message : '';
-      return failure(
-        /Receiving end does not exist|Could not establish connection/i.test(detail)
-          ? '页面里没有采集脚本，请刷新页面后重试'
-          : '无法读取当前页面，请刷新后重试',
+      return (
+        this.quickFallbackOutcome(input) ??
+        failure(
+          /Receiving end does not exist|Could not establish connection/i.test(detail)
+            ? '页面里没有采集脚本，请刷新页面后重试'
+            : '无法读取当前页面，请刷新后重试',
+        )
       );
     } finally {
       if (timer !== undefined) clearTimeout(timer);

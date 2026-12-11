@@ -8,6 +8,7 @@ import { browser, type Browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 
+import type { PageType } from '../adapters/base/adapter';
 import { adapterRegistry } from '../adapters/base/registry';
 import {
   runExtraction,
@@ -29,6 +30,7 @@ import {
   QUICK_TOAST_MESSAGE,
   readQuickExtractMessage,
 } from '../quick-add/messages';
+import { buildFallbackQuickRecord } from '../quick-add/fallback';
 import { selectCardRecord } from '../quick-add/payload';
 import { planQuickToast, type QuickToastSnapshot } from '../quick-add/toast';
 import { describeResponseError } from '../src/errors';
@@ -68,6 +70,9 @@ interface CollectRequest {
 interface CachedContextTarget {
   url: string;
   capturedAt: number;
+  /** Anchor text at right-click time, used by the URL fallback. */
+  title?: string | undefined;
+  imageUrl?: string | undefined;
 }
 
 interface QuickTargetResponse {
@@ -93,10 +98,55 @@ function captureContextTarget(event: MouseEvent): void {
   );
   const parsed =
     anchor === null || anchor === undefined ? undefined : parseMarketplaceListing(anchor.href);
+
+  let imageUrl: string | undefined;
+  const image =
+    element?.closest<HTMLImageElement>('img') ?? anchor?.querySelector<HTMLImageElement>('img');
+  const rawImage = image?.currentSrc || image?.src;
+  if (rawImage !== undefined && rawImage.length > 0) {
+    try {
+      const url = new URL(rawImage);
+      if (url.protocol === 'https:') {
+        imageUrl = url.toString();
+      }
+    } catch {
+      imageUrl = undefined;
+    }
+  }
+  const rawTitle =
+    anchor?.getAttribute('aria-label') ??
+    anchor?.getAttribute('title') ??
+    anchor?.textContent ??
+    image?.getAttribute('alt');
+  const title = rawTitle?.replace(/\s+/gu, ' ').trim().slice(0, 500);
+
   // Every context menu overwrites the cache, including one opened on empty
   // space: a stale target must never be offered for the wrong element.
   contextTarget =
-    parsed === undefined ? null : { url: parsed.canonicalUrl, capturedAt: Date.now() };
+    parsed === undefined
+      ? null
+      : {
+          url: parsed.canonicalUrl,
+          capturedAt: Date.now(),
+          ...(title === undefined || title.length === 0 ? {} : { title }),
+          ...(imageUrl === undefined ? {} : { imageUrl }),
+        };
+}
+
+/** Finds the card anchor for a target when the context cache is missing. */
+function findAnchorByListing(
+  document: Document,
+  externalId: string,
+): HTMLAnchorElement | undefined {
+  const anchors = document.querySelectorAll<HTMLAnchorElement>(
+    'a[href*="/listing/"], a[href*="goods_id="], a[href*="goodsId="], a[href*="product_id="]',
+  );
+  for (const anchor of anchors) {
+    if (parseMarketplaceListing(anchor.href)?.externalId === externalId) {
+      return anchor;
+    }
+  }
+  return undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -415,12 +465,12 @@ export default defineContentScript({
         if (sender.id !== browser.runtime.id) return undefined;
         // Quick add is independent of the task engine: it must never touch
         // `activeController`/`activeTaskId` or call `collect()`.
-        const current = detectPage(adapterRegistry, window.location.href, document);
-        if (current === undefined) {
+        const target = parseMarketplaceListing(quickExtract.targetUrl);
+        if (target === undefined) {
           return {
             ok: false,
             errorCode: 'EXTRACTION_FAILED',
-            message: '当前页面不是支持的 Etsy/Temu 页面',
+            message: '未识别到商品，请在商品卡片或详情页右键',
             retryable: false,
             pageUrl: window.location.href,
             result: {
@@ -435,54 +485,111 @@ export default defineContentScript({
         }
 
         const action = quickExtract.targetKind === 'card' ? 'search' : 'listing_detail';
-        const outcome = await runExtraction({
-          registry: adapterRegistry,
-          document,
-          url: window.location.href,
-          detection: current,
-          action,
-        });
+        const current = detectPage(adapterRegistry, window.location.href, document);
+        const extracted =
+          current === undefined
+            ? undefined
+            : await runExtraction({
+                registry: adapterRegistry,
+                document,
+                url: window.location.href,
+                detection: current,
+                action,
+              });
 
-        if (!outcome.ok) return outcome;
-
-        let records = outcome.result.data;
-        if (quickExtract.targetKind === 'card') {
-          const parsedTarget = parseMarketplaceListing(quickExtract.targetUrl);
-          const selected =
-            parsedTarget === undefined
-              ? undefined
-              : selectCardRecord(outcome.result.data, parsedTarget.externalId);
-          records = selected === undefined ? [] : [selected];
+        let records: unknown[] = [];
+        if (extracted !== undefined && extracted.ok) {
+          records = extracted.result.data;
+          if (quickExtract.targetKind === 'card') {
+            const selected = selectCardRecord(extracted.result.data, target.externalId);
+            records = selected === undefined ? [] : [selected];
+          }
         }
 
-        if (records.length !== 1) {
+        if (extracted !== undefined && extracted.ok && records.length === 1) {
           return {
-            ok: false,
-            errorCode: 'EXTRACTION_FAILED',
-            message:
-              quickExtract.targetKind === 'card'
-                ? '未找到该商品卡片，请打开详情页再添加'
-                : '未找到该商品详情，请刷新后重试',
-            retryable: false,
-            pageUrl: outcome.pageUrl,
-            result: {
-              data: [],
-              records: [],
-              warnings: [],
-              sourceUrl: outcome.pageUrl,
-              extractedAt: new Date().toISOString(),
-              completeness: 0,
-            },
+            ok: true,
+            page: extracted.page,
+            action,
+            pageUrl: extracted.pageUrl,
+            durationMs: extracted.durationMs,
+            result: { ...extracted.result, data: records },
           };
         }
 
+        // Unknown page type or unreadable markup must not discard a product
+        // whose identity is already in the URL. Rebuild the minimum record
+        // from the URL, the right-clicked card and page metadata.
+        const cached =
+          contextTarget !== null &&
+          Date.now() - contextTarget.capturedAt <= 60_000 &&
+          parseMarketplaceListing(contextTarget.url)?.externalId === target.externalId
+            ? contextTarget
+            : undefined;
+        const anchor =
+          cached === undefined ? findAnchorByListing(document, target.externalId) : undefined;
+        const anchorImage = anchor?.querySelector<HTMLImageElement>('img');
+        const anchorTitle =
+          anchor?.getAttribute('aria-label') ??
+          anchor?.getAttribute('title') ??
+          anchor?.textContent ??
+          anchorImage?.getAttribute('alt');
+        const anchorImageUrl = anchorImage?.currentSrc || anchorImage?.src;
+        const heading = document.querySelector('h1')?.textContent;
+        const ogTitle = document.querySelector<HTMLMetaElement>(
+          'meta[property="og:title"]',
+        )?.content;
+        const ogImage = document.querySelector<HTMLMetaElement>(
+          'meta[property="og:image"]',
+        )?.content;
+
+        // A card page's <title>/<h1> describe the grid, not the product, so
+        // cards only trust the right-clicked card itself. Detail pages may use
+        // page metadata and finally the document title.
+        const candidates =
+          quickExtract.targetKind === 'card'
+            ? [
+                { title: cached?.title, imageUrl: cached?.imageUrl },
+                { title: anchorTitle ?? undefined, imageUrl: anchorImageUrl },
+              ]
+            : [
+                { title: cached?.title, imageUrl: cached?.imageUrl },
+                { title: ogTitle ?? undefined, imageUrl: ogImage ?? undefined },
+                { title: heading ?? undefined, imageUrl: undefined },
+                { title: document.title, imageUrl: undefined },
+              ];
+        const { record, warning } = buildFallbackQuickRecord({
+          platform: target.platform,
+          externalId: target.externalId,
+          url: target.canonicalUrl,
+          candidates,
+        });
+
+        const fallbackPageType: PageType =
+          quickExtract.targetKind === 'card' ? 'search' : 'listing';
+        const page =
+          extracted !== undefined && extracted.ok
+            ? extracted.page
+            : {
+                platform: target.platform,
+                url: canonicalizeUrl(window.location.href),
+                pageType: fallbackPageType,
+                detectedAt: new Date().toISOString(),
+              };
+
         return {
           ok: true,
-          page: outcome.page,
+          page,
           action,
-          pageUrl: outcome.pageUrl,
-          durationMs: outcome.durationMs,
-          result: { ...outcome.result, data: records },
+          pageUrl: window.location.href,
+          durationMs: 0,
+          result: {
+            data: [record],
+            sourceUrl: window.location.href,
+            extractedAt: new Date().toISOString(),
+            completeness: 0.25,
+            warnings: [warning],
+          },
         };
       }
 
