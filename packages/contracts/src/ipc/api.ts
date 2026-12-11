@@ -796,7 +796,9 @@ export const IpcMap = {
   'agent.listSessions': { input: z.undefined(), output: z.array(AgentSessionSchema) },
   'agent.getSession': {
     input: AgentSessionIdInputSchema,
-    output: AgentGetSessionOutputSchema,
+    // A session can disappear between the list query and a deep link/refetch;
+    // treat a missing row as an empty read instead of a failed IPC call.
+    output: AgentGetSessionOutputSchema.optional(),
   },
   'agent.updateSession': {
     input: AgentSessionUpdateInputSchema,

@@ -28,7 +28,7 @@ export interface AgentChatIpcHandlerService {
   startChat(input: AgentChatStartInput, sender: IpcEventSender): Promise<{ runId: string }>;
   cancel(input: AgentChatCancelInput): Promise<{ cancelled: boolean }>;
   reconnect(input: AgentChatReconnectInput): AgentChatReconnectOutput;
-  getSession(input: AgentSessionIdInput): AgentGetSessionOutput;
+  getSession(input: AgentSessionIdInput): AgentGetSessionOutput | undefined;
   listSessions(): AgentSession[];
   updateSession(input: AgentSessionUpdateInput): AgentSession;
   deleteSession(input: AgentSessionIdInput): { deleted: boolean };
@@ -44,7 +44,7 @@ export interface AgentChatIpcHandlers {
   start(input: AgentChatStartInput, sender: IpcEventSender | undefined): Promise<{ runId: string }>;
   cancel(input: AgentChatCancelInput): Promise<{ cancelled: boolean }>;
   reconnect(input: AgentChatReconnectInput): AgentChatReconnectOutput;
-  getSession(input: AgentSessionIdInput): AgentGetSessionOutput;
+  getSession(input: AgentSessionIdInput): AgentGetSessionOutput | undefined;
   listSessions(): AgentSession[];
   updateSession(input: AgentSessionUpdateInput): AgentSession;
   deleteSession(input: AgentSessionIdInput): { deleted: boolean };

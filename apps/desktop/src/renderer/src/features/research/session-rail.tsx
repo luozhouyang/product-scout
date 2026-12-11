@@ -189,6 +189,12 @@ export function SessionRail({
 
   const exportSession = async (session: AgentSession): Promise<void> => {
     const detail = await invokeIpc('agent.getSession', { sessionId: session.id });
+    if (detail === undefined) {
+      // The row vanished (deleted elsewhere or a stale list); refresh the rail
+      // instead of exporting an empty file.
+      await Promise.resolve(onRefresh());
+      return;
+    }
     const name = nameOf(session);
     downloadMarkdown(exportFileName(name), markdownForSession(name, detail, session.status));
   };

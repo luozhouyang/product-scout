@@ -388,10 +388,10 @@ export class AgentService {
     return { runId, chunks: replay.chunks as Record<string, unknown>[] };
   }
 
-  getSession(input: AgentSessionIdInput): AgentGetSessionOutput {
+  getSession(input: AgentSessionIdInput): AgentGetSessionOutput | undefined {
     const session = this.repository.getSession(input.sessionId);
     if (session === undefined) {
-      throw new AppError('INVALID_INPUT', `Agent session "${input.sessionId}" does not exist`);
+      return undefined;
     }
     return { session, messages: this.repository.listMessages(input.sessionId) };
   }

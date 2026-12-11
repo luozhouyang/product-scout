@@ -65,6 +65,19 @@ export function Conversation({
   );
   const refreshSummary = summaryQuery.refetch;
   const refreshSession = sessionQuery.refetch;
+  // A stale rail entry can still name a row that has since disappeared. The
+  // query now resolves `undefined` instead of failing; refresh the list so the
+  // route can drop the dead selection and no one keeps asking again.
+  const sessionMissing =
+    sessionId !== undefined &&
+    !isPending &&
+    sessionQuery.isSuccess &&
+    sessionQuery.data === undefined;
+  useEffect(() => {
+    if (sessionMissing) {
+      onSettled?.();
+    }
+  }, [onSettled, sessionMissing]);
   // A stopped or finished run changes the persisted session status, which the
   // header and rail read. Nothing else pushes that change to the renderer, so
   // both the stop action and the chat's settle transition refetch it.

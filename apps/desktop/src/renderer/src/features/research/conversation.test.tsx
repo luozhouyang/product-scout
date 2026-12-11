@@ -166,6 +166,37 @@ describe('Conversation', () => {
     });
   });
 
+  it('asks the host to refresh when a listed session row has disappeared', async () => {
+    const onSettled = vi.fn();
+    useIpcQueryMock.mockImplementation((channel: string) => {
+      const fallback = {
+        data: undefined,
+        isLoading: false,
+        error: null,
+        isSuccess: channel !== 'agent.getSession',
+        refetch: vi.fn(),
+      };
+      if (channel === 'agent.getSession') {
+        return { ...fallback, isSuccess: true };
+      }
+      return fallback;
+    });
+
+    renderEn(
+      <Conversation
+        sessionId="s1"
+        session={SESSION}
+        providers={[PROVIDER]}
+        onStart={vi.fn()}
+        onSettled={onSettled}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(onSettled).toHaveBeenCalled();
+    });
+  });
+
   it('does not fetch a session row the rail has not confirmed', () => {
     renderEn(<Conversation sessionId="unknown-1" onStart={vi.fn()} />);
 

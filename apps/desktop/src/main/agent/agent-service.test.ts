@@ -1536,16 +1536,14 @@ describe('AgentService session reads', () => {
     expect(service.listSessions()).toEqual([session]);
   });
 
-  it('throws INVALID_INPUT for a missing session', () => {
+  it('returns undefined for a missing session', () => {
     const repository = createRepository();
     const service = createService(repository, {
       createModel: () => controlledModel(),
       createAgent: (value) => agentFor(value as MockLanguageModelV4),
     });
 
-    expect(() => service.getSession({ sessionId: 'missing' })).toThrow(
-      expect.objectContaining({ code: 'INVALID_INPUT' }),
-    );
+    expect(service.getSession({ sessionId: 'missing' })).toBeUndefined();
   });
 
   it('renames a session goal', () => {
