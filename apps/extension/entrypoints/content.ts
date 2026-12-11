@@ -502,13 +502,14 @@ export default defineContentScript({
         const { restore } = plan;
         setOverlay(plan.patch);
         if (toastTimer !== null) clearTimeout(toastTimer);
+        const dismissMs = plan.patch.status === 'error' ? 8_000 : 2_500;
         toastTimer = setTimeout(() => {
           toastTimer = null;
           // A collection started during the toast keeps ownership of the overlay.
           if (activeController === null) {
             setOverlay(restore);
           }
-        }, 2_500);
+        }, dismissMs);
         return undefined;
       }
 

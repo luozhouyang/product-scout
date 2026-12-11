@@ -846,11 +846,32 @@ class ExtensionRuntime {
     message: string,
     tone: 'success' | 'error' = 'success',
   ): Promise<void> {
+    // Keep the last failure somewhere durable: the in-page toast is transient
+    // and a closed tab would otherwise erase the only clue.
+    if (tone === 'error') {
+      console.warn('[quick-add] failed:', message);
+      void browser.storage.local.set({
+        quickAddLastError: { message, at: new Date().toISOString() },
+      });
+    } else {
+      void browser.storage.local.remove('quickAddLastError');
+    }
     try {
       await browser.tabs.sendMessage(tabId, { type: QUICK_TOAST_MESSAGE, message, tone });
     } catch {
       // The tab may have navigated or closed; the Quick Add row is already safe.
     }
+  }
+
+  private async readQuickAddLastError(): Promise<{ message: string; at: string } | null> {
+    const stored = (await browser.storage.local.get('quickAddLastError'))['quickAddLastError'];
+    if (typeof stored !== 'object' || stored === null) {
+      return null;
+    }
+    const record = stored as Record<string, unknown>;
+    return typeof record['message'] === 'string' && typeof record['at'] === 'string'
+      ? { message: record['message'], at: record['at'] }
+      : null;
   }
 
   private async snapshot(): Promise<ExtensionState> {
@@ -877,6 +898,7 @@ class ExtensionRuntime {
       unsyncedQuickCount: tasks.filter(
         (task) => task.kind === 'quick' && task.syncedAt === undefined,
       ).length,
+      quickAddLastError: await this.readQuickAddLastError(),
       lastErrorCode,
     };
   }

@@ -234,6 +234,17 @@ export function App() {
               </p>
             ) : null}
 
+            {state_.quickAddLastError === null ? null : (
+              <p
+                className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive"
+                title={state_.quickAddLastError.message}
+              >
+                {t('popup.quickAddLastError', {
+                  message: state_.quickAddLastError.message,
+                })}
+              </p>
+            )}
+
             <Button
               className="w-full"
               variant="outline"

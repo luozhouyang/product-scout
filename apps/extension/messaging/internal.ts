@@ -42,6 +42,8 @@ export interface ExtensionState {
   resultCount: number;
   /** Quick adds persisted locally but not yet acknowledged by the desktop. */
   unsyncedQuickCount: number;
+  /** Last quick-add failure; cleared by the next successful add or ack. */
+  quickAddLastError: { message: string; at: string } | null;
   /** Last persisted `task.failed` code, for the popup's error state. */
   lastErrorCode: string | null;
 }

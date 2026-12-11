@@ -31,6 +31,7 @@ function state(lastErrorCode: string | null) {
     activeTask: null,
     resultCount: 0,
     unsyncedQuickCount: 0,
+    quickAddLastError: null,
     lastErrorCode,
   };
 }
@@ -57,6 +58,23 @@ describe('popup App', () => {
 
     expect(await screen.findByText(/暂无进行中的任务/)).toBeInTheDocument();
     expect(screen.queryByText(/最近错误码/)).not.toBeInTheDocument();
+  });
+
+  it('shows the last quick add failure until a later success', async () => {
+    mocks.sendInternalRequest.mockResolvedValue({
+      ok: true,
+      state: {
+        ...state(null),
+        quickAddLastError: {
+          message: '未找到该商品详情，请刷新后重试',
+          at: '2026-12-11T08:00:00.000Z',
+        },
+      },
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText(/最近添加失败/)).toHaveTextContent('未找到该商品详情');
   });
 
   it('shows the unsynced quick count and hides quick tasks from history', async () => {
