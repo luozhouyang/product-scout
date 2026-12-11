@@ -10,6 +10,7 @@ import { CompetitionAnalysisPage } from '../routes/market/competition';
 import { CustomerAnalysisPage } from '../routes/market/customer';
 import { MarketOverviewPage } from '../routes/market/overview';
 import { TrendAnalysisPage } from '../routes/market/trend';
+import { ListingsPage } from '../routes/listings';
 import { NotFoundPage } from '../routes/not-found';
 import { ProfitCalculatorPage } from '../routes/profit';
 import { ReportsPage } from '../routes/reports';
@@ -51,6 +52,7 @@ const ROUTES: Readonly<Record<string, ComponentType>> = {
   '/market/customer': CustomerAnalysisPage,
   '/market/competition': CompetitionAnalysisPage,
   '/market/trend': TrendAnalysisPage,
+  '/listings': ListingsPage,
   '/profit': ProfitCalculatorPage,
   '/sourcing': SourcingPage,
   '/reports': ReportsPage,

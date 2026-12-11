@@ -13,6 +13,7 @@ import {
   SidebarSeparator,
 } from '@product-scout/ui/components/sidebar';
 import {
+  Boxes,
   Brain,
   Calculator,
   Compass,
@@ -79,6 +80,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   {
     label: 'common.nav.sections.workspace',
     items: [
+      { title: 'common.nav.listings', to: '/listings', icon: Boxes },
       { title: 'common.nav.profit', to: '/profit', icon: Calculator },
       { title: 'common.nav.sourcing', to: '/sourcing', icon: PackageSearch },
       { title: 'common.nav.reports', to: '/reports', icon: FileBarChart },

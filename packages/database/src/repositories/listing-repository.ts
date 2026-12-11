@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 
 import type { JsonObject } from '@product-scout/contracts';
 
@@ -41,6 +41,21 @@ export interface ListingRecord {
   attributes: JsonObject;
   firstSeenAt: string;
   lastSeenAt: string;
+}
+
+export interface ListListingsPageInput {
+  /** Restrict to one platform id (for example `etsy`). */
+  platformId?: string | undefined;
+  /** Substring matched against the title, case-insensitively for ASCII. */
+  query?: string | undefined;
+  limit: number;
+  offset: number;
+}
+
+export interface ListListingsPageResult {
+  items: ListingRecord[];
+  /** Rows matching the filters before pagination. */
+  total: number;
 }
 
 export interface MatchCandidateQuery {
@@ -156,6 +171,44 @@ export class ListingRepository {
       .map(toRecord);
   }
 
+  /**
+   * Persisted listings filtered by platform and title, newest first.
+   *
+   * The collected-listings page uses offset pagination over this bounded local
+   * corpus; `%` and `_` in the user's query are escaped so a title search never
+   * turns into an accidental wildcard scan.
+   */
+  listPage(input: ListListingsPageInput): ListListingsPageResult {
+    const conditions = [];
+    if (input.platformId !== undefined) {
+      conditions.push(eq(platformListings.platformId, input.platformId));
+    }
+    if (input.query !== undefined && input.query.length > 0) {
+      conditions.push(
+        sql`${platformListings.title} LIKE ${`%${escapeLikePattern(input.query)}%`} ESCAPE '\\'`,
+      );
+    }
+    const where = conditions.length === 0 ? undefined : and(...conditions);
+
+    const items = this.db
+      .select()
+      .from(platformListings)
+      .where(where)
+      .orderBy(desc(platformListings.lastSeenAt), asc(platformListings.id))
+      .limit(input.limit)
+      .offset(input.offset)
+      .all()
+      .map(toRecord);
+
+    const counted = this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(platformListings)
+      .where(where)
+      .get();
+
+    return { items, total: counted?.count ?? 0 };
+  }
+
   /** Full-text search over title and description. */
   search(query: string, limit = 20): ListingRecord[] {
     const escaped = escapeFtsQuery(query);
@@ -176,6 +229,10 @@ export class ListingRepository {
 
     return rows.map(toRawRecord);
   }
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/gu, (match) => `\\${match}`);
 }
 
 function toValues(input: UpsertListingInput) {

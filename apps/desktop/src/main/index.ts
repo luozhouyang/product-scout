@@ -42,6 +42,7 @@ import { createDataSourcesIpcHandlers } from './ipc/handlers/data-sources';
 import { createMcpServersIpcHandlers } from './ipc/handlers/mcp-servers';
 import { createSkillsIpcHandlers } from './ipc/handlers/skills';
 import { createEvidenceIpcHandlers } from './ipc/handlers/evidence';
+import { createListingsIpcHandlers } from './ipc/handlers/listings';
 import { createMarketIpcHandlers } from './ipc/handlers/market';
 import { createOpportunitiesIpcHandlers } from './ipc/handlers/opportunities';
 import { createProfitIpcHandlers } from './ipc/handlers/profit';
@@ -595,6 +596,9 @@ async function bootstrap(): Promise<void> {
         listings: container.core.repositories.listings,
         reviews: container.core.repositories.reviews,
         keywords: container.core.repositories.keywords,
+      }),
+      listings: createListingsIpcHandlers({
+        listings: container.core.repositories.listings,
       }),
       profit: createProfitIpcHandlers({
         profitEngine: container.core.profitEngine,

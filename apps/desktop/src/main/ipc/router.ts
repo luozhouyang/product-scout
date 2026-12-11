@@ -21,6 +21,7 @@ import type { DataSourcesIpcHandlers } from './handlers/data-sources';
 import type { McpServersIpcHandlers } from './handlers/mcp-servers';
 import type { SkillsIpcHandlers } from './handlers/skills';
 import type { EvidenceIpcHandlers } from './handlers/evidence';
+import type { ListingsIpcHandlers } from './handlers/listings';
 import type { MarketIpcHandlers } from './handlers/market';
 import type { OpportunitiesIpcHandlers } from './handlers/opportunities';
 import type { ProfitIpcHandlers } from './handlers/profit';
@@ -163,6 +164,8 @@ export interface IpcServices {
   opportunities?: OpportunitiesIpcHandlers;
   /** `market.*` overview, trends, competition and customer analysis. */
   market?: MarketIpcHandlers;
+  /** `listings.list` (collected-listings page). */
+  listings?: ListingsIpcHandlers;
   /** `profit.*` calculate, simulate and saveScenario. */
   profit?: ProfitIpcHandlers;
   /** `sourcing.*` supplier list and quotes. */
@@ -413,6 +416,13 @@ function buildHandlers(services: IpcServices): Record<IpcChannel, IpcHandler> {
   handlers['dashboard.getSummary'] = fromMap('dashboard.getSummary', () =>
     getDashboardSummary(services.dashboard),
   );
+
+  if (services.listings !== undefined) {
+    const listings = services.listings;
+    handlers['listings.list'] = fromMap('listings.list', (input) =>
+      listings['listings.list'](input),
+    );
+  }
 
   if (services.evidence !== undefined) {
     const evidence = services.evidence;

@@ -28,6 +28,7 @@ import {
   ResearchTaskStepSchema,
   TaskStatusSchema,
 } from '../domain/research.ts';
+import { PlatformListingSchema } from '../domain/product.ts';
 import { ResearchContextSchema, ResearchRunSchema } from '../domain/research-run.ts';
 import { ReportFormatSchema, ResearchReportSchema } from '../domain/report.ts';
 import { PricingStrategySchema, SupplierQuoteSchema, SupplierSchema } from '../domain/supplier.ts';
@@ -49,6 +50,24 @@ const PaginationSchema = z.object({
   limit: PositiveIntSchema.optional(),
   offset: NonNegativeIntSchema.optional(),
 });
+
+/** Query for the collected-listings page. */
+export const ListingsListInputSchema = PaginationSchema.extend({
+  /** Platform id such as `etsy` or `temu`; omit for every platform. */
+  platform: z.string().min(1).optional(),
+  /** Case-insensitive title substring; omit for no search. */
+  query: z.string().trim().min(1).max(200).optional(),
+});
+
+export type ListingsListInput = z.infer<typeof ListingsListInputSchema>;
+
+export const ListingsListResultSchema = z.object({
+  items: z.array(PlatformListingSchema),
+  /** Matching rows before pagination. */
+  total: NonNegativeIntSchema,
+});
+
+export type ListingsListResult = z.infer<typeof ListingsListResultSchema>;
 
 export const AppInfoSchema = z.object({
   name: z.string().min(1),
@@ -617,6 +636,7 @@ export const IpcMap = {
     output: z.object({ deleted: z.boolean() }),
   },
   'dashboard.getSummary': { input: z.undefined(), output: DashboardSummarySchema },
+  'listings.list': { input: ListingsListInputSchema, output: ListingsListResultSchema },
   'evidence.get': {
     input: z.object({ evidenceId: IdSchema }),
     output: EvidenceSchema,

@@ -11,6 +11,7 @@ import {
 import * as agentMessages from './messages/agent';
 import * as commonMessages from './messages/common';
 import * as discoveryMessages from './messages/discovery';
+import * as listingsMessages from './messages/listings';
 import * as marketMessages from './messages/market';
 import * as profitMessages from './messages/profit';
 import * as reportsMessages from './messages/reports';
@@ -54,6 +55,7 @@ const NAMESPACES: Record<string, NamespaceMessages> = {
   settings: settingsMessages,
   settingsProviders: settingsProvidersMessages,
   agent: agentMessages,
+  listings: listingsMessages,
 };
 
 function messagesFor(messages: NamespaceMessages, locale: Locale): MessageRecord {

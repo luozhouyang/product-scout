@@ -1,0 +1,251 @@
+import type {
+  ListingsListInput,
+  ListingsListResult,
+  PlatformListing,
+} from '@product-scout/contracts';
+import { Badge } from '@product-scout/ui/components/badge';
+import { Button } from '@product-scout/ui/components/button';
+import { Input } from '@product-scout/ui/components/input';
+import { Label } from '@product-scout/ui/components/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@product-scout/ui/components/select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@product-scout/ui/components/table';
+import { ExternalLink, PackageSearch } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+
+import { EmptyState } from '../components/empty-state';
+import { PageHeader } from '../components/page-header';
+import { PageShell } from '../components/page-shell';
+import { useIpcQuery } from '../hooks/use-ipc-query';
+import { useT } from '../i18n';
+
+/** First page size; the header states how many of the total are shown. */
+const PAGE_SIZE = 100;
+const ALL_PLATFORMS = 'all';
+
+function formatPrice(listing: PlatformListing, fallback: string): string {
+  if (listing.price === undefined) {
+    return fallback;
+  }
+  const amount = listing.price.toFixed(2);
+  return listing.currency === undefined ? amount : `${listing.currency} ${amount}`;
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function errorText(error: Error | null | undefined, fallback: string): string {
+  const message = error?.message?.trim();
+  return message === undefined || message.length === 0 ? fallback : message;
+}
+
+function platformLabel(
+  platforms: readonly { id: string; displayName: string }[],
+  id: string,
+): string {
+  return platforms.find((platform) => platform.id === id)?.displayName ?? id;
+}
+
+/**
+ * Collected-listings page.
+ *
+ * It renders exactly the rows persisted by the collection pipeline (extension
+ * quick adds and desktop collection runs share `platform_listings`); it never
+ * invents sample products. Filters and the search run in the main process so
+ * the total stays correct beyond the first page.
+ */
+export function ListingsPage() {
+  const t = useT();
+  const [platform, setPlatform] = useState<string>(ALL_PLATFORMS);
+  const [draftQuery, setDraftQuery] = useState('');
+  const [query, setQuery] = useState<string | undefined>(undefined);
+
+  const platformsQuery = useIpcQuery('platforms.list');
+  const filters: ListingsListInput = {
+    limit: PAGE_SIZE,
+    ...(platform === ALL_PLATFORMS ? {} : { platform }),
+    ...(query === undefined ? {} : { query }),
+  };
+  const listQuery = useIpcQuery('listings.list', filters);
+  const result: ListingsListResult | undefined = listQuery.data;
+  const items = result?.items ?? [];
+  const total = result?.total ?? 0;
+
+  const submitSearch = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const trimmed = draftQuery.trim();
+    setQuery(trimmed.length === 0 ? undefined : trimmed);
+  };
+
+  return (
+    <PageShell>
+      <PageHeader
+        title={t('listings.title')}
+        description={t('listings.description')}
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void listQuery.refetch();
+            }}
+          >
+            {t('listings.filters.refresh')}
+          </Button>
+        }
+      />
+
+      <form
+        className="flex flex-col gap-3 sm:flex-row sm:items-end"
+        onSubmit={submitSearch}
+        role="search"
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="listings-platform">{t('listings.filters.platform')}</Label>
+          <Select
+            value={platform}
+            onValueChange={(value) => {
+              setPlatform(value ?? ALL_PLATFORMS);
+            }}
+          >
+            <SelectTrigger
+              id="listings-platform"
+              className="w-44"
+              aria-label={t('listings.filters.platform')}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_PLATFORMS}>{t('listings.filters.allPlatforms')}</SelectItem>
+              {(platformsQuery.data ?? []).map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.displayName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-1 flex-col gap-1.5">
+          <Label htmlFor="listings-search">{t('listings.filters.search')}</Label>
+          <Input
+            id="listings-search"
+            value={draftQuery}
+            placeholder={t('listings.filters.searchPlaceholder')}
+            onChange={(event) => {
+              setDraftQuery(event.target.value);
+            }}
+          />
+        </div>
+        <Button type="submit" variant="secondary" size="sm">
+          {t('listings.filters.apply')}
+        </Button>
+      </form>
+
+      <p className="text-xs text-muted-foreground">
+        {total > items.length
+          ? t('listings.countLimited', { count: total, shown: items.length })
+          : t('listings.count', { count: total })}
+      </p>
+
+      {listQuery.isLoading && result === undefined ? (
+        <EmptyState title={t('listings.load.loading')} />
+      ) : listQuery.error !== null ? (
+        <EmptyState
+          title={t('listings.load.error.title')}
+          description={errorText(listQuery.error, t('listings.load.error.fallback'))}
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void listQuery.refetch();
+              }}
+            >
+              {t('listings.load.retry')}
+            </Button>
+          }
+        />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={PackageSearch}
+          title={t('listings.load.empty.title')}
+          description={t('listings.load.empty.description')}
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <Table aria-label={t('listings.table.label')}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('listings.table.title')}</TableHead>
+                <TableHead>{t('listings.table.platform')}</TableHead>
+                <TableHead>{t('listings.table.price')}</TableHead>
+                <TableHead>{t('listings.table.seller')}</TableHead>
+                <TableHead>{t('listings.table.lastSeenAt')}</TableHead>
+                <TableHead>{t('listings.table.open')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((listing) => (
+                <TableRow key={listing.id}>
+                  <TableCell className="max-w-[28rem]">
+                    <a
+                      className="line-clamp-2 font-medium underline-offset-3 hover:underline"
+                      href={listing.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={listing.title}
+                    >
+                      {listing.title}
+                    </a>
+                    <p className="truncate text-xs text-muted-foreground">{listing.externalId}</p>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline">
+                      {platformLabel(platformsQuery.data ?? [], listing.platform)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="tabular-nums">
+                    {formatPrice(listing, t('listings.common.notAvailable'))}
+                  </TableCell>
+                  <TableCell className="max-w-40 truncate font-mono text-xs">
+                    {listing.sellerId ?? t('listings.common.notAvailable')}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    {formatDate(listing.lastSeenAt)}
+                  </TableCell>
+                  <TableCell>
+                    <a
+                      className="inline-flex items-center gap-1 text-sm underline-offset-3 hover:underline"
+                      href={listing.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink aria-hidden="true" className="size-3.5" />
+                      {t('listings.table.open')}
+                    </a>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </PageShell>
+  );
+}
